@@ -1,0 +1,345 @@
+/**
+ * P02 训练会话钩子：把 30Hz 帧流接入伸展/对指状态机与实时指标，
+ * 以 ~10Hz 向界面输出快照，避免大数字逐帧闪烁。
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type { UseFrameSourceResult } from "../adapters/frameSource";
+import type { FingerStatus, HandStateFrame } from "../types/protocol";
+import type { HandBaseline } from "./baselineStore";
+import {
+  FINGER_REFERENCE_ROM_DEG,
+  fingerMeanAngle,
+  handFlexion,
+  isFrameTrackable,
+  nonTargetFlexion,
+  statusFromRatio,
+  summarizeFingerStatus,
+  type FourFinger,
+} from "./fingerMetrics";
+import {
+  ASSESSMENT_EXTENSION_CONFIG,
+  DEFAULT_EXTENSION_CONFIG,
+  ExtensionTracker,
+  type ExtensionPhase,
+} from "./extensionTracker";
+import {
+  DEFAULT_PINCH_CONFIG,
+  PinchTracker,
+} from "./pinchTracker";
+import {
+  SmoothnessEstimator,
+  SynergyEstimator,
+  pinchSynergy,
+  wholeHandSynergy,
+} from "./motionQuality";
+import { RollingSeries } from "./rollingStats";
+import type { TwinMode } from "./twinTypes";
+
+const UI_REFRESH_MS = 100;
+/** 实时手指状态的滚动窗口：需覆盖约 2 次握拳-张开。 */
+const ROM_WINDOW_MS = 8000;
+const ROM_MIN_SPAN_MS = 3000;
+/** 评估模式的行程统计窗口。 */
+const ASSESS_WINDOW_MS = 120_000;
+const ASSESS_MIN_SPAN_MS = 2000;
+/** 痕迹过久视为无数据，避免沿用陈旧基线。 */
+const MIN_BASELINE_ROM_DEG = 8;
+
+export type FeedbackKind =
+  | "ready"
+  | "flexed"
+  | "rep"
+  | "set"
+  | "done"
+  | "pinch"
+  | "fingerDone"
+  | "roundDone"
+  | "relaxHint";
+
+export interface TrainingFeedback {
+  id: number;
+  kind: FeedbackKind;
+  finger: FourFinger | null;
+  count: number;
+}
+
+export type FingerStatusTuple = readonly [
+  FingerStatus,
+  FingerStatus,
+  FingerStatus,
+  FingerStatus,
+  FingerStatus,
+];
+
+export interface TrainingSnapshot {
+  mode: TwinMode;
+  tracked: boolean;
+  frameSource: string | null;
+  phase: ExtensionPhase;
+  isArmed: boolean;
+  reps: number;
+  sets: number;
+  totalReps: number;
+  repsPerSet: number;
+  targetSets: number;
+  progress: number;
+  done: boolean;
+  pinchTarget: FourFinger;
+  pinchCounts: readonly number[];
+  pinchTouching: boolean;
+  pinchRounds: number;
+  pinchTotal: number;
+  relaxHint: boolean;
+  /** 指标卡：目标指角度（度）。 */
+  targetAngle: number | null;
+  /** 指标卡：协同指数 0~1。 */
+  synergy: number | null;
+  /** 指标卡：动作流畅 0~100。 */
+  smoothness: number | null;
+  fingerStatus: FingerStatusTuple;
+  /** 是否已有足够动作数据判定手指状态。 */
+  statusReady: boolean;
+  /** 评估模式下、采集完成后的各指屈伸行程（度）。 */
+  assessRom: readonly number[] | null;
+}
+
+const ALL_GREEN: FingerStatusTuple = ["green", "green", "green", "green", "green"];
+
+function initialSnapshot(mode: TwinMode): TrainingSnapshot {
+  return {
+    mode,
+    tracked: false,
+    frameSource: null,
+    phase: "flexing",
+    isArmed: false,
+    reps: 0,
+    sets: 0,
+    totalReps: 0,
+    repsPerSet: DEFAULT_EXTENSION_CONFIG.repsPerSet,
+    targetSets: DEFAULT_EXTENSION_CONFIG.targetSets,
+    progress: 0,
+    done: false,
+    pinchTarget: 1,
+    pinchCounts: [0, 0, 0, 0, 0],
+    pinchTouching: false,
+    pinchRounds: 0,
+    pinchTotal: 0,
+    relaxHint: false,
+    targetAngle: null,
+    synergy: null,
+    smoothness: null,
+    fingerStatus: ALL_GREEN,
+    statusReady: false,
+    assessRom: null,
+  };
+}
+
+export function useTwinTraining(
+  source: UseFrameSourceResult,
+  mode: TwinMode,
+  focusFinger: number | null,
+  baseline: HandBaseline | null,
+  options: { assessment: boolean }
+): {
+  snapshot: TrainingSnapshot;
+  feedback: TrainingFeedback | null;
+  fingerPeaks: readonly number[];
+  reset: () => void;
+} {
+  const assessment = options.assessment;
+  const extensionRef = useRef(
+    new ExtensionTracker(assessment ? ASSESSMENT_EXTENSION_CONFIG : DEFAULT_EXTENSION_CONFIG)
+  );
+  const pinchRef = useRef(new PinchTracker());
+  const synergyRef = useRef(new SynergyEstimator());
+  const smoothnessRef = useRef(new SmoothnessEstimator());
+  const romRef = useRef(
+    Array.from({ length: 5 }, () => new RollingSeries(assessment ? ASSESS_WINDOW_MS : ROM_WINDOW_MS))
+  );
+  const latestFrameRef = useRef<HandStateFrame | null>(null);
+  const dirtyRef = useRef(false);
+  const feedbackIdRef = useRef(0);
+
+  const [snapshot, setSnapshot] = useState<TrainingSnapshot>(() => initialSnapshot(mode));
+  const [feedback, setFeedback] = useState<TrainingFeedback | null>(null);
+
+  const emitFeedback = useCallback((kind: FeedbackKind, finger: FourFinger | null = null, count = 0) => {
+    const next: TrainingFeedback = { id: ++feedbackIdRef.current, kind, finger, count };
+    setFeedback(next);
+  }, []);
+
+  const reset = useCallback(() => {
+    extensionRef.current = new ExtensionTracker(
+      assessment ? ASSESSMENT_EXTENSION_CONFIG : DEFAULT_EXTENSION_CONFIG
+    );
+    pinchRef.current.reset();
+    synergyRef.current.reset();
+    smoothnessRef.current.reset();
+    romRef.current = Array.from(
+      { length: 5 },
+      () => new RollingSeries(assessment ? ASSESS_WINDOW_MS : ROM_WINDOW_MS)
+    );
+    latestFrameRef.current = null;
+    dirtyRef.current = false;
+    setSnapshot({
+      ...initialSnapshot(mode),
+      repsPerSet: assessment
+        ? ASSESSMENT_EXTENSION_CONFIG.repsPerSet
+        : DEFAULT_EXTENSION_CONFIG.repsPerSet,
+      targetSets: assessment
+        ? ASSESSMENT_EXTENSION_CONFIG.targetSets
+        : DEFAULT_EXTENSION_CONFIG.targetSets,
+    });
+  }, [mode, assessment]);
+
+  // 模式切换即开始新一轮动作统计
+  useEffect(() => {
+    reset();
+  }, [reset]);
+
+  useEffect(() => {
+    const unsubscribe = source.subscribe((frame) => {
+      latestFrameRef.current = frame;
+      if (!isFrameTrackable(frame)) {
+        dirtyRef.current = true;
+        return;
+      }
+      const ts = frame.ts;
+      frame.angles15.forEach((joints, finger) => {
+        romRef.current[finger].push((joints[0] + joints[1] + joints[2]) / 3, ts);
+      });
+      synergyRef.current.push(
+        mode === "extension"
+          ? wholeHandSynergy(frame.angles15)
+          : pinchSynergy(frame.angles15, pinchRef.current.targetFinger)
+      );
+      smoothnessRef.current.push(handFlexion(frame.angles15), ts);
+
+      if (mode === "extension") {
+        extensionRef.current.push(frame).forEach((event) => {
+          if (event.type === "ready") emitFeedback("ready");
+          else if (event.type === "flexed") emitFeedback("flexed");
+          else if (event.type === "rep") emitFeedback("rep", null, event.reps);
+          else if (event.type === "set") emitFeedback("set", null, event.sets);
+          else emitFeedback("done", null, event.totalReps);
+        });
+      } else {
+        pinchRef.current.push(frame).forEach((event) => {
+          if (event.type === "pinch") emitFeedback("pinch", event.finger, event.count);
+          else if (event.type === "fingerDone") emitFeedback("fingerDone", event.finger);
+          else if (event.type === "roundDone") emitFeedback("roundDone", null, event.rounds);
+          else emitFeedback("relaxHint");
+        });
+      }
+      dirtyRef.current = true;
+    });
+    return unsubscribe;
+  }, [source, mode, emitFeedback]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!dirtyRef.current) return;
+      dirtyRef.current = false;
+      const frame = latestFrameRef.current;
+      const tracked = frame !== null && isFrameTrackable(frame);
+      const extension = extensionRef.current;
+      const pinch = pinchRef.current;
+
+      const fingerStatus: FingerStatus[] = ["green", "green", "green", "green", "green"];
+      let statusReady = false;
+      for (let finger = 0; finger < 5; finger += 1) {
+        const rom = romRef.current[finger].span(ROM_MIN_SPAN_MS);
+        if (rom === null) continue;
+        statusReady = true;
+        let ratio = rom / FINGER_REFERENCE_ROM_DEG[finger];
+        const personal = baseline?.fingerRom[finger] ?? 0;
+        // 取“相对参考满行程”与“相对个人基线”中较差者：基线偏弱的手指持续被标记
+        if (personal > MIN_BASELINE_ROM_DEG) ratio = Math.min(ratio, rom / personal);
+        fingerStatus[finger] = statusFromRatio(ratio);
+      }
+
+      setSnapshot({
+        mode,
+        tracked,
+        frameSource: tracked ? frame.source : null,
+        phase: extension.phase,
+        isArmed: extension.isArmed,
+        reps: extension.reps,
+        sets: extension.sets,
+        totalReps: extension.totalReps,
+        repsPerSet: assessment
+          ? ASSESSMENT_EXTENSION_CONFIG.repsPerSet
+          : DEFAULT_EXTENSION_CONFIG.repsPerSet,
+        targetSets: assessment
+          ? ASSESSMENT_EXTENSION_CONFIG.targetSets
+          : DEFAULT_EXTENSION_CONFIG.targetSets,
+        progress: mode === "extension" ? extension.progress : pinch.targetProgress,
+        done: mode === "extension" ? extension.isDone : false,
+        pinchTarget: pinch.targetFinger,
+        pinchCounts: pinch.countsByFinger,
+        pinchTouching: pinch.isTouching,
+        pinchRounds: pinch.rounds,
+        pinchTotal: pinch.totalReps,
+        relaxHint:
+          mode === "pinch" &&
+          tracked &&
+          nonTargetFlexion(frame.angles15, pinch.targetFinger) >
+            DEFAULT_PINCH_CONFIG.relaxHintDeg,
+        targetAngle: !tracked
+          ? null
+          : mode === "pinch"
+            ? Math.round(fingerMeanAngle(frame.angles15, pinch.targetFinger))
+            : Math.round(
+                focusFinger === null
+                  ? handFlexion(frame.angles15)
+                  : fingerMeanAngle(frame.angles15, focusFinger)
+              ),
+        synergy: tracked ? synergyRef.current.value : null,
+        smoothness: tracked ? smoothnessRef.current.score : null,
+        fingerStatus: [...fingerStatus] as unknown as FingerStatusTuple,
+        statusReady,
+        assessRom:
+          assessment && extension.isDone
+            ? ([0, 1, 2, 3, 4].map((finger) =>
+                romRef.current[finger].span(ASSESS_MIN_SPAN_MS) ?? 0
+              ) as number[])
+            : null,
+      });
+    }, UI_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [mode, focusFinger, baseline, assessment]);
+
+  return { snapshot, feedback, fingerPeaks: extensionRef.current.fingerPeaks, reset };
+}
+
+export type FingerBadge = { tone: "ok" | "weak" | "limited"; label: string };
+
+/**
+ * 顶部单指状态徽章。
+ * 本次动作数据充足时按实时行程判定；否则回退到已保存的评估基线；都没有则返回 null（显示“评估中”）。
+ */
+export function buildFingerBadge(
+  status: readonly FingerStatus[],
+  statusReady: boolean,
+  baseline: HandBaseline | null
+): FingerBadge | null {
+  if (statusReady) return summarizeFingerStatus(status);
+  if (baseline && baseline.weakestFinger >= 0) {
+    return summarizeFingerStatus(baseline.fingerStatus);
+  }
+  return null;
+}
+
+/** 训练是否达标的判定（针对食指~小指）：伸展看各指峰值屈曲角，对指看各指完成次数。 */
+export function fingerAchieved(
+  mode: TwinMode,
+  finger: number,
+  fingerPeaks: readonly number[],
+  pinchCounts: readonly number[]
+): boolean {
+  return mode === "extension"
+    ? fingerPeaks[finger] >= DEFAULT_EXTENSION_CONFIG.flexTargetDeg * 0.8
+    : pinchCounts[finger] >= DEFAULT_PINCH_CONFIG.repsPerFinger;
+}

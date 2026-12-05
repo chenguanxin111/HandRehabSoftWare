@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AI 绕指柔</string>
+    <string name="camera_permission_rationale">需要相机权限才能识别手部动作</string>
+    <string name="web_bundle_missing">界面资源未同步，请先运行 sync_web_to_android.ps1</string>
+</resources>

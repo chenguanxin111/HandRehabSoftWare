@@ -1,0 +1,335 @@
+"""Pydantic v2 data contracts aligned strictly with protocol/schema/*.json.
+
+All field names, types, units (degrees for angles, Newtons for tension), and
+data-honesty constraints match 01-architecture-and-protocol.md v1.0.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+HandSourceLiteral = Literal[
+    "vision_rear",
+    "vision_front",
+    "ble_glove",
+    "fusion",
+    "mock_glove",
+]
+HandednessLiteral = Literal["left", "right", "unknown"]
+FingerStatusLiteral = Literal["green", "yellow", "red"]
+TaskModeLiteral = Literal[
+    "baseline_rom",
+    "game_orchard",
+    "game_pinch",
+    "free_twin",
+]
+ControlCmdLiteral = Literal[
+    "START_TASK",
+    "STOP_TASK",
+    "APPLY_PRESCRIPTION",
+    "REALTIME_COACH_TIP",
+    "SWITCH_CAMERA",
+    "PING",
+    "PONG",
+]
+
+
+class ImuData(BaseModel):
+    """6-axis wrist IMU sample (only valid when physical or mock glove active)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    acc: list[float] = Field(..., min_length=3, max_length=3)
+    gyro: list[float] = Field(..., min_length=3, max_length=3)
+
+
+class HandStateFrame(BaseModel):
+    """30Hz real-time 15-DOF hand state frame."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    v: Literal[1] = 1
+    type: Literal["hand_frame"] = "hand_frame"
+    ts: int = Field(..., ge=0)
+    seq: int = Field(..., ge=0)
+    sessionId: str | None = Field(default=None, min_length=1, max_length=128)
+    source: HandSourceLiteral
+    handedness: HandednessLiteral
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    angles15: list[list[float]]
+    palmQuat: list[float] = Field(..., min_length=4, max_length=4)
+    wristPos: list[float] = Field(..., min_length=3, max_length=3)
+    landmarks21: list[list[float]] | None = None
+    tension5: list[float] | None = None
+    imu: ImuData | None = None
+
+    @field_validator("angles15")
+    @classmethod
+    def validate_angles15_shape(
+        cls, value: list[list[float]]
+    ) -> list[list[float]]:
+        if len(value) != 5:
+            raise ValueError(f"angles15 must have 5 fingers, got {len(value)}")
+        for idx, finger in enumerate(value):
+            if len(finger) != 3:
+                raise ValueError(
+                    f"angles15[{idx}] must have 3 joint angles, got {len(finger)}"
+                )
+            for deg in finger:
+                if not (-30.0 <= deg <= 180.0):
+                    raise ValueError(
+                        f"angles15[{idx}] angle {deg} out of bounds [-30, 180]"
+                    )
+        return value
+
+    @field_validator("landmarks21")
+    @classmethod
+    def validate_landmarks21_shape(
+        cls, value: list[list[float]] | None
+    ) -> list[list[float]] | None:
+        if value is None:
+            return None
+        if len(value) != 21:
+            raise ValueError(
+                f"landmarks21 must have 21 points, got {len(value)}"
+            )
+        for idx, pt in enumerate(value):
+            if len(pt) != 3:
+                raise ValueError(
+                    f"landmarks21[{idx}] must have 3 coordinates, got {len(pt)}"
+                )
+        return value
+
+    @field_validator("tension5")
+    @classmethod
+    def validate_tension5_shape(
+        cls, value: list[float] | None
+    ) -> list[float] | None:
+        if value is None:
+            return None
+        if len(value) != 5:
+            raise ValueError(
+                f"tension5 must have 5 channels, got {len(value)}"
+            )
+        for ch, val in enumerate(value):
+            if val < 0.0:
+                raise ValueError(
+                    f"tension5[{ch}] cannot be negative, got {val}"
+                )
+        return value
+
+    @model_validator(mode="after")
+    def enforce_vision_data_honesty(self) -> HandStateFrame:
+        """Pure vision modes must never fabricate glove tension or IMU values."""
+        if self.source in ("vision_rear", "vision_front"):
+            if self.tension5 is not None or self.imu is not None:
+                raise ValueError(
+                    "tension5 and imu must be null in pure vision modes"
+                )
+        return self
+
+
+class ControlCommand(BaseModel):
+    """Bidirectional command exchanged across Device, Backend, and Viewer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    v: Literal[1] = 1
+    type: Literal["control_cmd"] = "control_cmd"
+    cmd: ControlCmdLiteral
+    ts: int = Field(..., ge=0)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class TelemetryStats(BaseModel):
+    """Real-time room transport telemetry broadcast once per second."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fps: float = Field(..., ge=0.0)
+    rttMs: float = Field(..., ge=0.0)
+    uplinkKbps: float = Field(..., ge=0.0)
+    downlinkKbps: float = Field(..., ge=0.0)
+    dropRate: float = Field(..., ge=0.0, le=1.0)
+    activeSource: str
+    roomId: str
+
+
+class TelemetryStatsMessage(TelemetryStats):
+    """WebSocket envelope carrying TelemetryStats fields at top level."""
+
+    v: Literal[1] = 1
+    type: Literal["telemetry_stats"] = "telemetry_stats"
+
+
+class EvidenceItem(BaseModel):
+    """Explainable quantitative evidence entry for a biomechanical dimension."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dimension: Literal[
+        "rom", "smoothness", "synergy", "compensation", "completion"
+    ]
+    summary: str
+    metrics: dict[str, Any] = Field(default_factory=dict)
+
+
+class UserFeedback(BaseModel):
+    """User-submitted post-session fatigue and mood calibration input."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fatigue: int = Field(..., ge=1, le=5)
+    mood: str = "calm"
+    note: str = ""
+
+
+class DataHonesty(BaseModel):
+    """Explicit disclosure of active sources and unavailable sensor channels."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sourcesUsed: list[str]
+    missingChannels: list[str]
+    note: str
+
+
+class FiveDimDimensions(BaseModel):
+    """Normalized [0, 100] scores across the 5 biomechanical dimensions."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rom: float = Field(..., ge=0.0, le=100.0)
+    smoothness: float = Field(..., ge=0.0, le=100.0)
+    synergy: float = Field(..., ge=0.0, le=100.0)
+    compensation: float = Field(..., ge=0.0, le=100.0)
+    completion: float = Field(..., ge=0.0, le=100.0)
+
+
+class FiveDimAssessment(BaseModel):
+    """Complete deterministic 5-dimensional biomechanical assessment report."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sessionId: str
+    mode: TaskModeLiteral
+    durationSec: float = Field(..., ge=0.0)
+    overall: float = Field(..., ge=0.0, le=100.0)
+    dimensions: FiveDimDimensions
+    fingerRom: list[float] = Field(..., min_length=5, max_length=5)
+    fingerStatus: list[FingerStatusLiteral] = Field(
+        ..., min_length=5, max_length=5
+    )
+    evidence: list[EvidenceItem]
+    userFeedback: UserFeedback
+    dataHonesty: DataHonesty
+
+
+class KnowledgeCitation(BaseModel):
+    """RAG knowledge snippet cited by a training prescription."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    docId: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1)
+    snippet: str = Field(..., min_length=1)
+
+
+class RehabPrescription(BaseModel):
+    """Structured training prescription with safety boundaries and citations."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    prescriptionId: str = Field(..., min_length=1, max_length=128)
+    targetMode: TaskModeLiteral
+    focusFingers: list[int] = Field(..., min_length=1, max_length=5)
+    targetFlexionDeg: float = Field(..., ge=15.0, le=95.0)
+    holdMs: int = Field(..., ge=200, le=5000)
+    difficulty: int = Field(..., ge=1, le=5)
+    durationSec: int = Field(..., ge=20, le=600)
+    rationale: str = Field(..., min_length=1)
+    knowledgeCitations: list[KnowledgeCitation]
+    encouragement: str = Field(..., min_length=1)
+    safetyNotice: str = Field(..., min_length=1)
+    generatedBy: str = Field(..., min_length=1)
+    userConfirmed: bool = False
+
+    @field_validator("focusFingers")
+    @classmethod
+    def validate_focus_fingers(cls, value: list[int]) -> list[int]:
+        if len(set(value)) != len(value):
+            raise ValueError("focusFingers must not contain duplicates")
+        for finger_idx in value:
+            if not (0 <= finger_idx <= 4):
+                raise ValueError(
+                    f"finger index must be in [0, 4], got {finger_idx}"
+                )
+        return value
+
+
+class HealthResponse(BaseModel):
+    """Health check response payload."""
+
+    status: Literal["ok"] = "ok"
+    llmMode: str
+    version: str
+
+
+class PairingInfoResponse(BaseModel):
+    """LAN pairing details rendered as a QR code for Android scanning."""
+
+    roomId: str
+    wsDeviceUrl: str
+    wsViewerUrl: str
+    qrPayload: str
+
+
+class CreateSessionRequest(BaseModel):
+    """Request body for POST /api/sessions."""
+
+    userId: str = Field(default="default_user", min_length=1, max_length=64)
+    mode: TaskModeLiteral = "free_twin"
+    prescriptionId: str | None = None
+    source: HandSourceLiteral = "vision_rear"
+    roomId: str | None = None
+
+
+class CreateSessionResponse(BaseModel):
+    """Response body for POST /api/sessions."""
+
+    sessionId: str
+
+
+class SessionSummary(BaseModel):
+    """Summary row for GET /api/sessions."""
+
+    sessionId: str
+    userId: str
+    mode: str
+    prescriptionId: str | None
+    source: str
+    status: str
+    createdAt: int
+    frameCount: int
+
+
+class ReplayEvent(BaseModel):
+    """Key event marker along a recorded session replay timeline."""
+
+    ts: int
+    seq: int
+    label: str
+    detail: str = ""
+
+
+class ReplayResponse(BaseModel):
+    """Recorded time-series frames for 3D playback and future evaluation."""
+
+    sessionId: str
+    mode: str
+    source: str
+    frameCount: int
+    frames: list[HandStateFrame]
+    events: list[ReplayEvent] = Field(default_factory=list)

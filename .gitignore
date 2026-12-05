@@ -1,0 +1,19 @@
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.log
+
+# Secrets & local machine config
+.env
+.env.*
+!.env.example
+local.properties
+*.jks
+*.keystore
+
+# Tooling / cache
+.claude/
+.playwright-mcp/

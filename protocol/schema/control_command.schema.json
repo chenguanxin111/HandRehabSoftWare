@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://handrehab.local/schema/control_command.schema.json",
+  "title": "ControlCommand",
+  "description": "Bidirectional control and heartbeat command exchanged between Device, Backend, and Viewer.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "type", "cmd", "ts", "payload"],
+  "properties": {
+    "v": {
+      "type": "integer",
+      "const": 1,
+      "description": "Protocol major version."
+    },
+    "type": {
+      "type": "string",
+      "const": "control_cmd",
+      "description": "Message discriminator."
+    },
+    "cmd": {
+      "type": "string",
+      "enum": [
+        "START_TASK",
+        "STOP_TASK",
+        "APPLY_PRESCRIPTION",
+        "REALTIME_COACH_TIP",
+        "SWITCH_CAMERA",
+        "PING",
+        "PONG"
+      ],
+      "description": "Command opcode."
+    },
+    "ts": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Command issue Unix timestamp in milliseconds."
+    },
+    "payload": {
+      "type": "object",
+      "description": "Command-specific structured parameters."
+    }
+  }
+}

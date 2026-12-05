@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 与 P01 首页 BrandLogoIcon 一致的医疗科技五指手掌剪影（适配 108dp Adaptive Icon 安全区） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="2.35"
+        android:scaleY="2.35"
+        android:translateX="23.9"
+        android:translateY="20.6">
+        <!-- 五指自然微张剪影 -->
+        <path
+            android:pathData="M8.6,18.2 L5.1,13.4"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.55" />
+        <path
+            android:pathData="M9.6,14.5 L8.8,7.8"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.35" />
+        <path
+            android:pathData="M12.8,13.8 L12.8,5.4"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.45" />
+        <path
+            android:pathData="M16.0,14.1 L16.6,6.8"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.35" />
+        <path
+            android:pathData="M18.9,15.4 L20.0,9.6"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.15" />
+
+        <!-- 手掌主体 -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M8.2,14.2 C10.4,13.2 17.6,13.2 20.0,14.8 L20.0,17.8 C20.0,21.5 17.4,23.8 13.9,23.8 C10.6,23.8 8.2,21.5 8.2,18.0 Z" />
+
+        <!-- 掌心科技感知弧线与光点 -->
+        <path
+            android:pathData="M11.2,18.6 C12.4,17.2 15.4,17.2 16.8,18.6"
+            android:strokeAlpha="0.72"
+            android:strokeColor="#2563EB"
+            android:strokeLineCap="round"
+            android:strokeWidth="1.35" />
+        <path
+            android:fillColor="#38BDF8"
+            android:pathData="M14,18.95 A1.45,1.45 0 1,1 13.999,18.95 Z" />
+    </group>
+</vector>

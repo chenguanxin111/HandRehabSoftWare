@@ -1,0 +1,80 @@
+"""FastAPI entry point for HandRehab2027 central backend hub."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.pairing import router as pairing_router
+from app.api.sessions import router as sessions_router
+from app.config import settings
+from app.db import db
+from app.models.schemas import HealthResponse
+from app.ws.room_hub import room_hub
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Initialize SQLite schema on startup and release hub resources on shutdown."""
+    db.init_db()
+    yield
+    await room_hub.shutdown()
+
+
+app = FastAPI(
+    title="HandRehab2027 Backend Hub",
+    version=settings.app_version,
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(pairing_router)
+app.include_router(sessions_router)
+
+
+@app.get("/health", response_model=HealthResponse, tags=["system"])
+def health_check() -> HealthResponse:
+    """Service liveness and LLM mode status."""
+    return HealthResponse(
+        status="ok",
+        llmMode=settings.llm_mode,
+        version=settings.app_version,
+    )
+
+
+@app.websocket("/ws/device/{room_id}")
+async def ws_device_endpoint(websocket: WebSocket, room_id: str) -> None:
+    """Device publisher WebSocket channel for 30Hz HandStateFrame streaming."""
+    await room_hub.connect_device(room_id, websocket)
+    try:
+        while True:
+            raw_text = await websocket.receive_text()
+            await room_hub.handle_device_message(room_id, websocket, raw_text)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        room_hub.disconnect_device(room_id, websocket)
+
+
+@app.websocket("/ws/viewer/{room_id}")
+async def ws_viewer_endpoint(websocket: WebSocket, room_id: str) -> None:
+    """Viewer subscriber WebSocket channel receiving frames and telemetry."""
+    await room_hub.connect_viewer(room_id, websocket)
+    try:
+        while True:
+            raw_text = await websocket.receive_text()
+            await room_hub.handle_viewer_message(room_id, websocket, raw_text)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        room_hub.disconnect_viewer(room_id, websocket)

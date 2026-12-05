@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://handrehab.local/schema/hand_state_frame.schema.json",
+  "title": "HandStateFrame",
+  "description": "30Hz real-time hand kinematic and optional sensor state frame shared across Android, Backend, and Web-Twin.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "type",
+    "ts",
+    "seq",
+    "sessionId",
+    "source",
+    "handedness",
+    "confidence",
+    "angles15",
+    "palmQuat",
+    "wristPos",
+    "landmarks21",
+    "tension5",
+    "imu"
+  ],
+  "properties": {
+    "v": {
+      "type": "integer",
+      "const": 1,
+      "description": "Protocol major version."
+    },
+    "type": {
+      "type": "string",
+      "const": "hand_frame",
+      "description": "Message discriminator."
+    },
+    "ts": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Capture Unix timestamp in milliseconds."
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Monotonically increasing frame sequence number."
+    },
+    "sessionId": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Active training session ID, or null in idle preview."
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "vision_rear",
+        "vision_front",
+        "ble_glove",
+        "fusion",
+        "mock_glove"
+      ],
+      "description": "Active capture hardware or simulation source."
+    },
+    "handedness": {
+      "type": "string",
+      "enum": ["left", "right", "unknown"],
+      "description": "Detected or configured hand chirality."
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0,
+      "description": "Hand detection confidence in [0, 1]; 0 when no hand detected."
+    },
+    "angles15": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "description": "5x3 finger flexion angles in degrees: [Thumb(CMC,MCP,IP), Index(MCP,PIP,DIP), Middle, Ring, Pinky].",
+      "items": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": {
+          "type": "number",
+          "minimum": -30.0,
+          "maximum": 180.0
+        }
+      }
+    },
+    "palmQuat": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "Normalized palm orientation quaternion [x, y, z, w].",
+      "items": {
+        "type": "number",
+        "minimum": -1.001,
+        "maximum": 1.001
+      }
+    },
+    "wristPos": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "Relative wrist offset [x, y, z] for compensation drift tracking.",
+      "items": {
+        "type": "number"
+      }
+    },
+    "landmarks21": {
+      "type": ["array", "null"],
+      "minItems": 21,
+      "maxItems": 21,
+      "description": "Optional 21x3 world landmarks payload; null by default to save bandwidth.",
+      "items": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": {
+          "type": "number"
+        }
+      }
+    },
+    "tension5": {
+      "type": ["array", "null"],
+      "minItems": 5,
+      "maxItems": 5,
+      "description": "5-channel tendon tension in Newtons; MUST be null when no physical or mock glove is attached.",
+      "items": {
+        "type": "number",
+        "minimum": 0.0
+      }
+    },
+    "imu": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["acc", "gyro"],
+      "description": "Wrist IMU reading; MUST be null when no physical or mock glove is attached.",
+      "properties": {
+        "acc": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "number" }
+        },
+        "gyro": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "number" }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "enum": ["vision_rear", "vision_front"]
+          }
+        },
+        "required": ["source"]
+      },
+      "then": {
+        "properties": {
+          "tension5": { "type": "null" },
+          "imu": { "type": "null" }
+        }
+      }
+    }
+  ]
+}

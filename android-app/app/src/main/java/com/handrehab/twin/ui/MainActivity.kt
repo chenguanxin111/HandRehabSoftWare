@@ -1,0 +1,220 @@
+package com.handrehab.twin.ui
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.webkit.WebView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import com.handrehab.twin.bridge.AndroidHostBridge
+import com.handrehab.twin.bridge.CameraAccess
+import com.handrehab.twin.bridge.TwinBridgeDispatcher
+import com.handrehab.twin.bridge.VoiceCoach
+import com.handrehab.twin.data.source.BleGloveHandSource
+import com.handrehab.twin.data.source.HandSourceManager
+import com.handrehab.twin.data.source.MockGloveHandSource
+import com.handrehab.twin.data.source.SessionIdGenerator
+import com.handrehab.twin.data.source.VisionHandSource
+import com.handrehab.twin.domain.protocol.CoachTip
+import com.handrehab.twin.util.TwinLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * Compose 单页宿主：全屏离线 WebView（web-twin）+ 可折叠相机画中画小窗。
+ *
+ * 相机与 MediaPipe 仅在网页进入 P02/P03（沉浸采集页）时由 `AndroidHost.setCaptureActive(true)` 开启，
+ * 回到 P01 等静态页自动暂停；页面切换到后台时暂停向 WebView 注入帧。
+ */
+class MainActivity : ComponentActivity(), CameraAccess {
+
+    private val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val voiceCoach by lazy { VoiceCoach(this) }
+    private val bundleReady by lazy { TwinWebViewFactory.isWebBundleReady(this) }
+
+    private lateinit var manager: HandSourceManager
+    private lateinit var dispatcher: TwinBridgeDispatcher
+    private lateinit var hostBridge: AndroidHostBridge
+    private var permissionLauncher: ActivityResultLauncher<String>? = null
+    private var webView: WebView? = null
+    private var awaitingPermissionForCapture = false
+
+    private val previewVisible = mutableStateOf(true)
+    private val canGoBack = mutableStateOf(false)
+    private val webViewGeneration = mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        // Debug 包开启详细日志与 WebView 远程调试（chrome://inspect），Release 包自动收敛
+        TwinLog.verbose = isDebuggable
+        if (isDebuggable) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+
+        manager = HandSourceManager(
+            vision = VisionHandSource(context = this, lifecycleOwner = this),
+            mockGlove = MockGloveHandSource(),
+            bleGlove = BleGloveHandSource(),
+            newSessionId = SessionIdGenerator(getPreferences(MODE_PRIVATE))::next,
+        )
+        dispatcher = TwinBridgeDispatcher(hostScope, manager) { webView }
+        hostBridge = AndroidHostBridge(
+            manager = manager,
+            cameraAccess = this,
+            onPreviewVisibilityChanged = { visible ->
+                TwinLog.i("host.previewVisible=$visible")
+                previewVisible.value = visible
+            },
+            voiceCoach = voiceCoach,
+        )
+        permissionLauncher = registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted -> onCameraPermissionResult(granted) }
+        dispatcher.start()
+        TwinLog.i(
+            "activity.onCreate bundleReady=$bundleReady webViewDebugging=${isDebuggable} " +
+                "cameraPermission=${hasPermission()}"
+        )
+
+        setContent {
+            TwinHostScreen(
+                immersive = manager.immersiveWanted.collectAsState().value,
+                previewVisible = previewVisible.value,
+                previewFrames = manager.cameraPreviewFrames,
+                bundleReady = bundleReady,
+                webViewGeneration = webViewGeneration.intValue,
+                canGoBack = canGoBack.value,
+                createWebView = ::createWebView,
+                onBack = { webView?.goBack() },
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        TwinLog.i("activity.onResume immersive=${manager.immersiveWanted.value}")
+        dispatcher.setHostVisible(true)
+    }
+
+    override fun onPause() {
+        TwinLog.i("activity.onPause immersive=${manager.immersiveWanted.value}")
+        dispatcher.setHostVisible(false)
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        TwinLog.i("activity.onDestroy")
+        dispatcher.stop()
+        webView?.destroy()
+        webView = null
+        manager.release()
+        voiceCoach.release()
+        hostScope.cancel()
+        super.onDestroy()
+    }
+
+    // ---------- CameraAccess ----------
+
+    override fun hasPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    override fun requestPermission() {
+        awaitingPermissionForCapture = true
+        TwinLog.i("host.requestCameraPermission")
+        runOnUiThread { permissionLauncher?.launch(Manifest.permission.CAMERA) }
+    }
+
+    private fun onCameraPermissionResult(granted: Boolean) {
+        TwinLog.i(
+            "host.cameraPermissionResult granted=$granted " +
+                "awaitingCapture=$awaitingPermissionForCapture " +
+                "rationale=${shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)}"
+        )
+        if (granted) {
+            if (awaitingPermissionForCapture) manager.setCaptureActive(true)
+        } else {
+            manager.pushTip(CoachTip(level = "warn", text = CAMERA_DENIED_TIP))
+            val permanentlyDenied = !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+            if (permanentlyDenied) openAppSettings()
+        }
+        awaitingPermissionForCapture = false
+    }
+
+    private fun openAppSettings() {
+        TwinLog.w("host.openAppSettings (camera permission permanently denied)")
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null),
+        )
+        runCatching { startActivity(intent) }
+            .onFailure { TwinLog.e("host.openAppSettings failed", it) }
+    }
+
+    // ---------- WebView ----------
+
+    private fun createWebView(context: Context): WebView =
+        TwinWebViewFactory.create(
+            context = context,
+            bridge = hostBridge,
+            onRenderProcessGone = ::recreateWebView,
+            onHistoryChanged = { view ->
+                canGoBack.value = view.canGoBack()
+                TwinLog.i("host.canGoBack=${canGoBack.value}")
+            },
+            onPageFinished = ::onWebPageFinished,
+        ).also { created ->
+            webView = created
+            canGoBack.value = false
+            TwinLog.i("host.loadUrl ${TwinWebViewFactory.ENTRY_URL}")
+            created.loadUrl(TwinWebViewFactory.ENTRY_URL)
+        }
+
+    /** 网页加载完成后补发连接状态；稍后再发一次，确保桥接对象已注册。 */
+    private fun onWebPageFinished() {
+        TwinLog.i("host.pageFinished -> resend state")
+        dispatcher.resendState()
+        hostScope.launch {
+            delay(STATE_RESEND_DELAY_MS)
+            dispatcher.resendState()
+        }
+    }
+
+    /** WebView 渲染进程崩溃后销毁并重建。 */
+    private fun recreateWebView() {
+        TwinLog.w("host.recreateWebView (render process gone)")
+        webView = null
+        canGoBack.value = false
+        webViewGeneration.intValue += 1
+    }
+
+    private val isDebuggable: Boolean
+        get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    private companion object {
+        const val CAMERA_DENIED_TIP = "需要相机权限才能识别手部动作，请允许后重试"
+        const val STATE_RESEND_DELAY_MS = 600L
+    }
+}
