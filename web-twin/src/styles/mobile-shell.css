@@ -1,0 +1,379 @@
+/*
+ * 手机端公共样式：移动壳、底栏 Tab、通用底部弹层与占位页。
+ *   深色舞台 #0F172A · 青色高光 #00E5FF / #38BDF8 · 达标 #10B981 · 偏弱 #FF4D5A · 提醒 #F59E0B
+ */
+
+/* ---------- 移动壳 ---------- */
+
+.m-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family:
+    "Inter", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", "Microsoft YaHei",
+    system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.m-shell.theme-light {
+  color-scheme: light;
+  background: #f4f7fc;
+  color: #0f172a;
+}
+
+.m-shell.theme-dark {
+  color-scheme: dark;
+  color: #ffffff;
+}
+
+/* 桌面浏览器调试时把手机壳居中呈现，便于 390x844 走查 */
+@media (min-width: 520px) and (min-height: 640px) {
+  body:has(> #root > .m-shell) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #070d19;
+  }
+
+  #root:has(> .m-shell) {
+    width: 390px;
+    height: 844px;
+    max-height: calc(100vh - 32px);
+  }
+
+  .m-shell {
+    border-radius: 28px;
+    box-shadow: 0 30px 80px rgba(2, 6, 23, 0.65);
+  }
+}
+
+.m-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.m-tabs {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 12px 16px 14px;
+  background: #ffffff;
+  border-top: 1px solid #e2e8f0;
+}
+
+.m-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.m-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 34px;
+  border-radius: 17px;
+  transition: background 0.2s ease;
+}
+
+.m-tab.is-active {
+  color: #1e6bff;
+  font-weight: 700;
+}
+
+.m-tab.is-active .m-tab-icon {
+  background: #eff6ff;
+}
+
+/* ---------- 通用底部弹层 ---------- */
+
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(2, 6, 23, 0.52);
+  backdrop-filter: blur(4px);
+  animation: sheet-fade 0.18s ease;
+}
+
+.sheet {
+  width: 100%;
+  padding: 10px 20px 24px;
+  border-radius: 24px 24px 0 0;
+  animation: sheet-rise 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.sheet-light {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.sheet-dark {
+  background: #112242;
+  color: #ffffff;
+}
+
+.sheet-handle {
+  width: 38px;
+  height: 4px;
+  margin: 0 auto 12px;
+  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.45);
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sheet-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.16);
+  color: inherit;
+  cursor: pointer;
+}
+
+.sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 14px;
+}
+
+.sheet-lead {
+  margin: 0;
+  font-size: 15px;
+  color: #64748b;
+}
+
+.sheet-dark .sheet-lead {
+  color: #cbd5e1;
+}
+
+.sheet-big {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.sheet-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #94a3b8;
+}
+
+.sheet-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.sheet-btn {
+  height: 48px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 14px;
+  background: rgba(148, 163, 184, 0.1);
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sheet-light .sheet-btn {
+  color: #1e6bff;
+  background: #eff6ff;
+  border-color: #dbeafe;
+}
+
+.sheet-btn.is-primary {
+  border-color: transparent;
+  background: linear-gradient(90deg, #1e6bff, #2563eb);
+  color: #ffffff;
+}
+
+.sheet-footer-links {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.sheet-lab-link {
+  align-self: flex-start;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.info-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+.info-row {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.info-row dt {
+  color: #94a3b8;
+}
+
+.info-row dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.finger-chips {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.finger-chips .chip {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 0;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  font-size: 12px;
+}
+
+.finger-chips .chip strong {
+  font-size: 14px;
+}
+
+.chip.status-green {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #a7f3d0;
+}
+
+.chip.status-yellow {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fde68a;
+}
+
+.chip.status-red {
+  background: rgba(255, 77, 90, 0.16);
+  border-color: rgba(255, 77, 90, 0.45);
+  color: #ffe4e6;
+}
+
+@keyframes sheet-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes sheet-rise {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+/* ---------- 占位页 ---------- */
+
+.ph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 24px;
+}
+
+.ph-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 44px 24px;
+  border-radius: 24px;
+  background: #ffffff;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
+  text-align: center;
+}
+
+.ph-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 22px;
+  background: #eff6ff;
+  color: #1e6bff;
+}
+
+.ph-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.ph-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+  color: #64748b;
+}
+
+/* ---------- P01 康复首页 ---------- */
+

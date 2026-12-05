@@ -1,0 +1,338 @@
+/**
+ * P06 本地康复档案与 3D 动作回放（对齐 ai_raozhirou_p06_archive.svg）：
+ * 顶部 3 格汇总卡 + 康复趋势曲线（近4周/全部）+ 临床量表参考卡（Brunnstrom & FMA-UE）+
+ * 近期训练列表（点击即可打开 IndexedDB 驱动的 3D 动作回放弹窗）。
+ */
+
+import { useEffect, useMemo, useState } from "react";
+import { Activity, Info, Play, Trash2, TrendingUp } from "lucide-react";
+
+import {
+  SessionReplayModal,
+  TrendLineChart,
+} from "../components/ArchiveVisuals";
+import { BottomSheet, InfoList } from "../components/BottomSheet";
+import {
+  clearLocalArchive,
+  computeArchiveSummary,
+  deleteSessionRecord,
+  formatShortDate,
+  loadReplayFrames,
+  loadSessionRecords,
+} from "../storage/localArchive";
+import { clearPracticeRecords } from "../training/baselineStore";
+import type { HandStateFrame, LocalSessionRecord } from "../types/protocol";
+
+export function ArchivePage({
+  onStartTraining,
+}: {
+  onStartTraining: () => void;
+}) {
+  const [records, setRecords] = useState<LocalSessionRecord[]>(() =>
+    loadSessionRecords()
+  );
+  const [range, setRange] = useState<"4w" | "all">("4w");
+  const [clinInfoOpen, setClinInfoOpen] = useState(false);
+  const [replaySession, setReplaySession] = useState<{
+    record: LocalSessionRecord;
+    frames: HandStateFrame[];
+  } | null>(null);
+  const [loadingReplayId, setLoadingReplayId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<
+    null | { kind: "single"; record: LocalSessionRecord } | { kind: "all" }
+  >(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRecords(loadSessionRecords());
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = window.setTimeout(() => setToast(null), 2000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  const summary = useMemo(
+    () => computeArchiveSummary(records, range),
+    [records, range]
+  );
+
+  const openReplay = async (record: LocalSessionRecord) => {
+    setLoadingReplayId(record.sessionId);
+    try {
+      const frames = await loadReplayFrames(record.sessionId);
+      if (frames.length === 0) {
+        setToast("该条记录未包含可回放的动作帧");
+        return;
+      }
+      setReplaySession({ record, frames });
+    } finally {
+      setLoadingReplayId(null);
+    }
+  };
+
+  const confirmDelete = async () => {
+    const target = deleteTarget;
+    if (!target) return;
+    setDeleteTarget(null);
+    if (target.kind === "all") {
+      await clearLocalArchive();
+      clearPracticeRecords();
+      setRecords([]);
+      setToast("已清空全部本地档案");
+      return;
+    }
+    const remaining = await deleteSessionRecord(target.record.sessionId);
+    if (!remaining.some((r) => r.mode === "baseline_rom")) {
+      clearPracticeRecords();
+    }
+    setRecords(remaining);
+    setToast("已删除该条记录");
+  };
+
+  const latestClinical = summary.latestRecord?.assessment.clinicalRef ?? null;
+
+  return (
+    <div className="p6">
+      <header className="p6-header">
+        <h1>康复档案</h1>
+        <div className="p6-header-right">
+          {records.length > 0 && (
+            <button
+              type="button"
+              className="p6-clear-btn"
+              onClick={() => setDeleteTarget({ kind: "all" })}
+            >
+              <Trash2 size={13} />
+              清空
+            </button>
+          )}
+          <span className="p6-local-tag">离线档案</span>
+        </div>
+      </header>
+
+      <section className="p6-stats" aria-label="累计统计">
+        <div className="p6-stat">
+          <strong>{summary.totalSessions}</strong>
+          <span>累计训练(次)</span>
+        </div>
+        <div className="p6-stat">
+          <strong>{summary.totalMinutes}</strong>
+          <span>总时长(分)</span>
+        </div>
+        <div className="p6-stat is-accent">
+          <strong>{summary.latestScore ?? "--"}</strong>
+          <span>当前评分</span>
+        </div>
+      </section>
+
+      <section className="p6-card" aria-label="康复评分趋势">
+        <div className="p6-card-head">
+          <div className="p6-head-left">
+            <h2>康复趋势</h2>
+            {summary.improvementPct !== null && (
+              <span
+                className={`p6-improve ${
+                  summary.improvementPct >= 0 ? "is-up" : "is-down"
+                }`}
+              >
+                <TrendingUp size={12} />
+                {summary.improvementPct >= 0
+                  ? `+${summary.improvementPct}%`
+                  : `${summary.improvementPct}%`}
+              </span>
+            )}
+          </div>
+          <div className="p6-seg" role="tablist" aria-label="趋势时间范围">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={range === "4w"}
+              className={range === "4w" ? "is-active" : ""}
+              onClick={() => setRange("4w")}
+            >
+              近4周
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={range === "all"}
+              className={range === "all" ? "is-active" : ""}
+              onClick={() => setRange("all")}
+            >
+              全部
+            </button>
+          </div>
+        </div>
+
+        <TrendLineChart points={summary.trendPoints} />
+      </section>
+
+      <section className="p6-card" aria-label="临床量表参考">
+        <div className="p6-card-head">
+          <div className="p6-head-left">
+            <h2>临床量表参考</h2>
+            <span className="p6-map-pill">智能映射</span>
+          </div>
+          <button
+            type="button"
+            className="p1-info"
+            aria-label="量表映射说明"
+            onClick={() => setClinInfoOpen(true)}
+          >
+            <Info size={17} />
+          </button>
+        </div>
+
+        <div className="p6-clin-grid">
+          <div className="p6-clin-box">
+            <span className="p6-clin-label">Brunnstrom 分期</span>
+            <strong className="p6-clin-val">
+              {latestClinical ? latestClinical.brunnstromStage : "待评估"}
+            </strong>
+          </div>
+          <div className="p6-clin-box">
+            <span className="p6-clin-label">FMA-UE 参考</span>
+            <strong className="p6-clin-val">
+              {latestClinical ? (
+                <>
+                  {latestClinical.fmaUeEstimate}
+                  <small> / {latestClinical.fmaUeMax}</small>
+                </>
+              ) : (
+                "待评估"
+              )}
+            </strong>
+          </div>
+        </div>
+      </section>
+
+      <section className="p6-card" aria-label="近期训练记录">
+        <div className="p6-card-head">
+          <h2>近期训练记录</h2>
+          <span className="p6-sub-hint">点击可 3D 回放</span>
+        </div>
+
+        {records.length === 0 ? (
+          <div className="p6-empty">
+            <Activity size={28} />
+            <p>
+              完成一次五指伸展、对指或抓取苹果训练后，报告与 3D 动作录像将自动保存在这里。
+            </p>
+            <button
+              type="button"
+              className="p6-empty-btn"
+              onClick={onStartTraining}
+            >
+              去开始首次训练
+            </button>
+          </div>
+        ) : (
+          <ul className="p6-list">
+            {records.slice(0, 20).map((rec) => {
+              const score = Math.round(rec.assessment.overall);
+              const durationMin = Math.max(
+                1,
+                Math.round(rec.assessment.durationSec / 60)
+              );
+              const isLoading = loadingReplayId === rec.sessionId;
+              return (
+                <li key={rec.sessionId} className="p6-row-item">
+                  <button
+                    type="button"
+                    className="p6-row"
+                    onClick={() => void openReplay(rec)}
+                  >
+                    <div className="p6-row-main">
+                      <span className="p6-row-title">
+                        {formatShortDate(rec.createdAt)} · {rec.modeLabel}
+                      </span>
+                      <span className="p6-row-meta">
+                        约 {durationMin} 分钟 · 达标 {rec.completedReps}/
+                        {rec.targetReps}
+                        {rec.hasReplay ? " · 含 3D 录像" : ""}
+                      </span>
+                    </div>
+                    <div className="p6-row-right">
+                      <span className="p6-row-score">{score} 分</span>
+                      <span className="p6-play-chip">
+                        <Play size={12} />
+                        {isLoading ? "..." : "回放"}
+                      </span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="p6-del-btn"
+                    aria-label={`删除 ${rec.modeLabel} 记录`}
+                    onClick={() => setDeleteTarget({ kind: "single", record: rec })}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {toast && <div className="p2-toast is-visible">{toast}</div>}
+
+      <BottomSheet
+        open={clinInfoOpen}
+        title="临床量表映射说明"
+        onClose={() => setClinInfoOpen(false)}
+      >
+        <InfoList
+          rows={[
+            { label: "映射依据", value: "基于端侧五维运动学指标启发式推算" },
+            { label: "缺失维度", value: "肌张力（Ashworth）与抗阻肌力未测" },
+            { label: "存储方式", value: "全部报告与回放帧仅存储在手机本地" },
+          ]}
+        />
+        <p className="sheet-note">
+          Brunnstrom 分期与 FMA-UE 参考分仅用于居家训练趋势观察与自我激励，不构成临床医疗诊断。
+        </p>
+      </BottomSheet>
+
+      <BottomSheet
+        open={deleteTarget !== null}
+        title={deleteTarget?.kind === "all" ? "清空本地康复档案" : "删除训练记录"}
+        onClose={() => setDeleteTarget(null)}
+      >
+        <p className="sheet-lead">
+          {deleteTarget?.kind === "all"
+            ? `确定要删除全部 ${records.length} 条记录及对应的 3D 动作回放吗？`
+            : deleteTarget
+              ? `确定删除「${formatShortDate(deleteTarget.record.createdAt)} · ${deleteTarget.record.modeLabel}」及其 3D 回放吗？`
+              : ""}
+        </p>
+        <div className="sheet-actions">
+          <button
+            type="button"
+            className="sheet-btn"
+            onClick={() => setDeleteTarget(null)}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            className="sheet-btn is-danger"
+            onClick={() => void confirmDelete()}
+          >
+            确认删除
+          </button>
+        </div>
+      </BottomSheet>
+
+      {replaySession && (
+        <SessionReplayModal
+          record={replaySession.record}
+          frames={replaySession.frames}
+          onClose={() => setReplaySession(null)}
+        />
+      )}
+    </div>
+  );
+}

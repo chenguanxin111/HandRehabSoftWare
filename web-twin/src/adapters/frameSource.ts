@@ -77,7 +77,7 @@ export interface UseFrameSourceResult extends FrameSourceState {
 const MAX_LOCAL_HISTORY = 3600;
 const WS_RECONNECT_MS = 2500;
 const WS_PING_INTERVAL_MS = 2000;
-const UI_REFRESH_INTERVAL_MS = 100;
+const UI_REFRESH_INTERVAL_MS = 250;
 const FRAME_STATS_INTERVAL_MS = 5000;
 
 function resolveInitialRoomId(): string {

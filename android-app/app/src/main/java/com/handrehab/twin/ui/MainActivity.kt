@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity(), CameraAccess {
             onPreviewVisibilityChanged = { visible ->
                 TwinLog.i("host.previewVisible=$visible")
                 previewVisible.value = visible
+                manager.vision.previewEnabled = visible
             },
             voiceCoach = voiceCoach,
         )

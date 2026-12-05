@@ -68,7 +68,6 @@ fun TwinHostScreen(
     onBack: () -> Unit,
 ) {
     val palette = if (immersive) DarkPalette else LightPalette
-    val preview by previewFrames.collectAsState()
     val density = LocalDensity.current
     val navigationBarHeight = with(density) { WindowInsets.systemBars.getBottom(density).toDp() }
 
@@ -105,7 +104,7 @@ fun TwinHostScreen(
 
         if (immersive && previewVisible) {
             CameraPip(
-                bitmap = preview,
+                previewFrames = previewFrames,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
@@ -127,9 +126,10 @@ private fun MissingBundle(text: Color) {
     }
 }
 
-/** 相机小窗：显示与送入 MediaPipe 完全相同的画面，方便确认手是否在镜头内。 */
+/** 相机小窗：在独立作用域内订阅缩图流，避免每帧触发宿主根视图与 WebView 重组。 */
 @Composable
-private fun CameraPip(bitmap: Bitmap?, modifier: Modifier = Modifier) {
+private fun CameraPip(previewFrames: StateFlow<Bitmap?>, modifier: Modifier = Modifier) {
+    val bitmap by previewFrames.collectAsState()
     Box(
         modifier = modifier
             .size(width = 96.dp, height = 128.dp)

@@ -20,17 +20,41 @@ class HandLandmarkerEngine(private val context: Context) {
 
     @Volatile
     private var landmarker: HandLandmarker? = null
+    @Volatile
+    private var activeDelegate: Delegate = Delegate.CPU
     private var detectErrorCount = 0
+    private var gpuFallbackTried = false
 
     val isInitialized: Boolean
         get() = landmarker != null
 
-    /** 幂等初始化；必须在与推理相同的线程上调用。 */
+    /** 幂等初始化；必须在与推理相同的线程上调用（满足 GPU Delegate 线程亲和约束）。 */
     fun ensureInitialized() {
         if (landmarker != null) return
         val startedAt = System.currentTimeMillis()
+        // 优先启用硬件 GPU Delegate（延迟通常比 CPU 低 3-4 倍），不支持时无缝回退 CPU
+        if (!gpuFallbackTried && tryCreate(Delegate.GPU)) {
+            activeDelegate = Delegate.GPU
+            TwinLog.i(
+                "landmarker initialized model=$MODEL_ASSET_PATH delegate=GPU mode=VIDEO " +
+                    "took=${System.currentTimeMillis() - startedAt}ms"
+            )
+            return
+        }
+        if (tryCreate(Delegate.CPU)) {
+            activeDelegate = Delegate.CPU
+            TwinLog.i(
+                "landmarker initialized model=$MODEL_ASSET_PATH delegate=CPU mode=VIDEO " +
+                    "took=${System.currentTimeMillis() - startedAt}ms"
+            )
+            return
+        }
+        error("HandLandmarker initialization failed on both GPU and CPU delegates")
+    }
+
+    private fun tryCreate(delegate: Delegate): Boolean {
         val baseOptions = BaseOptions.builder()
-            .setDelegate(Delegate.CPU)
+            .setDelegate(delegate)
             .setModelAssetPath(MODEL_ASSET_PATH)
             .build()
         val options = HandLandmarker.HandLandmarkerOptions.builder()
@@ -41,15 +65,13 @@ class HandLandmarkerEngine(private val context: Context) {
             .setMinHandPresenceConfidence(MIN_PRESENCE_CONFIDENCE)
             .setMinTrackingConfidence(MIN_TRACKING_CONFIDENCE)
             .build()
-        try {
+        return try {
             landmarker = HandLandmarker.createFromOptions(context, options)
-            TwinLog.i(
-                "landmarker initialized model=$MODEL_ASSET_PATH delegate=CPU mode=VIDEO " +
-                    "took=${System.currentTimeMillis() - startedAt}ms"
-            )
+            true
         } catch (t: Throwable) {
-            TwinLog.e("landmarker init failed", t)
-            throw t
+            TwinLog.w("landmarker init with delegate=$delegate failed: ${t.message}")
+            landmarker = null
+            false
         }
     }
 
@@ -60,11 +82,23 @@ class HandLandmarkerEngine(private val context: Context) {
      * recycle 传入的位图，因此这里绝不能对 MPImage 调用 close()。
      */
     fun detect(bitmap: Bitmap, timestampMs: Long): HandLandmarkerResult? {
-        val landmarker = landmarker ?: return null
+        val current = landmarker ?: return null
         val mpImage = BitmapImageBuilder(bitmap).build()
         return try {
-            landmarker.detectForVideo(mpImage, timestampMs)
+            current.detectForVideo(mpImage, timestampMs)
         } catch (e: RuntimeException) {
+            // 若 GPU 推理异常，自动降级至 CPU 重建并重试本帧
+            if (activeDelegate == Delegate.GPU && !gpuFallbackTried) {
+                gpuFallbackTried = true
+                TwinLog.w("landmarker GPU detect failed, falling back to CPU: ${e.message}")
+                runCatching { current.close() }
+                landmarker = null
+                if (tryCreate(Delegate.CPU)) {
+                    activeDelegate = Delegate.CPU
+                    val retryImage = BitmapImageBuilder(bitmap).build()
+                    return runCatching { landmarker?.detectForVideo(retryImage, timestampMs) }.getOrNull()
+                }
+            }
             // 时间戳回退或推理异常时丢弃该帧，不中断采集
             detectErrorCount += 1
             if (detectErrorCount <= MAX_ERROR_LOGS) {

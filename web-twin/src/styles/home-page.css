@@ -1,0 +1,340 @@
+.p1 {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 20px 20px;
+}
+
+.p1-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.p1-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.p1-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #1e6bff, #3b82f6);
+}
+
+.p1-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  color: #0f172a;
+}
+
+.p1-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+}
+
+.p1-source {
+  display: flex;
+  flex-shrink: 0;
+  padding: 4px;
+  border-radius: 19px;
+  background: #e6eef9;
+}
+
+.p1-source-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 13px;
+  border: none;
+  border-radius: 15px;
+  background: transparent;
+  color: #64748b;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+
+.p1-source-item.is-active {
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
+}
+
+.p1-source-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #10b981;
+}
+
+.p1-mock {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #b45309;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.p1-mock span {
+  flex: 1;
+}
+
+.p1-mock button {
+  border: none;
+  background: transparent;
+  color: #1e6bff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.p1-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 16px 18px;
+  border-radius: 24px;
+  background: #ffffff;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
+}
+
+.p1-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.p1-card-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.p1-tag {
+  padding: 5px 12px;
+  border-radius: 14px;
+  background: #eff6ff;
+  color: #1e6bff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.p1-focus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 18px;
+  background: #f8faff;
+  border: 1px solid #e8f0fe;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.p1-focus:active {
+  transform: scale(0.99);
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.p1-focus-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.p1-focus-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  color: #1e6bff;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.p1-focus-tag.is-weak {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #dc2626;
+}
+
+.p1-focus-tag.is-weak::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+}
+
+.p1-target {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  color: #1e6bff;
+}
+
+.hi-glow {
+  filter: drop-shadow(0 0 4px rgba(239, 68, 68, 0.55));
+}
+
+.p1-tasks {
+  display: flex;
+  flex-direction: column;
+}
+
+.p1-task {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 60px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.p1-task-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+}
+
+.p1-task-icon.is-apple {
+  background: #fff1f2;
+}
+
+.p1-task-icon.is-pinch {
+  background: #eff6ff;
+}
+
+.p1-task-name {
+  flex: 1;
+  font-size: 18px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.p1-task-meta {
+  font-size: 18px;
+  font-weight: 800;
+  color: #1e6bff;
+}
+
+.p1-divider {
+  height: 1px;
+  margin: 0 4px;
+  background: #eef2f6;
+}
+
+.p1-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.p1-meta span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 34px;
+  border-radius: 17px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.p1-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.p1-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  border: none;
+  font: inherit;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+
+.p1-btn:active {
+  transform: scale(0.985);
+}
+
+.p1-btn-primary {
+  height: 66px;
+  border-radius: 22px;
+  background: linear-gradient(90deg, #1e6bff, #2563eb);
+  color: #ffffff;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  box-shadow: 0 10px 24px rgba(30, 107, 255, 0.28);
+}
+
+.p1-btn-secondary {
+  height: 54px;
+  border: 1.5px solid #bfdbfe;
+  border-radius: 18px;
+  background: #ffffff;
+  color: #1e6bff;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+/* ---------- P02 数字孪生训练 ---------- */
+

@@ -1,0 +1,356 @@
+/**
+ * M3 纯单机本地档案与回放存储：
+ * - LocalStorage：五维评估历史报告（LocalSessionRecord[]）、当前采纳处方（RehabPrescription）、
+ *   以及训练结束跳转结算页时的暂存会话；
+ * - IndexedDB：按 sessionId 持久化录制的关键帧序列（HandStateFrame[]），供 P06 3D 动作回放；
+ *   在无 IndexedDB 环境（如 Vitest Node 测试）自动降级为内存 Map，保持接口完全一致。
+ */
+
+import type {
+  FiveDimAssessment,
+  HandStateFrame,
+  LocalSessionRecord,
+  RehabPrescription,
+  TaskMode,
+} from "../types/protocol";
+
+const REPORTS_KEY = "handrehab.m3.reports";
+const PRESCRIPTION_KEY = "handrehab.m3.prescription";
+const MAX_LOCAL_REPORTS = 100;
+const MAX_REPLAY_FRAMES = 600;
+
+const DB_NAME = "handrehab_m3_db";
+const DB_VERSION = 1;
+const REPLAY_STORE = "replays";
+
+export const TASK_MODE_LABELS_ZH: Record<TaskMode, string> = {
+  baseline_rom: "手部评估",
+  twin_extension: "五指伸展",
+  twin_pinch: "拇指对指",
+  game_orchard: "抓取苹果",
+  free_twin: "自由孪生",
+};
+
+/** 训练刚结束、等待用户在 P04 结算页确认保存的临时上下文（仅会话内有效）。 */
+export interface PendingSettlement {
+  assessment: FiveDimAssessment;
+  completedReps: number;
+  targetReps: number;
+  frames: HandStateFrame[];
+  createdAt: number;
+}
+
+let pendingSettlementRef: PendingSettlement | null = null;
+const memoryReplayStore = new Map<string, HandStateFrame[]>();
+
+export function setPendingSettlement(pending: PendingSettlement | null): void {
+  pendingSettlementRef = pending;
+}
+
+export function getPendingSettlement(): PendingSettlement | null {
+  return pendingSettlementRef;
+}
+
+/** 均匀降采样录制帧至最多 MAX_REPLAY_FRAMES，兼顾流畅回放与轻量存储。 */
+export function downsampleFramesForReplay(
+  frames: readonly HandStateFrame[],
+  maxFrames = MAX_REPLAY_FRAMES
+): HandStateFrame[] {
+  if (frames.length <= maxFrames) return [...frames];
+  const step = (frames.length - 1) / (maxFrames - 1);
+  const out: HandStateFrame[] = [];
+  for (let i = 0; i < maxFrames; i += 1) {
+    out.push(frames[Math.round(i * step)]);
+  }
+  return out;
+}
+
+// ---------- LocalStorage：报告列表与处方 ----------
+
+export function loadSessionRecords(): LocalSessionRecord[] {
+  try {
+    const raw = window.localStorage.getItem(REPORTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed as LocalSessionRecord[];
+  } catch {
+    return [];
+  }
+}
+
+function writeSessionRecords(records: LocalSessionRecord[]): void {
+  try {
+    window.localStorage.setItem(
+      REPORTS_KEY,
+      JSON.stringify(records.slice(0, MAX_LOCAL_REPORTS))
+    );
+  } catch {
+    // 存储空间不足或被禁用时静默降级
+  }
+}
+
+export function loadAdoptedPrescription(): RehabPrescription | null {
+  try {
+    const raw = window.localStorage.getItem(PRESCRIPTION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RehabPrescription>;
+    if (!parsed || typeof parsed.prescriptionId !== "string") return null;
+    return parsed as RehabPrescription;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAdoptedPrescription(rx: RehabPrescription): RehabPrescription {
+  const confirmed: RehabPrescription = {
+    ...rx,
+    userConfirmed: true,
+    adoptedAt: rx.adoptedAt ?? Date.now(),
+  };
+  try {
+    window.localStorage.setItem(PRESCRIPTION_KEY, JSON.stringify(confirmed));
+  } catch {
+    // 静默忽略
+  }
+  return confirmed;
+}
+
+// ---------- IndexedDB：动作帧回放仓库 ----------
+
+function hasIndexedDb(): boolean {
+  return typeof globalThis !== "undefined" && "indexedDB" in globalThis && Boolean(globalThis.indexedDB);
+}
+
+function openReplayDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = globalThis.indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(REPLAY_STORE)) {
+        db.createObjectStore(REPLAY_STORE, { keyPath: "sessionId" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveReplayFrames(
+  sessionId: string,
+  frames: readonly HandStateFrame[]
+): Promise<number> {
+  const compact = downsampleFramesForReplay(frames);
+  memoryReplayStore.set(sessionId, compact);
+  if (!hasIndexedDb()) return compact.length;
+  try {
+    const db = await openReplayDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(REPLAY_STORE, "readwrite");
+      tx.objectStore(REPLAY_STORE).put({ sessionId, frames: compact });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // 回退到内存存储
+  }
+  return compact.length;
+}
+
+export async function loadReplayFrames(
+  sessionId: string
+): Promise<HandStateFrame[]> {
+  const cached = memoryReplayStore.get(sessionId);
+  if (cached && cached.length > 0) return cached;
+  if (!hasIndexedDb()) return [];
+  try {
+    const db = await openReplayDb();
+    const frames = await new Promise<HandStateFrame[]>((resolve, reject) => {
+      const tx = db.transaction(REPLAY_STORE, "readonly");
+      const req = tx.objectStore(REPLAY_STORE).get(sessionId);
+      req.onsuccess = () => {
+        const result = req.result as
+          | { sessionId: string; frames: HandStateFrame[] }
+          | undefined;
+        resolve(result?.frames ?? []);
+      };
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (frames.length > 0) memoryReplayStore.set(sessionId, frames);
+    return frames;
+  } catch {
+    return [];
+  }
+}
+
+/** 原子保存一次完整训练：报告写入 LocalStorage（syncStatus: "local_only"），帧序列写入 IndexedDB。 */
+export async function saveCompletedSession(params: {
+  assessment: FiveDimAssessment;
+  completedReps: number;
+  targetReps: number;
+  frames: readonly HandStateFrame[];
+  createdAt?: number;
+}): Promise<LocalSessionRecord> {
+  const createdAt = params.createdAt ?? Date.now();
+  const savedCount =
+    params.frames.length > 0
+      ? await saveReplayFrames(params.assessment.sessionId, params.frames)
+      : 0;
+
+  const normalizedAssessment: FiveDimAssessment = {
+    ...params.assessment,
+    syncStatus: "local_only",
+  };
+
+  const record: LocalSessionRecord = {
+    sessionId: normalizedAssessment.sessionId,
+    createdAt,
+    mode: normalizedAssessment.mode,
+    modeLabel: TASK_MODE_LABELS_ZH[normalizedAssessment.mode] ?? "手部训练",
+    completedReps: params.completedReps,
+    targetReps: params.targetReps,
+    frameCount: savedCount,
+    hasReplay: savedCount > 0,
+    assessment: normalizedAssessment,
+  };
+
+  const existing = loadSessionRecords().filter(
+    (item) => item.sessionId !== record.sessionId
+  );
+  writeSessionRecords([record, ...existing]);
+  return record;
+}
+
+export async function deleteSessionRecord(
+  sessionId: string
+): Promise<LocalSessionRecord[]> {
+  const next = loadSessionRecords().filter((item) => item.sessionId !== sessionId);
+  writeSessionRecords(next);
+  memoryReplayStore.delete(sessionId);
+  if (hasIndexedDb()) {
+    try {
+      const db = await openReplayDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(REPLAY_STORE, "readwrite");
+        tx.objectStore(REPLAY_STORE).delete(sessionId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch {
+      // ignore IndexedDB error
+    }
+  }
+  return next;
+}
+
+export async function clearLocalArchive(): Promise<void> {
+  pendingSettlementRef = null;
+  memoryReplayStore.clear();
+  try {
+    window.localStorage.removeItem(REPORTS_KEY);
+    window.localStorage.removeItem(PRESCRIPTION_KEY);
+  } catch {
+    // ignore
+  }
+  if (!hasIndexedDb()) return;
+  try {
+    const db = await openReplayDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(REPLAY_STORE, "readwrite");
+      tx.objectStore(REPLAY_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore
+  }
+}
+
+// ---------- P06 档案聚合指标 ----------
+
+export interface TrendPoint {
+  sessionId: string;
+  label: string;
+  score: number;
+  createdAt: number;
+}
+
+export interface ArchiveSummary {
+  totalSessions: number;
+  totalMinutes: number;
+  latestScore: number | null;
+  trendPoints: TrendPoint[];
+  /** 相比首条趋势记录的变化百分比（如 +14），不足两条为 null。 */
+  improvementPct: number | null;
+  latestRecord: LocalSessionRecord | null;
+}
+
+const FOUR_WEEKS_MS = 28 * 24 * 60 * 60 * 1000;
+
+export function formatShortDate(ts: number, now = Date.now()): string {
+  const d = new Date(ts);
+  const n = new Date(now);
+  const sameDay =
+    d.getFullYear() === n.getFullYear() &&
+    d.getMonth() === n.getMonth() &&
+    d.getDate() === n.getDate();
+  if (sameDay) return "今日";
+  const yesterday = new Date(now - 24 * 60 * 60 * 1000);
+  if (
+    d.getFullYear() === yesterday.getFullYear() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getDate() === yesterday.getDate()
+  ) {
+    return "昨日";
+  }
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+export function computeArchiveSummary(
+  records: readonly LocalSessionRecord[],
+  range: "4w" | "all" = "4w",
+  now = Date.now()
+): ArchiveSummary {
+  const sortedDesc = [...records].sort((a, b) => b.createdAt - a.createdAt);
+  const totalSessions = sortedDesc.length;
+  const totalSec = sortedDesc.reduce(
+    (acc, r) => acc + Math.max(0, r.assessment.durationSec),
+    0
+  );
+  const totalMinutes = totalSessions === 0 ? 0 : Math.max(1, Math.round(totalSec / 60));
+  const latestRecord = sortedDesc[0] ?? null;
+  const latestScore = latestRecord ? Math.round(latestRecord.assessment.overall) : null;
+
+  const cutoff = range === "4w" ? now - FOUR_WEEKS_MS : 0;
+  const filteredAsc = sortedDesc
+    .filter((r) => r.createdAt >= cutoff)
+    .reverse()
+    .slice(-12);
+
+  const trendPoints: TrendPoint[] = filteredAsc.map((r) => ({
+    sessionId: r.sessionId,
+    label: formatShortDate(r.createdAt, now),
+    score: Math.round(r.assessment.overall),
+    createdAt: r.createdAt,
+  }));
+
+  let improvementPct: number | null = null;
+  if (trendPoints.length >= 2 && trendPoints[0].score > 0) {
+    const first = trendPoints[0].score;
+    const last = trendPoints[trendPoints.length - 1].score;
+    improvementPct = Math.round(((last - first) / first) * 100);
+  }
+
+  return {
+    totalSessions,
+    totalMinutes,
+    latestScore,
+    trendPoints,
+    improvementPct,
+    latestRecord,
+  };
+}

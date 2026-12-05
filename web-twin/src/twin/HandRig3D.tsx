@@ -52,8 +52,8 @@ const HOLD_POSE_MS = 450;
  * Android 端 One Euro Filter 已完成自适应去抖，网页端不再叠加低截止二次滤波，
  * 仅做轻量帧间补帧（tau ≈ 25–35ms），兼顾 60fps 顺滑与即时跟手。
  */
-const LANDMARK_INTERP_LAMBDA = 55;
-const DEFAULT_ANGLE_LAMBDA = 28;
+const LANDMARK_INTERP_LAMBDA = 80;
+const DEFAULT_ANGLE_LAMBDA = 48;
 
 /** 训练页里模型手的固定落点：手腕根节点站在舞台圆盘中间（圆盘样式见 .p2-base）。 */
 export const STAGE_LOCK_POSITION: readonly [number, number, number] = [0, 0.4, 0];

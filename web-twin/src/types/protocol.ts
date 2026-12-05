@@ -137,3 +137,110 @@ export interface CoachTip {
   text: string;
   speak?: boolean;
 }
+
+/** 端侧 / 后端统一的五维生物力学评分（0~100）。 */
+export interface FiveDimScores {
+  rom: number;
+  smoothness: number;
+  synergy: number;
+  compensation: number;
+  completion: number;
+}
+
+export interface AssessmentEvidence {
+  dimension: keyof FiveDimScores;
+  summary: string;
+  metrics: Record<string, number>;
+}
+
+export interface ClinicalRef {
+  brunnstromStage: string;
+  fmaUeEstimate: number;
+  fmaUeMax: number;
+}
+
+export interface UserFeedback {
+  /** 主观疲劳度 1（轻松）~ 5（疲劳），0 表示跳过。 */
+  fatigue: number;
+  mood: "great" | "calm" | "tired";
+  note: string;
+}
+
+export interface DataHonesty {
+  sourcesUsed: string[];
+  missingChannels: string[];
+  note: string;
+}
+
+export type SyncStatus = "local_only" | "synced";
+
+/** 对齐 01-architecture-and-protocol.md §4.4 的五维结算报告。 */
+export interface FiveDimAssessment {
+  sessionId: string;
+  mode: TaskMode;
+  durationSec: number;
+  overall: number;
+  dimensions: FiveDimScores;
+  fingerRom: [number, number, number, number, number];
+  fingerStatus: [
+    FingerStatus,
+    FingerStatus,
+    FingerStatus,
+    FingerStatus,
+    FingerStatus,
+  ];
+  /** 最弱手指下标（0~4），-1 表示五指均达标。 */
+  weakestFinger: number;
+  clinicalRef: ClinicalRef;
+  evidence: AssessmentEvidence[];
+  userFeedback: UserFeedback;
+  dataHonesty: DataHonesty;
+  syncStatus: SyncStatus;
+}
+
+export interface KnowledgeCitation {
+  docId: string;
+  title: string;
+  snippet: string;
+}
+
+export interface PlanSummary {
+  title: string;
+  cycles: number;
+  gamesIncluded: string[];
+  durationMin: number;
+  intensityLabel: string;
+}
+
+/** 对齐 01-architecture-and-protocol.md §4.5 与 rehab_prescription.schema.json。 */
+export interface RehabPrescription {
+  prescriptionId: string;
+  targetMode: TaskMode;
+  focusFingers: number[];
+  targetFlexionDeg: number;
+  holdMs: number;
+  difficulty: 1 | 2 | 3;
+  durationSec: number;
+  planSummary: PlanSummary;
+  rationale: string;
+  knowledgeCitations: KnowledgeCitation[];
+  encouragement: string;
+  safetyNotice: string;
+  generatedBy: "offline_rules" | "llm_rag";
+  userConfirmed: boolean;
+  adoptedAt?: number;
+}
+
+/** 本地档案列表项（存在 LocalStorage，帧序列按 sessionId 存 IndexedDB）。 */
+export interface LocalSessionRecord {
+  sessionId: string;
+  createdAt: number;
+  mode: TaskMode;
+  modeLabel: string;
+  completedReps: number;
+  targetReps: number;
+  frameCount: number;
+  hasReplay: boolean;
+  assessment: FiveDimAssessment;
+}
+

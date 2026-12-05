@@ -1,0 +1,200 @@
+/**
+ * P05b 个性化康复方案详情页（对齐 ai_raozhirou_p05b_plan_detail.svg）：
+ * 展示 4 周周期/频次、可自主调节的强度档位、阶段目标、每日训练时间条，
+ * 以及「采纳并同步至首页」主按钮（落盘并即时刷新 P01 首页方案卡片）。
+ */
+
+import { useMemo, useState } from "react";
+import { Calendar, CheckCircle2, ChevronLeft, ShieldCheck } from "lucide-react";
+
+import { generateOfflinePrescription } from "../offlineAgent/ruleAssistant";
+import {
+  loadAdoptedPrescription,
+  loadSessionRecords,
+  saveAdoptedPrescription,
+} from "../storage/localArchive";
+import { loadBaseline } from "../training/baselineStore";
+import type { RehabPrescription } from "../types/protocol";
+
+const DIFFICULTY_OPTIONS: readonly {
+  level: 1 | 2 | 3;
+  label: string;
+  desc: string;
+}[] = [
+  { level: 1, label: "轻柔", desc: "50° · 10分" },
+  { level: 2, label: "中等", desc: "60° · 15分" },
+  { level: 3, label: "进阶", desc: "68° · 18分" },
+];
+
+const STAGES = [
+  { week: "第 1-2 周", title: "关节唤醒与消僵", desc: "温水热敷配合五指伸展，建立稳定节奏" },
+  { week: "第 3 周", title: "重点手指强化", desc: "加入抓取苹果巩固主动握持与松开" },
+  { week: "第 4 周", title: "精细对指协同", desc: "强化四指顺序对指，减少非目标指代偿" },
+] as const;
+
+export function PlanDetailPage({
+  draft,
+  onBack,
+  onAdopted,
+}: {
+  draft?: RehabPrescription | null;
+  onBack: () => void;
+  onAdopted: () => void;
+}) {
+  const latestAssessment = useMemo(
+    () => loadSessionRecords()[0]?.assessment ?? null,
+    []
+  );
+  const baseline = useMemo(() => loadBaseline(), []);
+
+  const initialPlan = useMemo(
+    () =>
+      draft ??
+      loadAdoptedPrescription() ??
+      generateOfflinePrescription({ latestAssessment, baseline }),
+    [draft, latestAssessment, baseline]
+  );
+
+  const [difficulty, setDifficulty] = useState<1 | 2 | 3>(initialPlan.difficulty);
+
+  const activePlan = useMemo(
+    () =>
+      generateOfflinePrescription({
+        latestAssessment,
+        baseline,
+        difficultyOverride: difficulty,
+      }),
+    [latestAssessment, baseline, difficulty]
+  );
+
+  const totalMin = activePlan.planSummary.durationMin;
+  const extMin = Math.round(totalMin * 0.4);
+  const gameMin = Math.round(totalMin * 0.35);
+  const pinchMin = Math.max(2, totalMin - extMin - gameMin);
+
+  const handleAdopt = () => {
+    saveAdoptedPrescription(activePlan);
+    onAdopted();
+  };
+
+  return (
+    <div className="p5b">
+      <header className="p4-topbar">
+        <button
+          type="button"
+          className="p4-back"
+          aria-label="返回"
+          onClick={onBack}
+        >
+          <ChevronLeft size={22} />
+        </button>
+        <h1 className="p4-title">个性化康复方案</h1>
+        <span className="p4-spacer" />
+      </header>
+
+      <div className="p5b-scroll">
+        {/* 方案总览卡 */}
+        <section className="p5b-hero">
+          <span className="p5b-pill">
+            <Calendar size={13} />4 周周期 · 每周 5 天
+          </span>
+          <h2>{activePlan.planSummary.title}</h2>
+          <p>{activePlan.rationale}</p>
+          <div className="p5b-kpis">
+            <div>
+              <strong>≥ {activePlan.targetFlexionDeg}°</strong>
+              <span>目标弯曲角</span>
+            </div>
+            <div>
+              <strong>{activePlan.planSummary.cycles} 组</strong>
+              <span>每日推荐</span>
+            </div>
+            <div>
+              <strong>{totalMin} 分钟</strong>
+              <span>预计时长</span>
+            </div>
+          </div>
+        </section>
+
+        {/* 用户可控：自主调节强度档位 */}
+        <section className="p4-card" aria-label="自主调节训练强度">
+          <div className="p4-card-head">
+            <h2>训练强度（可随时下调）</h2>
+          </div>
+          <div className="p5b-diff-row">
+            {DIFFICULTY_OPTIONS.map((opt) => (
+              <button
+                key={opt.level}
+                type="button"
+                className={`p5b-diff-btn ${difficulty === opt.level ? "is-active" : ""}`}
+                onClick={() => setDifficulty(opt.level)}
+              >
+                <strong>{opt.label}</strong>
+                <span>{opt.desc}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* 每日训练时间分配条 */}
+        <section className="p4-card" aria-label="每日训练分配">
+          <div className="p4-card-head">
+            <h2>每日训练节奏（约 {totalMin} 分钟）</h2>
+          </div>
+          <div className="p5b-bar" aria-hidden="true">
+            <i style={{ flex: extMin, background: "#1E6BFF" }} />
+            <i style={{ flex: gameMin, background: "#EF4444" }} />
+            <i style={{ flex: pinchMin, background: "#10B981" }} />
+          </div>
+          <div className="p5b-legend">
+            <span>
+              <i style={{ background: "#1E6BFF" }} />
+              五指伸展 {extMin}分
+            </span>
+            <span>
+              <i style={{ background: "#EF4444" }} />
+              抓取苹果 {gameMin}分
+            </span>
+            <span>
+              <i style={{ background: "#10B981" }} />
+              拇指对指 {pinchMin}分
+            </span>
+          </div>
+        </section>
+
+        {/* 阶段目标 */}
+        <section className="p4-card" aria-label="四周阶段目标">
+          <div className="p4-card-head">
+            <h2>四周阶段目标</h2>
+          </div>
+          <ol className="p5b-stages">
+            {STAGES.map((st) => (
+              <li key={st.week}>
+                <span className="p5b-week">{st.week}</span>
+                <div>
+                  <strong>{st.title}</strong>
+                  <p>{st.desc}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <p className="p5b-safety">
+            <ShieldCheck size={14} />
+            {activePlan.safetyNotice}
+          </p>
+        </section>
+      </div>
+
+      <div className="p5b-footer">
+        <button
+          type="button"
+          className="p1-btn p1-btn-primary"
+          onClick={handleAdopt}
+        >
+          <CheckCircle2 size={20} />
+          采纳并同步至首页
+        </button>
+      </div>
+    </div>
+  );
+}

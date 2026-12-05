@@ -6,7 +6,6 @@
 
 import { useEffect, useState } from "react";
 import {
-  Camera,
   Clock3,
   Info,
   ScanLine,
@@ -17,14 +16,19 @@ import {
 import { navigate } from "../app/routes";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
 import { HandIllustration } from "../components/HandIllustration";
+import {
+  clearLocalArchive,
+  loadAdoptedPrescription,
+  loadSessionRecords,
+} from "../storage/localArchive";
 import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import {
   clearPracticeRecords,
-  hasCompletedFirstPractice,
   loadBaseline,
   type HandBaseline,
 } from "../training/baselineStore";
 import type { TwinMode } from "../training/twinTypes";
+import type { RehabPrescription } from "../types/protocol";
 
 /** 离线默认处方的目标角度（度），与 P02 伸展训练阈值一致。 */
 export const PLAN_TARGET_DEG = 65;
@@ -33,6 +37,7 @@ export function HomePage({
   activeSource,
   cameraFacing,
   onStartTraining,
+  onStartGame,
   onAssess,
   onSelectVision,
   onPreviewMock,
@@ -41,19 +46,27 @@ export function HomePage({
   activeSource: string;
   cameraFacing: "rear" | "front";
   onStartTraining: (mode: TwinMode) => void;
+  onStartGame: () => void;
   onAssess: () => void;
   onSelectVision: () => void;
   onPreviewMock: () => void;
 }) {
   const [baseline, setBaseline] = useState<HandBaseline | null>(null);
-  const [practiced, setPracticed] = useState(false);
+  const [prescription, setPrescription] = useState<RehabPrescription | null>(
+    null
+  );
+  const [hasAssessment, setHasAssessment] = useState<boolean>(() =>
+    loadSessionRecords().some((r) => r.mode === "baseline_rom")
+  );
   const [infoOpen, setInfoOpen] = useState(false);
   const [gloveOpen, setGloveOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
-    setBaseline(loadBaseline());
-    setPracticed(hasCompletedFirstPractice());
+    const assessed = loadSessionRecords().some((r) => r.mode === "baseline_rom");
+    setHasAssessment(assessed);
+    setBaseline(assessed ? loadBaseline() : null);
+    setPrescription(loadAdoptedPrescription());
   }, []);
 
   useEffect(() => {
@@ -64,12 +77,23 @@ export function HomePage({
 
   const isMock = activeSource === "mock_glove";
   const focusFinger =
-    baseline && baseline.weakestFinger >= 0 ? baseline.weakestFinger : null;
-  const focusLabel =
-    focusFinger === null
+    prescription && prescription.focusFingers.length === 1
+      ? prescription.focusFingers[0]
+      : baseline && baseline.weakestFinger >= 0
+        ? baseline.weakestFinger
+        : null;
+  const focusLabel = prescription
+    ? prescription.planSummary.title
+    : focusFinger === null
       ? "重点 · 伸展与对指"
       : `重点 · ${FINGER_NAMES_ZH[focusFinger]}伸展`;
-  const showReassessCta = practiced || baseline !== null;
+  const targetDeg = prescription?.targetFlexionDeg ?? PLAN_TARGET_DEG;
+  const planCycles = prescription?.planSummary.cycles ?? 3;
+  const planDurationMin = prescription?.planSummary.durationMin ?? 15;
+  const planIntensity = prescription?.planSummary.intensityLabel ?? "中等强度";
+  // 仅当档案中真实存在“手部评估（baseline_rom）”记录时才显示“重新手部评估”；
+  // 仅玩过抓取苹果等小游戏不会错误触发“重新手部评估”。
+  const showReassessCta = hasAssessment;
 
   const sourceLabel = isMock
     ? "仿真测试源"
@@ -128,7 +152,7 @@ export function HomePage({
       <section className="p1-card" aria-label="今日康复方案">
         <div className="p1-card-head">
           <h2>今日康复方案</h2>
-          <span className="p1-tag">离线方案</span>
+          <span className="p1-tag">{prescription ? "已同步方案" : "离线方案"}</span>
         </div>
 
         <button
@@ -142,7 +166,7 @@ export function HomePage({
             <span className={`p1-focus-tag ${focusFinger !== null ? "is-weak" : ""}`}>
               {focusLabel}
             </span>
-            <strong className="p1-target">目标 ≥ {PLAN_TARGET_DEG}°</strong>
+            <strong className="p1-target">目标 ≥ {targetDeg}°</strong>
           </div>
         </button>
 
@@ -150,13 +174,13 @@ export function HomePage({
           <button
             type="button"
             className="p1-task"
-            onClick={() => setToast("趣味游戏将在下一阶段开放")}
+            onClick={onStartGame}
           >
             <span className="p1-task-icon is-apple" aria-hidden="true">
               <AppleIcon />
             </span>
             <span className="p1-task-name">抓取苹果</span>
-            <span className="p1-task-meta">3 组</span>
+            <span className="p1-task-meta">{planCycles} 组</span>
           </button>
           <div className="p1-divider" />
           <button
@@ -168,42 +192,31 @@ export function HomePage({
               <PinchIcon />
             </span>
             <span className="p1-task-name">拇指对指</span>
-            <span className="p1-task-meta">3 组</span>
+            <span className="p1-task-meta">{planCycles} 组</span>
           </button>
         </div>
 
         <div className="p1-meta">
           <span>
             <Clock3 size={17} />
-            约 15 分钟
+            约 {planDurationMin} 分钟
           </span>
           <span>
             <SignalHigh size={17} />
-            中等强度
+            {planIntensity}
           </span>
         </div>
       </section>
 
       <div className="p1-actions">
-        {showReassessCta ? (
-          <button
-            type="button"
-            className="p1-btn p1-btn-primary"
-            onClick={onAssess}
-          >
-            <ScanLine size={21} />
-            重新手部评估
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="p1-btn p1-btn-primary"
-            onClick={() => onStartTraining("extension")}
-          >
-            <Camera size={21} />
-            开启视觉跟练
-          </button>
-        )}
+        <button
+          type="button"
+          className="p1-btn p1-btn-primary"
+          onClick={onAssess}
+        >
+          <ScanLine size={21} />
+          {showReassessCta ? "重新手部评估" : "开始手部评估"}
+        </button>
       </div>
 
       {toast && <div className="p2-toast is-visible">{toast}</div>}
@@ -232,10 +245,12 @@ export function HomePage({
             className="sheet-lab-link"
             onClick={() => {
               clearPracticeRecords();
+              void clearLocalArchive();
               setBaseline(null);
-              setPracticed(false);
+              setPrescription(null);
+              setHasAssessment(false);
               setInfoOpen(false);
-              setToast("已重置评估与跟练记录");
+              setToast("已重置评估与档案记录");
             }}
           >
             重置评估记录

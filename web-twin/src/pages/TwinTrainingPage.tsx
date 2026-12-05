@@ -22,31 +22,40 @@ import { androidHostActions } from "../adapters/androidBridge";
 import { webLog } from "../adapters/webLog";
 import { useFrameSourceApi } from "../app/FrameSourceContext";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
+import {
+  FlipCameraIcon,
+  MetricCard,
+} from "../components/TwinTrainingWidgets";
+import { evaluateFiveDim } from "../evaluator/fiveDimEvaluator";
+import {
+  saveCompletedSession,
+  setPendingSettlement,
+} from "../storage/localArchive";
 import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import { TwinSceneCanvas } from "../twin/TwinSceneCanvas";
 import { useGhostTargetAngles } from "../twin/useGhostTargetAngles";
 import {
   buildBaseline,
   loadBaseline,
-  markFirstPracticeCompleted,
   saveBaseline,
   type HandBaseline,
 } from "../training/baselineStore";
+import { isFrameTrackable } from "../training/fingerMetrics";
 import { DEFAULT_PINCH_CONFIG } from "../training/pinchTracker";
 import {
   buildFingerBadge,
-  fingerAchieved,
   useTwinTraining,
-  type TrainingSnapshot,
 } from "../training/useTwinTraining";
 import { TWIN_MODE_LABELS, type TwinMode } from "../training/twinTypes";
+import type { HandStateFrame } from "../types/protocol";
 
 /** 帧超过该时长未更新即视为追踪中断。 */
 const FRAME_STALE_MS = 900;
 /** 原生提示（如权限被拒）的展示时长。 */
 const TIP_VISIBLE_MS = 8000;
 const TOAST_VISIBLE_MS = 1200;
-const FOUR_FINGERS = [1, 2, 3, 4] as const;
+const MAX_RECORDED_FRAMES = 900;
+const RECORD_INTERVAL_MS = 65;
 
 export interface TwinTrainingPageProps {
   entry: "train" | "assess";
@@ -54,6 +63,8 @@ export interface TwinTrainingPageProps {
   onBack: () => void;
   /** 评估完成后直接开始跟练（切换到训练入口）。 */
   onStartTraining: () => void;
+  /** 训练完成结算跳转 P04 五维报告。 */
+  onCompleteToReport: () => void;
 }
 
 export function TwinTrainingPage({
@@ -61,6 +72,7 @@ export function TwinTrainingPage({
   initialMode,
   onBack,
   onStartTraining,
+  onCompleteToReport,
 }: TwinTrainingPageProps) {
   const source = useFrameSourceApi();
   const assessment = entry === "assess";
@@ -76,10 +88,13 @@ export function TwinTrainingPage({
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const [tip, setTip] = useState<{ text: string; at: number } | null>(null);
   const handledRef = useRef(false);
+  const recordedFramesRef = useRef<HandStateFrame[]>([]);
+  const lastRecordTsRef = useRef(0);
+  const startedAtRef = useRef(Date.now());
 
   const focusFinger =
     baseline && baseline.weakestFinger >= 0 ? baseline.weakestFinger : null;
-  const { snapshot, feedback, fingerPeaks, reset } = useTwinTraining(
+  const { snapshot, feedback, reset } = useTwinTraining(
     source,
     mode,
     focusFinger,
@@ -94,8 +109,26 @@ export function TwinTrainingPage({
   // 评估完成点击“开始跟练”时 entry 由 assess -> train，复位收尾标记并关闭弹窗
   useEffect(() => {
     handledRef.current = false;
+    recordedFramesRef.current = [];
+    lastRecordTsRef.current = 0;
+    startedAtRef.current = Date.now();
     setSummary(null);
   }, [entry]);
+
+  // 录制有效关键帧（~15Hz）用于端侧五维结算与 P06 3D 动作回放
+  useEffect(() => {
+    const unsub = source.subscribe((frame) => {
+      if (!isFrameTrackable(frame)) return;
+      if (
+        frame.ts - lastRecordTsRef.current >= RECORD_INTERVAL_MS &&
+        recordedFramesRef.current.length < MAX_RECORDED_FRAMES
+      ) {
+        lastRecordTsRef.current = frame.ts;
+        recordedFramesRef.current.push(frame);
+      }
+    });
+    return unsub;
+  }, [source]);
 
   // 进入 P02 才开启摄像头与推理；离开时自动暂停以省电
   useEffect(() => {
@@ -179,28 +212,86 @@ export function TwinTrainingPage({
     webLog.info(`P02 feedback kind=${feedback.kind} finger=${feedback.finger} count=${feedback.count}`);
   }, [feedback, voiceOn]);
 
+  const goToSettlementReport = () => {
+    const durationSec = Math.max(1, (Date.now() - startedAtRef.current) / 1000);
+    const taskMode = mode === "pinch" ? "twin_pinch" : "twin_extension";
+    const completedReps =
+      mode === "pinch" ? snapshot.pinchTotal : snapshot.totalReps;
+    const targetReps =
+      mode === "pinch"
+        ? DEFAULT_PINCH_CONFIG.repsPerFinger * 4
+        : snapshot.repsPerSet * snapshot.targetSets;
+
+    const assessmentObj = evaluateFiveDim({
+      sessionId: `${taskMode}_${Date.now()}`,
+      mode: taskMode,
+      frames: recordedFramesRef.current,
+      baseline,
+      durationSec,
+      taskMetrics: {
+        completedReps,
+        targetReps,
+        pinchFocusFinger: mode === "pinch" ? snapshot.pinchTarget : undefined,
+      },
+    });
+    setPendingSettlement({
+      assessment: assessmentObj,
+      completedReps,
+      targetReps,
+      frames: recordedFramesRef.current,
+      createdAt: Date.now(),
+    });
+    onCompleteToReport();
+  };
+
+  const settleRef = useRef(goToSettlementReport);
+  settleRef.current = goToSettlementReport;
+
   // 训练或评估自动收尾（每次训练只触发一次）
   useEffect(() => {
     if (handledRef.current) return;
     if (assessment && snapshot.assessRom) {
       handledRef.current = true;
       const rom = snapshot.assessRom;
+      const nowMs = Date.now();
       const next = buildBaseline(
         [rom[0], rom[1], rom[2], rom[3], rom[4]],
-        Date.now()
+        nowMs
       );
       saveBaseline(next);
       setBaseline(next);
+      // 同步写入本地康复档案（baseline_rom），保证首页“重新手部评估”与档案条数严格一致
+      const durationSec = Math.max(1, (nowMs - startedAtRef.current) / 1000);
+      const assessObj = evaluateFiveDim({
+        sessionId: `baseline_${nowMs}`,
+        mode: "baseline_rom",
+        frames: recordedFramesRef.current,
+        baseline: next,
+        durationSec,
+        taskMetrics: {
+          completedReps: snapshot.totalReps,
+          targetReps: snapshot.repsPerSet,
+        },
+      });
+      void saveCompletedSession({
+        assessment: assessObj,
+        completedReps: snapshot.totalReps,
+        targetReps: snapshot.repsPerSet,
+        frames: recordedFramesRef.current,
+        createdAt: nowMs,
+      });
       setSummary("assessment");
     } else if (!assessment && snapshot.done) {
       handledRef.current = true;
-      markFirstPracticeCompleted();
-      setSummary("training");
+      settleRef.current();
     }
-  }, [assessment, snapshot.assessRom, snapshot.done]);
+  }, [assessment, snapshot.assessRom, snapshot.done, snapshot.totalReps, snapshot.repsPerSet]);
 
   const restartTraining = () => {
     handledRef.current = false;
+    recordedFramesRef.current = [];
+    lastRecordTsRef.current = 0;
+    startedAtRef.current = Date.now();
     reset();
     setSummary(null);
   };
@@ -209,6 +300,9 @@ export function TwinTrainingPage({
     if (next === mode) return;
     webLog.info(`P02 switchMode ${mode} -> ${next}`);
     handledRef.current = false;
+    recordedFramesRef.current = [];
+    lastRecordTsRef.current = 0;
+    startedAtRef.current = Date.now();
     setSummary(null);
     setMode(next);
   };
@@ -455,23 +549,14 @@ export function TwinTrainingPage({
             type="button"
             className="p2-cta"
             onClick={() => {
-              markFirstPracticeCompleted();
-              setSummary("training");
+              handledRef.current = true;
+              goToSettlementReport();
             }}
           >
-            完成本次训练
+            完成并查看报告
           </button>
         )}
       </section>
-
-      <TrainingSummary
-        open={summary === "training"}
-        mode={mode}
-        snapshot={snapshot}
-        fingerPeaks={fingerPeaks}
-        onClose={restartTraining}
-        onBack={onBack}
-      />
 
       <BottomSheet
         open={summary === "assessment"}
@@ -533,105 +618,5 @@ export function TwinTrainingPage({
         <p className="sheet-note">仅供居家康复参考，不构成医疗诊断。</p>
       </BottomSheet>
     </div>
-  );
-}
-
-function MetricCard({
-  label,
-  value,
-  unit,
-  tone,
-}: {
-  label: string;
-  value: number | null;
-  unit?: string;
-  tone: "sky" | "cyan" | "green";
-}) {
-  return (
-    <div className={`p2-metric tone-${tone}`}>
-      <span className="p2-metric-label">{label}</span>
-      <strong className="p2-metric-value">
-        {value === null ? "--" : value}
-        {value !== null && unit && <small>{unit}</small>}
-      </strong>
-    </div>
-  );
-}
-
-function TrainingSummary({
-  open,
-  mode,
-  snapshot,
-  fingerPeaks,
-  onClose,
-  onBack,
-}: {
-  open: boolean;
-  mode: TwinMode;
-  snapshot: TrainingSnapshot;
-  fingerPeaks: readonly number[];
-  onClose: () => void;
-  onBack: () => void;
-}) {
-  const headline =
-    mode === "extension"
-      ? `${snapshot.totalReps} 次 · ${snapshot.sets} 组`
-      : `${snapshot.pinchTotal} 次对指 · ${snapshot.pinchRounds} 轮`;
-  const achieved = FOUR_FINGERS.filter((finger) =>
-    fingerAchieved(mode, finger, fingerPeaks, snapshot.pinchCounts)
-  ).length;
-
-  return (
-    <BottomSheet
-      open={open}
-      title="本次训练完成"
-      tone="dark"
-      onClose={onClose}
-    >
-      <p className="sheet-big">{headline}</p>
-      <p className="sheet-lead">达标手指 {achieved} / 4</p>
-      <ul className="finger-chips">
-        {FOUR_FINGERS.map((finger) => {
-          const ok = fingerAchieved(mode, finger, fingerPeaks, snapshot.pinchCounts);
-          return (
-            <li key={finger} className={`chip ${ok ? "status-green" : "status-yellow"}`}>
-              <span>{FINGER_NAMES_ZH[finger]}</span>
-              <strong>{ok ? "达标" : "待加强"}</strong>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="sheet-note">完整评估报告将在下一阶段开放</p>
-      <div className="sheet-actions">
-        <button type="button" className="sheet-btn" onClick={onBack}>
-          返回首页
-        </button>
-        <button type="button" className="sheet-btn is-primary" onClick={onClose}>
-          继续训练
-        </button>
-      </div>
-    </BottomSheet>
-  );
-}
-
-function FlipCameraIcon({ facing }: { facing: "rear" | "front" }) {
-  return (
-    <svg
-      viewBox="0 0 22 22"
-      width="20"
-      height="20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      style={{ transform: facing === "front" ? "scaleX(-1)" : undefined }}
-    >
-      <path d="M16.5 8.5 A6.5 6.5 0 0 0 5.3 5.5" />
-      <polyline points="17 4.8 16.5 8.5 12.8 8" />
-      <path d="M3.5 11.5 A6.5 6.5 0 0 0 14.7 14.5" />
-      <polyline points="3 15.2 3.5 11.5 7.2 12" />
-    </svg>
   );
 }

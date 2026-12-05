@@ -1,0 +1,459 @@
+/**
+ * P04 训练结算报告（对齐 AI绕指柔_P04_训练结算报告.svg，浅色医疗卡片风格）：
+ * 顶卡大号综合分 + 五维生物力学雷达图 + 3 条精简建议 + 紧凑主观疲劳点选 +
+ * 双操作按钮（问问 AI 助手 / 同步至康复档案）。
+ */
+
+import { useMemo, useState } from "react";
+import {
+  Bot,
+  Check,
+  ChevronLeft,
+  Info,
+  Sparkles,
+  TrendingUp,
+} from "lucide-react";
+
+import { BottomSheet, InfoList } from "../components/BottomSheet";
+import {
+  buildEncouragementLine,
+  buildShortRecommendations,
+} from "../evaluator/fiveDimEvaluator";
+import {
+  getPendingSettlement,
+  loadSessionRecords,
+  saveCompletedSession,
+  setPendingSettlement,
+  TASK_MODE_LABELS_ZH,
+} from "../storage/localArchive";
+import { markFirstPracticeCompleted } from "../training/baselineStore";
+import { FINGER_NAMES_ZH } from "../twin/handKinematics";
+import type { FiveDimAssessment, FiveDimScores } from "../types/protocol";
+
+const FATIGUE_OPTIONS = [
+  { level: 1, label: "轻松", emoji: "😊" },
+  { level: 2, label: "舒适", emoji: "🙂" },
+  { level: 3, label: "微累", emoji: "😐" },
+  { level: 4, label: "较累", emoji: "😓" },
+  { level: 5, label: "疲劳", emoji: "🥵" },
+] as const;
+
+const RADAR_AXES: readonly { key: keyof FiveDimScores; label: string }[] = [
+  { key: "rom", label: "活动度" },
+  { key: "smoothness", label: "流畅度" },
+  { key: "synergy", label: "协同性" },
+  { key: "compensation", label: "抗代偿" },
+  { key: "completion", label: "完成度" },
+];
+
+export function SettlementReportPage({
+  onBack,
+  onAskAssistant,
+  onSavedToArchive,
+}: {
+  onBack: () => void;
+  onAskAssistant: () => void;
+  onSavedToArchive: () => void;
+}) {
+  const pending = useMemo(() => getPendingSettlement(), []);
+  const existingRecords = useMemo(() => loadSessionRecords(), []);
+  const fallbackRecord = existingRecords[0] ?? null;
+
+  const baseAssessment: FiveDimAssessment | null =
+    pending?.assessment ?? fallbackRecord?.assessment ?? null;
+
+  const [fatigue, setFatigue] = useState<number>(
+    baseAssessment?.userFeedback.fatigue ?? 0
+  );
+  const [honestyOpen, setHonestyOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [savedToast, setSavedToast] = useState<string | null>(null);
+
+  // 计算较上次同/任意记录的分数变化
+  const previousRecord = useMemo(() => {
+    if (!baseAssessment) return null;
+    return (
+      existingRecords.find((r) => r.sessionId !== baseAssessment.sessionId) ??
+      null
+    );
+  }, [existingRecords, baseAssessment]);
+
+  if (!baseAssessment) {
+    return (
+      <div className="p4">
+        <header className="p4-topbar">
+          <button
+            type="button"
+            className="p4-back"
+            aria-label="返回"
+            onClick={onBack}
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <h1 className="p4-title">训练结算报告</h1>
+          <span className="p4-spacer" />
+        </header>
+        <div className="p4-empty">
+          <p>暂无待结算的训练记录</p>
+          <button
+            type="button"
+            className="p1-btn p1-btn-primary"
+            onClick={onBack}
+          >
+            返回首页开始训练
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const enrichedAssessment: FiveDimAssessment = {
+    ...baseAssessment,
+    userFeedback: {
+      fatigue,
+      mood: fatigue >= 4 ? "tired" : fatigue === 1 ? "great" : "calm",
+      note: "",
+    },
+  };
+
+  const overallInt = Math.round(enrichedAssessment.overall);
+  const deltaFromLast = previousRecord
+    ? Math.round(enrichedAssessment.overall - previousRecord.assessment.overall)
+    : null;
+  const encouragement = buildEncouragementLine(enrichedAssessment, deltaFromLast);
+  const recommendations = buildShortRecommendations(enrichedAssessment);
+  const focusLabel =
+    enrichedAssessment.weakestFinger >= 0
+      ? `重点：${FINGER_NAMES_ZH[enrichedAssessment.weakestFinger]}`
+      : "五指状态良好";
+  const isMock = enrichedAssessment.dataHonesty.sourcesUsed.every(
+    (s) => s === "mock_glove"
+  );
+
+  const persistIfNeeded = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await saveCompletedSession({
+        assessment: enrichedAssessment,
+        completedReps: pending?.completedReps ?? fallbackRecord?.completedReps ?? 0,
+        targetReps: pending?.targetReps ?? fallbackRecord?.targetReps ?? 10,
+        frames: pending?.frames ?? [],
+        createdAt: pending?.createdAt ?? fallbackRecord?.createdAt ?? Date.now(),
+      });
+      markFirstPracticeCompleted();
+      setPendingSettlement(null);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveToArchive = async () => {
+    await persistIfNeeded();
+    setSavedToast("已保存至本地康复档案");
+    window.setTimeout(() => {
+      onSavedToArchive();
+    }, 360);
+  };
+
+  const handleAskAssistant = async () => {
+    await persistIfNeeded();
+    onAskAssistant();
+  };
+
+  return (
+    <div className="p4">
+      <header className="p4-topbar">
+        <button
+          type="button"
+          className="p4-back"
+          aria-label="返回"
+          onClick={onBack}
+        >
+          <ChevronLeft size={22} />
+        </button>
+        <h1 className="p4-title">训练结算报告</h1>
+        <button
+          type="button"
+          className="p4-info-btn"
+          aria-label="评估数据来源说明"
+          onClick={() => setHonestyOpen(true)}
+        >
+          <Info size={19} />
+        </button>
+      </header>
+
+      <div className="p4-scroll">
+        {/* 顶卡：大号综合分 + 较上次对比 + 正向鼓励 */}
+        <section className="p4-hero" aria-label="综合评分">
+          <div className="p4-hero-top">
+            <span className="p4-mode-tag">
+              {TASK_MODE_LABELS_ZH[enrichedAssessment.mode] ?? "手部训练"}
+            </span>
+            {deltaFromLast !== null && (
+              <span
+                className={`p4-delta ${deltaFromLast >= 0 ? "is-up" : "is-down"}`}
+              >
+                <TrendingUp size={13} />
+                {deltaFromLast >= 0
+                  ? `较上次 +${deltaFromLast} 分`
+                  : `较上次 ${deltaFromLast} 分`}
+              </span>
+            )}
+          </div>
+          <div className="p4-score-row">
+            <strong className="p4-score">{overallInt}</strong>
+            <span className="p4-score-max">/ 100</span>
+          </div>
+          <p className="p4-encourage">
+            <Sparkles size={15} />
+            {encouragement}
+          </p>
+        </section>
+
+        {/* 五维雷达图卡 */}
+        <section className="p4-card" aria-label="五维生物力学评估">
+          <div className="p4-card-head">
+            <h2>五维能力评估</h2>
+            <button
+              type="button"
+              className={`p4-source-pill ${isMock ? "is-mock" : ""}`}
+              onClick={() => setHonestyOpen(true)}
+            >
+              {isMock ? "仿真评估" : "视觉评估"}
+              <Info size={13} />
+            </button>
+          </div>
+
+          <FiveDimRadarSvg dimensions={enrichedAssessment.dimensions} />
+
+          <div className="p4-card-foot">
+            <span
+              className={`p4-focus-badge ${
+                enrichedAssessment.weakestFinger >= 0 ? "is-weak" : "is-ok"
+              }`}
+            >
+              {focusLabel}
+            </span>
+            <span className="p4-clin-chip">
+              Brunnstrom {enrichedAssessment.clinicalRef.brunnstromStage} · FMA{" "}
+              {enrichedAssessment.clinicalRef.fmaUeEstimate}/66
+            </span>
+          </div>
+        </section>
+
+        {/* 康复建议卡（3 条精简短句） */}
+        <section className="p4-card" aria-label="康复建议">
+          <div className="p4-card-head">
+            <h2>本次康复建议</h2>
+          </div>
+          <ul className="p4-tips">
+            {recommendations.map((tip, idx) => (
+              <li key={idx}>
+                <span className="p4-tip-num">{idx + 1}</span>
+                <span>{tip}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {/* 轻量化主观疲劳校准（1 行点选，可跳过） */}
+        <section className="p4-card p4-fatigue-card" aria-label="主观疲劳反馈">
+          <div className="p4-card-head">
+            <h2>本次体感疲劳（可选）</h2>
+            {fatigue > 0 && (
+              <span className="p4-fatigue-val">
+                {FATIGUE_OPTIONS[fatigue - 1].label}
+              </span>
+            )}
+          </div>
+          <div className="p4-fatigue-row">
+            {FATIGUE_OPTIONS.map((opt) => (
+              <button
+                key={opt.level}
+                type="button"
+                className={`p4-fatigue-btn ${fatigue === opt.level ? "is-active" : ""}`}
+                onClick={() =>
+                  setFatigue((cur) => (cur === opt.level ? 0 : opt.level))
+                }
+              >
+                <span className="p4-fatigue-emoji">{opt.emoji}</span>
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      {/* 底部双操作按钮 */}
+      <div className="p4-actions">
+        <button
+          type="button"
+          className="p4-btn is-secondary"
+          disabled={saving}
+          onClick={() => void handleAskAssistant()}
+        >
+          <Bot size={18} />
+          问问 AI 助手
+        </button>
+        <button
+          type="button"
+          className="p4-btn is-primary"
+          disabled={saving}
+          onClick={() => void handleSaveToArchive()}
+        >
+          <Check size={18} />
+          同步至康复档案
+        </button>
+      </div>
+
+      {savedToast && <div className="p2-toast is-visible">{savedToast}</div>}
+
+      <BottomSheet
+        open={honestyOpen}
+        title="评估口径与数据说明"
+        onClose={() => setHonestyOpen(false)}
+      >
+        <InfoList
+          rows={[
+            {
+              label: "数据来源",
+              value: enrichedAssessment.dataHonesty.sourcesUsed.join(" / "),
+            },
+            {
+              label: "未接入通道",
+              value:
+                enrichedAssessment.dataHonesty.missingChannels.length > 0
+                  ? `${enrichedAssessment.dataHonesty.missingChannels.join("、")}（纯视觉模式）`
+                  : "已全通道接入",
+            },
+            {
+              label: "量表参考",
+              value: `Brunnstrom ${enrichedAssessment.clinicalRef.brunnstromStage} · FMA-UE ${enrichedAssessment.clinicalRef.fmaUeEstimate}/${enrichedAssessment.clinicalRef.fmaUeMax}（启发式映射）`,
+            },
+            {
+              label: "同步状态",
+              value: "仅保存在本机离线档案（local_only）",
+            },
+          ]}
+        />
+        <p className="sheet-note">
+          {enrichedAssessment.dataHonesty.note}
+          五维分值由端侧生物力学公式（ASSH TAM / 无量纲急动度 / 协同分离度）确定性计算，临床量表映射为运动学启发式参考，不构成医疗诊断。
+        </p>
+      </BottomSheet>
+    </div>
+  );
+}
+
+function FiveDimRadarSvg({ dimensions }: { dimensions: FiveDimScores }) {
+  const cx = 140;
+  const cy = 112;
+  const maxR = 72;
+  const rings = [0.25, 0.5, 0.75, 1];
+
+  const pointAt = (axisIdx: number, ratio: number): [number, number] => {
+    const angle = -Math.PI / 2 + (axisIdx * 2 * Math.PI) / RADAR_AXES.length;
+    return [cx + Math.cos(angle) * maxR * ratio, cy + Math.sin(angle) * maxR * ratio];
+  };
+
+  const dataPts = RADAR_AXES.map((axis, idx) =>
+    pointAt(idx, Math.max(0.08, Math.min(1, dimensions[axis.key] / 100)))
+  );
+  const polygonStr = dataPts
+    .map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`)
+    .join(" ");
+
+  return (
+    <svg viewBox="0 0 280 226" className="p4-radar" role="img" aria-label="五维生物力学雷达图">
+      <defs>
+        <linearGradient id="p4-radar-fill" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#1E6BFF" stopOpacity="0.34" />
+          <stop offset="100%" stopColor="#0EA5E9" stopOpacity="0.16" />
+        </linearGradient>
+      </defs>
+
+      {/* 同心五边形网格 */}
+      {rings.map((r) => {
+        const ringPts = RADAR_AXES.map((_, idx) => pointAt(idx, r))
+          .map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`)
+          .join(" ");
+        return (
+          <polygon
+            key={r}
+            points={ringPts}
+            fill="none"
+            stroke="#E2E8F0"
+            strokeWidth={r === 1 ? 1.4 : 1}
+          />
+        );
+      })}
+
+      {/* 放射轴线 */}
+      {RADAR_AXES.map((_, idx) => {
+        const [x, y] = pointAt(idx, 1);
+        return (
+          <line
+            key={idx}
+            x1={cx}
+            y1={cy}
+            x2={x}
+            y2={y}
+            stroke="#E2E8F0"
+            strokeWidth="1"
+          />
+        );
+      })}
+
+      {/* 能力多边形 */}
+      <polygon
+        points={polygonStr}
+        fill="url(#p4-radar-fill)"
+        stroke="#1E6BFF"
+        strokeWidth="2.4"
+        strokeLinejoin="round"
+      />
+
+      {/* 顶点圆点 */}
+      {dataPts.map(([x, y], idx) => (
+        <circle
+          key={idx}
+          cx={x}
+          cy={y}
+          r="4"
+          fill="#FFFFFF"
+          stroke="#1E6BFF"
+          strokeWidth="2.4"
+        />
+      ))}
+
+      {/* 维度名称 + 数值标签 */}
+      {RADAR_AXES.map((axis, idx) => {
+        const [lx, ly] = pointAt(idx, 1.32);
+        const val = Math.round(dimensions[axis.key]);
+        return (
+          <g key={axis.key} transform={`translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`}>
+            <text
+              textAnchor="middle"
+              y="-2"
+              fill="#334155"
+              fontSize="12"
+              fontWeight="700"
+            >
+              {axis.label}
+            </text>
+            <text
+              textAnchor="middle"
+              y="13"
+              fill="#1E6BFF"
+              fontSize="12"
+              fontWeight="800"
+            >
+              {val}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}

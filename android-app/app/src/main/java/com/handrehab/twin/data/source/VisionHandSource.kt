@@ -69,6 +69,10 @@ class VisionHandSource(
     private val facingFlow = MutableStateFlow(CameraFacing.REAR)
     private val previewFlow = MutableStateFlow<Bitmap?>(null)
 
+    /** 小窗预览是否展开；折叠时跳过缩图绘制以节省分析线程耗时。 */
+    @Volatile
+    var previewEnabled: Boolean = true
+
     private var analysisUseCase: ImageAnalysis? = null
     private var sessionId: String? = null
     private var seq = 0L
@@ -255,8 +259,10 @@ class VisionHandSource(
         val handFrame = buildFrame(result, timestampMs, now)
         if (handFrame != null) framesWithHand += 1
         if (handFrame != null) framesFlow.tryEmit(handFrame)
-        // 小窗缩图放到推理与帧发射之后执行，避免阻塞 3D 数字孪生的实时响应
-        previewFlow.value = previewDownsampler.downscale(frame)
+        // 小窗缩图仅在展开时按 ~15fps（隔帧）更新，避免与主推理争抢分析线程和主线程重绘
+        if (previewEnabled && (framesIn and 1L) == 0L) {
+            previewFlow.value = previewDownsampler.downscale(frame)
+        }
         logStats(now)
     }
 
@@ -310,6 +316,8 @@ class VisionHandSource(
         lastDetectionSummary =
             "label=$rawLabel${if (label != rawLabel) "=>latched:$label" else ""} conf=${"%.2f".format(confidence)}"
 
+        // 关键点仅做一次轻度自适应去抖，angles15 与 palmQuat 直接从同一份关键点导出，
+        // 彻底消除旧版“先滤关键点、再滤角度”的二次叠加滞后，与 HandRehab_version2026 同级跟手。
         val smoothedWorld = filter.filterLandmarks(world, timestampSec)
         val palmQuat = Kinematics15Dof.computePalmQuat(smoothedWorld, isLeftHand = isLeft)
 
@@ -320,10 +328,7 @@ class VisionHandSource(
             source = sourceValue,
             handedness = twinHandedness(label),
             confidence = confidence,
-            angles15 = filter.filterAngles(
-                Kinematics15Dof.computeAngles15(smoothedWorld, isLeftHand = isLeft),
-                timestampSec,
-            ),
+            angles15 = Kinematics15Dof.computeAngles15(smoothedWorld, isLeftHand = isLeft),
             palmQuat = palmQuat,
             wristPos = filter.filterWristPos(positionTracker.update(normalizedXy), timestampSec),
             landmarks21 = if (includeLandmarks) smoothedWorld else null,
@@ -410,9 +415,10 @@ class VisionHandSource(
         private const val MAX_ANALYZE_ERROR_LOGS = 5
         private const val HAND_SWITCH_CONFIDENCE = 0.6f
         private const val HAND_SWITCH_FRAMES = 20
-        private const val VISION_FILTER_MIN_CUTOFF = 3.5f
-        private const val VISION_FILTER_BETA = 0.08f
-        private const val VISION_FILTER_D_CUTOFF = 3.0f
+        // 极轻去抖参数：静止时轻微滤除像素噪点（tau ≈ 20ms），一动即抬高截止频率至 >60Hz（几乎零滞后）
+        private const val VISION_FILTER_MIN_CUTOFF = 8.0f
+        private const val VISION_FILTER_BETA = 0.50f
+        private const val VISION_FILTER_D_CUTOFF = 6.0f
 
         private const val MEDIAPIPE_LEFT = "Left"
         private const val MEDIAPIPE_RIGHT = "Right"
