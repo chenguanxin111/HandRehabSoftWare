@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pause, Play, X } from "lucide-react";
 
 import type { TrendPoint } from "../storage/localArchive";
+import { handLabelZh } from "../training/baselineStore";
 import { TwinSceneCanvas } from "../twin/TwinSceneCanvas";
 import { createNeutralAngles15 } from "../twin/handKinematics";
 import type {
@@ -36,6 +37,16 @@ function fallbackReplayFrame(): HandStateFrame {
 }
 
 export function TrendLineChart({ points }: { points: readonly TrendPoint[] }) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  // 每次记录数或时间范围变化时自动滚至最右侧（最新一次训练），向左滑动即可查看更早与多日记录
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollLeft = el.scrollWidth;
+  }, [points.length]);
+
   if (points.length === 0) {
     return (
       <div className="p6-trend-empty">
@@ -44,13 +55,19 @@ export function TrendLineChart({ points }: { points: readonly TrendPoint[] }) {
     );
   }
 
-  const w = 310;
-  const h = 118;
-  const padX = 24;
-  const padTop = 18;
-  const padBot = 24;
-  const plotW = w - padX * 2;
+  const h = 144;
+  const padTop = 22;
+  const padBot = 38;
   const plotH = h - padTop - padBot;
+  const padX = 28;
+  const stepX = 56;
+  const minW = 264;
+  const w =
+    points.length <= 1
+      ? minW
+      : Math.max(minW, padX * 2 + (points.length - 1) * stepX);
+  const plotW = w - padX * 2;
+  const scrollable = points.length >= 5;
 
   const coords = points.map((pt, idx) => {
     const x =
@@ -70,72 +87,197 @@ export function TrendLineChart({ points }: { points: readonly TrendPoint[] }) {
       ? `${linePath} L${coords[coords.length - 1].x.toFixed(1)} ${(h - padBot).toFixed(1)} L${coords[0].x.toFixed(1)} ${(h - padBot).toFixed(1)} Z`
       : "";
 
+  const activePoint =
+    points.find((p) => p.sessionId === selectedId) ?? points[points.length - 1];
+  const yTicks = [100, 75, 50, 25] as const;
+
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="p6-trend-svg" role="img" aria-label="评分趋势图">
-      <defs>
-        <linearGradient id="p6-area" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#1E6BFF" stopOpacity="0.22" />
-          <stop offset="100%" stopColor="#1E6BFF" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      {[0.25, 0.5, 0.75, 1].map((g) => {
-        const y = padTop + (1 - g) * plotH;
-        return (
-          <line
-            key={g}
-            x1={padX}
-            y1={y}
-            x2={w - padX}
-            y2={y}
-            stroke="#EEF2F6"
-            strokeWidth="1"
-          />
-        );
-      })}
-      {areaPath && <path d={areaPath} fill="url(#p6-area)" />}
-      {coords.length >= 2 && (
-        <path
-          d={linePath}
-          fill="none"
-          stroke="#1E6BFF"
-          strokeWidth="2.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
-      {coords.map(({ x, y, pt }) => (
-        <g key={pt.sessionId}>
-          <circle
-            cx={x}
-            cy={y}
-            r="4.2"
-            fill="#FFFFFF"
-            stroke="#1E6BFF"
-            strokeWidth="2.4"
-          />
-          <text
-            x={x}
-            y={y - 9}
-            textAnchor="middle"
-            fill="#1E6BFF"
-            fontSize="10"
-            fontWeight="700"
+    <div className="p6-trend-wrap">
+      <div className="p6-trend-meta">
+        <span className="p6-trend-selected">
+          {activePoint.dateLabel} {activePoint.timeLabel} ·{" "}
+          {handLabelZh(activePoint.handedness)} · {activePoint.modeLabel} ·{" "}
+          <strong>{activePoint.score} 分</strong>
+        </span>
+        {scrollable && (
+          <span className="p6-trend-swipe">左右滑动 · 共 {points.length} 次</span>
+        )}
+      </div>
+
+      <div className="p6-trend-frame">
+        {/* 左侧固定 Y 轴刻度，横向滚动时保持对齐可读 */}
+        <svg
+          width="30"
+          height={h}
+          viewBox={`0 0 30 ${h}`}
+          className="p6-trend-yaxis"
+          aria-hidden="true"
+        >
+          {yTicks.map((val) => {
+            const y = padTop + (1 - val / 100) * plotH;
+            return (
+              <text
+                key={val}
+                x="26"
+                y={y + 3.5}
+                textAnchor="end"
+                fill="#94A3B8"
+                fontSize="10"
+                fontWeight="600"
+              >
+                {val}
+              </text>
+            );
+          })}
+        </svg>
+
+        {/* 横向可滚动折线区（单日多次 & 多日连续查看） */}
+        <div
+          ref={scrollRef}
+          className="p6-trend-scroll"
+          aria-label="康复评分趋势横滚图"
+        >
+          <svg
+            width={w}
+            height={h}
+            viewBox={`0 0 ${w} ${h}`}
+            className="p6-trend-svg"
+            role="img"
+            aria-label="评分趋势图"
           >
-            {pt.score}
-          </text>
-          <text
-            x={x}
-            y={h - 6}
-            textAnchor="middle"
-            fill="#94A3B8"
-            fontSize="10"
-            fontWeight="600"
-          >
-            {pt.label}
-          </text>
-        </g>
-      ))}
-    </svg>
+            <defs>
+              <linearGradient id="p6-area" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#1E6BFF" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#1E6BFF" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+
+            {/* 水平参考网格线 */}
+            {yTicks.map((val) => {
+              const y = padTop + (1 - val / 100) * plotH;
+              return (
+                <line
+                  key={val}
+                  x1={0}
+                  y1={y}
+                  x2={w}
+                  y2={y}
+                  stroke="#EEF2F6"
+                  strokeWidth="1"
+                />
+              );
+            })}
+            <line
+              x1={0}
+              y1={h - padBot}
+              x2={w}
+              y2={h - padBot}
+              stroke="#E2E8F0"
+              strokeWidth="1"
+            />
+
+            {/* 跨日虚线分隔：清晰区分多日记录与同日多次记录 */}
+            {coords.map((c, idx) => {
+              if (idx === 0) return null;
+              const prev = coords[idx - 1];
+              if (prev.pt.dateLabel === c.pt.dateLabel) return null;
+              const divX = (prev.x + c.x) / 2;
+              return (
+                <line
+                  key={`day-${c.pt.sessionId}`}
+                  x1={divX}
+                  y1={padTop - 4}
+                  x2={divX}
+                  y2={h - padBot + 4}
+                  stroke="#CBD5E1"
+                  strokeWidth="1"
+                  strokeDasharray="3 3"
+                />
+              );
+            })}
+
+            {areaPath && <path d={areaPath} fill="url(#p6-area)" />}
+            {coords.length >= 2 && (
+              <path
+                d={linePath}
+                fill="none"
+                stroke="#1E6BFF"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+
+            {coords.map(({ x, y, pt }) => {
+              const isSelected = activePoint.sessionId === pt.sessionId;
+              return (
+                <g
+                  key={pt.sessionId}
+                  className="p6-trend-node"
+                  onClick={() => setSelectedId(pt.sessionId)}
+                >
+                  {/* 扩大触控热区，便于手指点选任意节点 */}
+                  <rect
+                    x={x - 22}
+                    y={padTop - 14}
+                    width={44}
+                    height={h - padTop + 14}
+                    fill="transparent"
+                  />
+                  {isSelected && (
+                    <circle
+                      cx={x}
+                      cy={y}
+                      r="8.5"
+                      fill="rgba(30, 107, 255, 0.14)"
+                    />
+                  )}
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r={isSelected ? 4.8 : 4.1}
+                    fill={isSelected ? "#1E6BFF" : "#FFFFFF"}
+                    stroke="#1E6BFF"
+                    strokeWidth="2.4"
+                  />
+                  <text
+                    x={x}
+                    y={y - 10}
+                    textAnchor="middle"
+                    fill="#1E6BFF"
+                    fontSize="11"
+                    fontWeight="800"
+                  >
+                    {pt.score}
+                  </text>
+                  {/* 横轴双行时间标签：第一行 MM/DD，第二行 HH:mm */}
+                  <text
+                    x={x}
+                    y={h - 20}
+                    textAnchor="middle"
+                    fill={isSelected ? "#0F172A" : "#64748B"}
+                    fontSize="10"
+                    fontWeight={isSelected ? "700" : "600"}
+                  >
+                    {pt.dateLabel}
+                  </text>
+                  <text
+                    x={x}
+                    y={h - 7}
+                    textAnchor="middle"
+                    fill={isSelected ? "#1E6BFF" : "#94A3B8"}
+                    fontSize="9.5"
+                    fontWeight="600"
+                  >
+                    {pt.timeLabel}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -184,7 +326,7 @@ export function SessionReplayModal({
   const handedness =
     activeFrame?.handedness === "left" || activeFrame?.handedness === "right"
       ? activeFrame.handedness
-      : "right";
+      : record.handedness;
   const fingerStatus = record.assessment.fingerStatus as readonly [
     FingerStatus,
     FingerStatus,
@@ -203,7 +345,9 @@ export function SessionReplayModal({
       <div className="replay-modal">
         <header className="replay-modal-head">
           <div>
-            <h3>{record.modeLabel} · 3D 动作回放</h3>
+            <h3>
+              {handLabelZh(record.handedness)} · {record.modeLabel} · 3D 回放
+            </h3>
             <span>
               综合 {Math.round(record.assessment.overall)} 分 · {frames.length} 帧
             </span>

@@ -84,6 +84,7 @@ describe("localArchive & offline prescription", () => {
 
     await saveCompletedSession({
       assessment: firstReport,
+      handedness: "left",
       completedReps: 6,
       targetReps: 10,
       frames: firstFrames,
@@ -91,6 +92,7 @@ describe("localArchive & offline prescription", () => {
     });
     await saveCompletedSession({
       assessment: latestReport,
+      handedness: "right",
       completedReps: 12,
       targetReps: 12,
       frames: latestFrames,
@@ -100,6 +102,8 @@ describe("localArchive & offline prescription", () => {
     const records = loadSessionRecords();
     expect(records).toHaveLength(2);
     expect(records[0].sessionId).toBe("sess_today");
+    expect(records[0].handedness).toBe("right");
+    expect(records[1].handedness).toBe("left");
     expect(records[0].assessment.syncStatus).toBe("local_only");
     expect(records[0].hasReplay).toBe(true);
 
@@ -109,6 +113,8 @@ describe("localArchive & offline prescription", () => {
     const summary = computeArchiveSummary(records, "4w", now);
     expect(summary.totalSessions).toBe(2);
     expect(summary.trendPoints).toHaveLength(2);
+    expect(summary.trendPoints[0].dateLabel).toMatch(/^\d{2}\/\d{2}$/);
+    expect(summary.trendPoints[0].timeLabel).toMatch(/^\d{2}:\d{2}$/);
     expect(summary.improvementPct).not.toBeNull();
     expect(summary.improvementPct!).toBeGreaterThan(0);
 

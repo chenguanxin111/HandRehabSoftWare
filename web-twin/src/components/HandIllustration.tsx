@@ -69,9 +69,11 @@ const FINGERS: readonly FingerSpec[] = [
 
 export function HandIllustration({
   highlightFinger,
+  hand = "right",
   size = 94,
 }: {
   highlightFinger: number | null;
+  hand?: "left" | "right";
   size?: number;
 }) {
   const uid = useId().replace(/:/g, "");
@@ -87,6 +89,10 @@ export function HandIllustration({
       height={Math.round((size * 122) / 112)}
       aria-hidden="true"
       className="hand-illustration"
+      style={{
+        transform: hand === "right" ? "scaleX(-1)" : undefined,
+        transition: "transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)",
+      }}
     >
       <defs>
         <radialGradient id={haloGradId} cx="52%" cy="54%" r="50%">

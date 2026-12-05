@@ -36,6 +36,7 @@ import { TwinSceneCanvas } from "../twin/TwinSceneCanvas";
 import { useGhostTargetAngles } from "../twin/useGhostTargetAngles";
 import {
   buildBaseline,
+  handLabelZh,
   loadBaseline,
   saveBaseline,
   type HandBaseline,
@@ -47,7 +48,7 @@ import {
   useTwinTraining,
 } from "../training/useTwinTraining";
 import { TWIN_MODE_LABELS, type TwinMode } from "../training/twinTypes";
-import type { HandStateFrame } from "../types/protocol";
+import type { HandStateFrame, TrainingHand } from "../types/protocol";
 
 /** 帧超过该时长未更新即视为追踪中断。 */
 const FRAME_STALE_MS = 900;
@@ -60,6 +61,8 @@ const RECORD_INTERVAL_MS = 65;
 export interface TwinTrainingPageProps {
   entry: "train" | "assess";
   initialMode: TwinMode;
+  expectedHand: TrainingHand;
+  onSwitchExpectedHand: (hand: TrainingHand) => void;
   onBack: () => void;
   /** 评估完成后直接开始跟练（切换到训练入口）。 */
   onStartTraining: () => void;
@@ -70,12 +73,17 @@ export interface TwinTrainingPageProps {
 export function TwinTrainingPage({
   entry,
   initialMode,
+  expectedHand,
+  onSwitchExpectedHand,
   onBack,
   onStartTraining,
   onCompleteToReport,
 }: TwinTrainingPageProps) {
   const source = useFrameSourceApi();
   const assessment = entry === "assess";
+  const handText = handLabelZh(expectedHand);
+  const otherHand: TrainingHand = expectedHand === "left" ? "right" : "left";
+  const otherHandText = handLabelZh(otherHand);
 
   const [mode, setMode] = useState<TwinMode>(initialMode);
   const [ghostVisible, setGhostVisible] = useState(false);
@@ -99,26 +107,33 @@ export function TwinTrainingPage({
     mode,
     focusFinger,
     baseline,
-    { assessment }
+    { assessment, expectedHand }
   );
 
   useEffect(() => {
-    setBaseline(loadBaseline());
-  }, []);
+    setBaseline(loadBaseline(expectedHand));
+  }, [expectedHand]);
 
-  // 评估完成点击“开始跟练”时 entry 由 assess -> train，复位收尾标记并关闭弹窗
+  // 评估完成点击“开始跟练”或切换左右手时复位收尾标记并关闭弹窗
   useEffect(() => {
     handledRef.current = false;
     recordedFramesRef.current = [];
     lastRecordTsRef.current = 0;
     startedAtRef.current = Date.now();
     setSummary(null);
-  }, [entry]);
+  }, [entry, expectedHand]);
 
-  // 录制有效关键帧（~15Hz）用于端侧五维结算与 P06 3D 动作回放
+  // 录制有效关键帧（~15Hz，仅记录目标手别帧，防止另一只手混入评估与回放）
   useEffect(() => {
     const unsub = source.subscribe((frame) => {
       if (!isFrameTrackable(frame)) return;
+      if (
+        frame.source !== "mock_glove" &&
+        (frame.handedness === "left" || frame.handedness === "right") &&
+        frame.handedness !== expectedHand
+      ) {
+        return;
+      }
       if (
         frame.ts - lastRecordTsRef.current >= RECORD_INTERVAL_MS &&
         recordedFramesRef.current.length < MAX_RECORDED_FRAMES
@@ -128,7 +143,7 @@ export function TwinTrainingPage({
       }
     });
     return unsub;
-  }, [source]);
+  }, [source, expectedHand]);
 
   // 进入 P02 才开启摄像头与推理；离开时自动暂停以省电
   useEffect(() => {
@@ -236,6 +251,7 @@ export function TwinTrainingPage({
     });
     setPendingSettlement({
       assessment: assessmentObj,
+      handedness: expectedHand,
       completedReps,
       targetReps,
       frames: recordedFramesRef.current,
@@ -258,12 +274,12 @@ export function TwinTrainingPage({
         [rom[0], rom[1], rom[2], rom[3], rom[4]],
         nowMs
       );
-      saveBaseline(next);
+      saveBaseline(next, expectedHand);
       setBaseline(next);
-      // 同步写入本地康复档案（baseline_rom），保证首页“重新手部评估”与档案条数严格一致
+      // 同步写入本地康复档案（baseline_rom），标明左右手，保证首页与档案严格一致
       const durationSec = Math.max(1, (nowMs - startedAtRef.current) / 1000);
       const assessObj = evaluateFiveDim({
-        sessionId: `baseline_${nowMs}`,
+        sessionId: `baseline_${expectedHand}_${nowMs}`,
         mode: "baseline_rom",
         frames: recordedFramesRef.current,
         baseline: next,
@@ -275,6 +291,7 @@ export function TwinTrainingPage({
       });
       void saveCompletedSession({
         assessment: assessObj,
+        handedness: expectedHand,
         completedReps: snapshot.totalReps,
         targetReps: snapshot.repsPerSet,
         frames: recordedFramesRef.current,
@@ -285,7 +302,14 @@ export function TwinTrainingPage({
       handledRef.current = true;
       settleRef.current();
     }
-  }, [assessment, snapshot.assessRom, snapshot.done, snapshot.totalReps, snapshot.repsPerSet]);
+  }, [
+    assessment,
+    expectedHand,
+    snapshot.assessRom,
+    snapshot.done,
+    snapshot.totalReps,
+    snapshot.repsPerSet,
+  ]);
 
   const restartTraining = () => {
     handledRef.current = false;
@@ -318,22 +342,37 @@ export function TwinTrainingPage({
   const isMock = latest?.source === "mock_glove";
   const noInput = !isAndroidHost && !source.localMockEnabled;
   const tracked = fresh && snapshot.tracked;
+  const wrongHand = tracked && snapshot.wrongHand;
   const facing = source.bridgeState?.cameraFacing ?? "rear";
 
-  const pillClass = isMock ? "is-mock" : tracked ? "is-tracking" : "is-idle";
+  const pillClass = isMock
+    ? "is-mock"
+    : wrongHand
+      ? "is-mock"
+      : tracked
+        ? "is-tracking"
+        : "is-idle";
   const pillText = isMock
-    ? "仿真测试数据"
+    ? `仿真测试 · ${handText}`
     : noInput
       ? "等待画面输入"
-      : tracked
-        ? "视觉追踪中"
-        : "请将手置于镜头前";
+      : wrongHand
+        ? `手别不符 · 请用${handText}`
+        : tracked
+          ? `${handText}追踪中`
+          : `请伸出${handText}`;
   const badge = buildFingerBadge(snapshot.fingerStatus, snapshot.statusReady, baseline);
   const tipVisible = tip !== null && now - tip.at < TIP_VISIBLE_MS;
 
   const coachCue = useMemo(() => {
     if (!tracked || summary) return null;
-    if (assessment) return { text: "握拳 → 张开，重复 3 次", tone: "info" as const };
+    if (wrongHand) {
+      return {
+        text: `检测到${otherHandText}，请换用${handText}`,
+        tone: "warn" as const,
+      };
+    }
+    if (assessment) return { text: `用${handText}握拳 → 张开，重复 3 次`, tone: "info" as const };
     if (mode === "pinch") {
       return snapshot.relaxHint
         ? { text: "其余手指放松", tone: "warn" as const }
@@ -348,12 +387,12 @@ export function TwinTrainingPage({
     return snapshot.isArmed
       ? { text: "握拳", tone: "info" as const }
       : { text: "请先张开手掌", tone: "info" as const };
-  }, [tracked, summary, assessment, mode, snapshot]);
+  }, [tracked, wrongHand, summary, assessment, mode, snapshot, handText, otherHandText]);
 
   const handSide =
     latest?.handedness === "left" || latest?.handedness === "right"
       ? latest.handedness
-      : "right";
+      : expectedHand;
 
   const actionTitle = assessment
     ? "手部评估"
@@ -383,7 +422,9 @@ export function TwinTrainingPage({
         >
           <ChevronLeft size={22} />
         </button>
-        <h1 className="p2-title">{assessment ? "数字孪生评估" : "数字孪生训练"}</h1>
+        <h1 className="p2-title">
+          {assessment ? `${handText}评估` : `${handText}训练`}
+        </h1>
         <div className="p2-actions">
           {isAndroidHost ? (
             <>
@@ -440,6 +481,18 @@ export function TwinTrainingPage({
           <span className="p2-badge tone-idle">手指状态评估中</span>
         )}
       </div>
+
+      {wrongHand && (
+        <div className="p2-banner" role="alert">
+          <span>当前检测到{otherHandText}，已暂停计次；请换用{handText}</span>
+          <button
+            type="button"
+            onClick={() => onSwitchExpectedHand(otherHand)}
+          >
+            改练{otherHandText}
+          </button>
+        </div>
+      )}
 
       {tipVisible && (
         <div className="p2-banner" role="alert">

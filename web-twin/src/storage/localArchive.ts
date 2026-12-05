@@ -12,6 +12,7 @@ import type {
   LocalSessionRecord,
   RehabPrescription,
   TaskMode,
+  TrainingHand,
 } from "../types/protocol";
 
 const REPORTS_KEY = "handrehab.m3.reports";
@@ -34,6 +35,7 @@ export const TASK_MODE_LABELS_ZH: Record<TaskMode, string> = {
 /** 训练刚结束、等待用户在 P04 结算页确认保存的临时上下文（仅会话内有效）。 */
 export interface PendingSettlement {
   assessment: FiveDimAssessment;
+  handedness: TrainingHand;
   completedReps: number;
   targetReps: number;
   frames: HandStateFrame[];
@@ -73,7 +75,10 @@ export function loadSessionRecords(): LocalSessionRecord[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed as LocalSessionRecord[];
+    return (parsed as Partial<LocalSessionRecord>[]).map((item) => ({
+      ...(item as LocalSessionRecord),
+      handedness: item.handedness === "left" ? "left" : "right",
+    }));
   } catch {
     return [];
   }
@@ -90,9 +95,18 @@ function writeSessionRecords(records: LocalSessionRecord[]): void {
   }
 }
 
-export function loadAdoptedPrescription(): RehabPrescription | null {
+function prescriptionKeyFor(hand?: TrainingHand): string {
+  return hand ? `${PRESCRIPTION_KEY}.${hand}` : PRESCRIPTION_KEY;
+}
+
+export function loadAdoptedPrescription(
+  hand?: TrainingHand
+): RehabPrescription | null {
   try {
-    const raw = window.localStorage.getItem(PRESCRIPTION_KEY);
+    let raw = window.localStorage.getItem(prescriptionKeyFor(hand));
+    if (!raw && hand === "right") {
+      raw = window.localStorage.getItem(PRESCRIPTION_KEY);
+    }
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RehabPrescription>;
     if (!parsed || typeof parsed.prescriptionId !== "string") return null;
@@ -102,14 +116,20 @@ export function loadAdoptedPrescription(): RehabPrescription | null {
   }
 }
 
-export function saveAdoptedPrescription(rx: RehabPrescription): RehabPrescription {
+export function saveAdoptedPrescription(
+  rx: RehabPrescription,
+  hand?: TrainingHand
+): RehabPrescription {
   const confirmed: RehabPrescription = {
     ...rx,
     userConfirmed: true,
     adoptedAt: rx.adoptedAt ?? Date.now(),
   };
   try {
-    window.localStorage.setItem(PRESCRIPTION_KEY, JSON.stringify(confirmed));
+    window.localStorage.setItem(
+      prescriptionKeyFor(hand),
+      JSON.stringify(confirmed)
+    );
   } catch {
     // 静默忽略
   }
@@ -188,6 +208,7 @@ export async function loadReplayFrames(
 /** 原子保存一次完整训练：报告写入 LocalStorage（syncStatus: "local_only"），帧序列写入 IndexedDB。 */
 export async function saveCompletedSession(params: {
   assessment: FiveDimAssessment;
+  handedness?: TrainingHand;
   completedReps: number;
   targetReps: number;
   frames: readonly HandStateFrame[];
@@ -209,6 +230,7 @@ export async function saveCompletedSession(params: {
     createdAt,
     mode: normalizedAssessment.mode,
     modeLabel: TASK_MODE_LABELS_ZH[normalizedAssessment.mode] ?? "手部训练",
+    handedness: params.handedness === "left" ? "left" : "right",
     completedReps: params.completedReps,
     targetReps: params.targetReps,
     frameCount: savedCount,
@@ -252,6 +274,8 @@ export async function clearLocalArchive(): Promise<void> {
   try {
     window.localStorage.removeItem(REPORTS_KEY);
     window.localStorage.removeItem(PRESCRIPTION_KEY);
+    window.localStorage.removeItem(prescriptionKeyFor("left"));
+    window.localStorage.removeItem(prescriptionKeyFor("right"));
   } catch {
     // ignore
   }
@@ -275,6 +299,12 @@ export async function clearLocalArchive(): Promise<void> {
 export interface TrendPoint {
   sessionId: string;
   label: string;
+  /** 日期行（如 12/05），用于趋势图横轴第一行与跨日分隔。 */
+  dateLabel: string;
+  /** 时刻行（如 19:00），用于趋势图横轴第二行，支持单日多次清晰展示。 */
+  timeLabel: string;
+  modeLabel: string;
+  handedness: TrainingHand;
   score: number;
   createdAt: number;
 }
@@ -310,6 +340,20 @@ export function formatShortDate(ts: number, now = Date.now()): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`;
+}
+
+export function formatMonthDay(ts: number): string {
+  const d = new Date(ts);
+  return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`;
+}
+
+export function formatHourMinute(ts: number): string {
+  const d = new Date(ts);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
 export function computeArchiveSummary(
   records: readonly LocalSessionRecord[],
   range: "4w" | "all" = "4w",
@@ -326,14 +370,18 @@ export function computeArchiveSummary(
   const latestScore = latestRecord ? Math.round(latestRecord.assessment.overall) : null;
 
   const cutoff = range === "4w" ? now - FOUR_WEEKS_MS : 0;
+  // 保留时间范围内全部记录，配合趋势图横向滚动查看单日多次及多日变化
   const filteredAsc = sortedDesc
     .filter((r) => r.createdAt >= cutoff)
-    .reverse()
-    .slice(-12);
+    .reverse();
 
   const trendPoints: TrendPoint[] = filteredAsc.map((r) => ({
     sessionId: r.sessionId,
     label: formatShortDate(r.createdAt, now),
+    dateLabel: formatMonthDay(r.createdAt),
+    timeLabel: formatHourMinute(r.createdAt),
+    modeLabel: r.modeLabel,
+    handedness: r.handedness,
     score: Math.round(r.assessment.overall),
     createdAt: r.createdAt,
   }));

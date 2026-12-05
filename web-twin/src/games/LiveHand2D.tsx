@@ -27,6 +27,7 @@ export interface StagePos {
 export interface LiveHand2DVisualState {
   tracked: boolean;
   grasping: boolean;
+  wrongHand: boolean;
   holdProgress: number;
   stage: "hanging" | "held" | "falling";
 }
@@ -212,6 +213,7 @@ function drawLandmarksHand2D(
   pos: StagePos,
   lm: readonly [number, number, number][],
   grasping: boolean,
+  wrongHand: boolean,
   holdProgress: number
 ): void {
   ctx.clearRect(0, 0, width, height);
@@ -242,14 +244,24 @@ function drawLandmarksHand2D(
     };
   }
 
-  const primaryStroke = grasping ? "#34D399" : "#38BDF8";
-  const accentStroke = grasping ? "#10B981" : "#00E5FF";
-  const fingerFill = grasping
-    ? "rgba(16, 185, 129, 0.24)"
-    : "rgba(56, 189, 248, 0.18)";
+  const primaryStroke = wrongHand
+    ? "#F59E0B"
+    : grasping
+      ? "#34D399"
+      : "#38BDF8";
+  const accentStroke = wrongHand
+    ? "#FBBF24"
+    : grasping
+      ? "#10B981"
+      : "#00E5FF";
+  const fingerFill = wrongHand
+    ? "rgba(245, 158, 11, 0.22)"
+    : grasping
+      ? "rgba(16, 185, 129, 0.24)"
+      : "rgba(56, 189, 248, 0.18)";
 
   // 1. 柔和扫描光晕与刻度虚线环
-  drawAuraAndRing(ctx, cx, cy, 74 * scaleRatio, grasping, holdProgress);
+  drawAuraAndRing(ctx, cx, cy, 74 * scaleRatio, grasping && !wrongHand, holdProgress);
 
   // 2. 半透明渐变手掌多边形（0 -> 1 -> 2 -> 5 -> 9 -> 13 -> 17 -> 0）
   const palmGrad = ctx.createLinearGradient(
@@ -260,11 +272,19 @@ function drawLandmarksHand2D(
   );
   palmGrad.addColorStop(
     0,
-    grasping ? "rgba(52, 211, 153, 0.34)" : "rgba(56, 189, 248, 0.28)"
+    wrongHand
+      ? "rgba(245, 158, 11, 0.30)"
+      : grasping
+        ? "rgba(52, 211, 153, 0.34)"
+        : "rgba(56, 189, 248, 0.28)"
   );
   palmGrad.addColorStop(
     1,
-    grasping ? "rgba(16, 185, 129, 0.15)" : "rgba(30, 107, 255, 0.18)"
+    wrongHand
+      ? "rgba(217, 119, 6, 0.14)"
+      : grasping
+        ? "rgba(16, 185, 129, 0.15)"
+        : "rgba(30, 107, 255, 0.18)"
   );
 
   ctx.save();
@@ -593,6 +613,7 @@ export function LiveHand2DCanvas({
           smoothPos,
           smoothLandmarks,
           visual.grasping,
+          visual.wrongHand,
           visual.holdProgress
         );
       } else {

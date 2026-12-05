@@ -1,16 +1,43 @@
 /**
- * 手部评估基线（M2）：由 P02 评估模式采集的各指屈伸行程，保存在 LocalStorage。
- * 用于首页“重点手指”提示与 P02 实时状态徽章；M3 将升级为完整的本地档案库。
+ * 左右手训练选择与分侧手部评估基线：
+ * - 持久化当前选中的训练手别（左手 / 右手）；
+ * - 左右手各自独立维护一套 ROM 基线，互不覆盖。
  */
 
-import type { FingerStatus } from "../types/protocol";
+import type { FingerStatus, TrainingHand } from "../types/protocol";
 import {
   FINGER_REFERENCE_ROM_DEG,
   fingerStatusFromRom,
 } from "./fingerMetrics";
 
-const STORAGE_KEY = "handrehab.m2.baseline";
+const LEGACY_STORAGE_KEY = "handrehab.m2.baseline";
 const PRACTICE_DONE_KEY = "handrehab.m2.practice_done";
+const ACTIVE_HAND_KEY = "handrehab.m3.active_hand";
+
+function baselineKeyFor(hand: TrainingHand): string {
+  return `${LEGACY_STORAGE_KEY}.${hand}`;
+}
+
+export function handLabelZh(hand: TrainingHand): string {
+  return hand === "left" ? "左手" : "右手";
+}
+
+export function loadSelectedHand(): TrainingHand {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_HAND_KEY);
+    return raw === "left" ? "left" : "right";
+  } catch {
+    return "right";
+  }
+}
+
+export function saveSelectedHand(hand: TrainingHand): void {
+  try {
+    window.localStorage.setItem(ACTIVE_HAND_KEY, hand);
+  } catch {
+    // 存储不可用时静默忽略
+  }
+}
 
 export interface HandBaseline {
   /** 采集时间（Unix 毫秒）。 */
@@ -59,9 +86,14 @@ export function buildBaseline(
   };
 }
 
-export function loadBaseline(): HandBaseline | null {
+export function loadBaseline(hand?: TrainingHand): HandBaseline | null {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const targetHand = hand ?? loadSelectedHand();
+    let raw = window.localStorage.getItem(baselineKeyFor(targetHand));
+    // 兼容旧版未分左右手的数据（仅回退给右手，避免污染左手）
+    if (!raw && targetHand === "right") {
+      raw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    }
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<HandBaseline>;
     if (
@@ -86,9 +118,16 @@ export function loadBaseline(): HandBaseline | null {
   }
 }
 
-export function saveBaseline(baseline: HandBaseline): void {
+export function saveBaseline(
+  baseline: HandBaseline,
+  hand?: TrainingHand
+): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(baseline));
+    const targetHand = hand ?? loadSelectedHand();
+    window.localStorage.setItem(
+      baselineKeyFor(targetHand),
+      JSON.stringify(baseline)
+    );
     window.localStorage.setItem(PRACTICE_DONE_KEY, "1");
   } catch {
     // 存储不可用时静默降级为仅本次会话有效
@@ -99,7 +138,8 @@ export function hasCompletedFirstPractice(): boolean {
   try {
     return (
       window.localStorage.getItem(PRACTICE_DONE_KEY) === "1" ||
-      loadBaseline() !== null
+      loadBaseline("left") !== null ||
+      loadBaseline("right") !== null
     );
   } catch {
     return false;
@@ -114,9 +154,18 @@ export function markFirstPracticeCompleted(): void {
   }
 }
 
-export function clearPracticeRecords(): void {
+export function clearPracticeRecords(hand?: TrainingHand): void {
   try {
-    window.localStorage.removeItem(STORAGE_KEY);
+    if (hand) {
+      window.localStorage.removeItem(baselineKeyFor(hand));
+      if (hand === "right") {
+        window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+      }
+      return;
+    }
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    window.localStorage.removeItem(baselineKeyFor("left"));
+    window.localStorage.removeItem(baselineKeyFor("right"));
     window.localStorage.removeItem(PRACTICE_DONE_KEY);
   } catch {
     // 静默忽略存储异常

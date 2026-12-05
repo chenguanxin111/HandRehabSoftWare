@@ -13,6 +13,9 @@ export type HandSource =
 
 export type Handedness = "left" | "right" | "unknown";
 
+/** 用户明确选择的训练/评估手别（不含 unknown）。 */
+export type TrainingHand = "left" | "right";
+
 export type FingerStatus = "green" | "yellow" | "red";
 
 /** 与 01-architecture-and-protocol.md §4.2 的 START_TASK 模式保持一致。 */
@@ -237,6 +240,8 @@ export interface LocalSessionRecord {
   createdAt: number;
   mode: TaskMode;
   modeLabel: string;
+  /** 本次训练/评估所对应的手别（左手 / 右手）。 */
+  handedness: TrainingHand;
   completedReps: number;
   targetReps: number;
   frameCount: number;

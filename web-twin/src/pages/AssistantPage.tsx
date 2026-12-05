@@ -27,27 +27,33 @@ import {
   loadAdoptedPrescription,
   loadSessionRecords,
 } from "../storage/localArchive";
-import { loadBaseline } from "../training/baselineStore";
-import type { RehabPrescription } from "../types/protocol";
+import { handLabelZh, loadBaseline } from "../training/baselineStore";
+import type { RehabPrescription, TrainingHand } from "../types/protocol";
 
 const QUICK_CHIPS = ["方案微调", "动作答疑", "饮食护理"] as const;
 
 export function AssistantPage({
+  hand,
   onOpenPlanDetail,
 }: {
+  hand: TrainingHand;
   onOpenPlanDetail: (draft?: RehabPrescription) => void;
 }) {
-  const latestAssessment = useMemo(
-    () => loadSessionRecords()[0]?.assessment ?? null,
-    []
-  );
-  const baseline = useMemo(() => loadBaseline(), []);
+  const latestAssessment = useMemo(() => {
+    const all = loadSessionRecords();
+    return (
+      all.find((r) => r.handedness === hand)?.assessment ??
+      all[0]?.assessment ??
+      null
+    );
+  }, [hand]);
+  const baseline = useMemo(() => loadBaseline(hand), [hand]);
 
   const currentPlan = useMemo(
     () =>
-      loadAdoptedPrescription() ??
+      loadAdoptedPrescription(hand) ??
       generateOfflinePrescription({ latestAssessment, baseline }),
-    [latestAssessment, baseline]
+    [hand, latestAssessment, baseline]
   );
 
   const [messages, setMessages] = useState<AssistantMessage[]>(() =>
@@ -89,7 +95,7 @@ export function AssistantPage({
               onClick={() => setModeInfoOpen(true)}
             >
               <Sparkles size={11} />
-              离线基础模式
+              离线基础模式 · 当前{handLabelZh(hand)}
               <Info size={11} />
             </button>
           </div>

@@ -365,9 +365,11 @@ class VisionHandSource(
         if (handLostSinceMs == 0L) {
             handLostSinceMs = now
         }
-        // 连续丢手超过 400ms 才复位滤波器，避免单帧抖动导致跳变
+        // 连续丢手超过 400ms 时复位滤波器与手别锁存，方便用户随时换另一只手训练
         if (!filterResetAfterLoss && now - handLostSinceMs >= FILTER_RESET_LOST_MS) {
             filterResetAfterLoss = true
+            latchedLabel = null
+            oppositeLabelStreak = 0
             filter.reset()
         }
         if (now - lastNoHandEmitMs >= NO_HAND_EMIT_INTERVAL_MS) {
@@ -413,8 +415,8 @@ class VisionHandSource(
         private const val FILTER_RESET_LOST_MS = 400L
         private const val STATS_INTERVAL_MS = 5_000L
         private const val MAX_ANALYZE_ERROR_LOGS = 5
-        private const val HAND_SWITCH_CONFIDENCE = 0.6f
-        private const val HAND_SWITCH_FRAMES = 20
+        private const val HAND_SWITCH_CONFIDENCE = 0.55f
+        private const val HAND_SWITCH_FRAMES = 8
         // 极轻去抖参数：静止时轻微滤除像素噪点（tau ≈ 20ms），一动即抬高截止频率至 >60Hz（几乎零滞后）
         private const val VISION_FILTER_MIN_CUTOFF = 8.0f
         private const val VISION_FILTER_BETA = 0.50f

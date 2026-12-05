@@ -20,8 +20,14 @@ import {
   loadReplayFrames,
   loadSessionRecords,
 } from "../storage/localArchive";
-import { clearPracticeRecords } from "../training/baselineStore";
-import type { HandStateFrame, LocalSessionRecord } from "../types/protocol";
+import { clearPracticeRecords, handLabelZh } from "../training/baselineStore";
+import type {
+  HandStateFrame,
+  LocalSessionRecord,
+  TrainingHand,
+} from "../types/protocol";
+
+type HandFilter = "all" | TrainingHand;
 
 export function ArchivePage({
   onStartTraining,
@@ -31,6 +37,7 @@ export function ArchivePage({
   const [records, setRecords] = useState<LocalSessionRecord[]>(() =>
     loadSessionRecords()
   );
+  const [handFilter, setHandFilter] = useState<HandFilter>("all");
   const [range, setRange] = useState<"4w" | "all">("4w");
   const [clinInfoOpen, setClinInfoOpen] = useState(false);
   const [replaySession, setReplaySession] = useState<{
@@ -53,9 +60,17 @@ export function ArchivePage({
     return () => window.clearTimeout(t);
   }, [toast]);
 
+  const filteredRecords = useMemo(
+    () =>
+      handFilter === "all"
+        ? records
+        : records.filter((r) => r.handedness === handFilter),
+    [records, handFilter]
+  );
+
   const summary = useMemo(
-    () => computeArchiveSummary(records, range),
-    [records, range]
+    () => computeArchiveSummary(filteredRecords, range),
+    [filteredRecords, range]
   );
 
   const openReplay = async (record: LocalSessionRecord) => {
@@ -83,9 +98,14 @@ export function ArchivePage({
       setToast("已清空全部本地档案");
       return;
     }
+    const deletedHand = target.record.handedness;
     const remaining = await deleteSessionRecord(target.record.sessionId);
-    if (!remaining.some((r) => r.mode === "baseline_rom")) {
-      clearPracticeRecords();
+    if (
+      !remaining.some(
+        (r) => r.mode === "baseline_rom" && r.handedness === deletedHand
+      )
+    ) {
+      clearPracticeRecords(deletedHand);
     }
     setRecords(remaining);
     setToast("已删除该条记录");
@@ -111,6 +131,28 @@ export function ArchivePage({
           <span className="p6-local-tag">离线档案</span>
         </div>
       </header>
+
+      {/* 左右手档案筛选栏 */}
+      <div className="p6-hand-filter" role="tablist" aria-label="按手别筛选档案">
+        {(
+          [
+            { key: "all", label: "全部" },
+            { key: "left", label: "左手" },
+            { key: "right", label: "右手" },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            role="tab"
+            aria-selected={handFilter === item.key}
+            className={handFilter === item.key ? "is-active" : ""}
+            onClick={() => setHandFilter(item.key)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
 
       <section className="p6-stats" aria-label="累计统计">
         <div className="p6-stat">
@@ -214,11 +256,13 @@ export function ArchivePage({
           <span className="p6-sub-hint">点击可 3D 回放</span>
         </div>
 
-        {records.length === 0 ? (
+        {filteredRecords.length === 0 ? (
           <div className="p6-empty">
             <Activity size={28} />
             <p>
-              完成一次五指伸展、对指或抓取苹果训练后，报告与 3D 动作录像将自动保存在这里。
+              {handFilter === "all"
+                ? "完成一次手部评估、五指伸展、对指或抓取苹果训练后，报告与 3D 动作录像将自动保存在这里。"
+                : `暂无${handLabelZh(handFilter)}训练记录，可切换首页至${handLabelZh(handFilter)}开始训练。`}
             </p>
             <button
               type="button"
@@ -230,7 +274,7 @@ export function ArchivePage({
           </div>
         ) : (
           <ul className="p6-list">
-            {records.slice(0, 20).map((rec) => {
+            {filteredRecords.slice(0, 20).map((rec) => {
               const score = Math.round(rec.assessment.overall);
               const durationMin = Math.max(
                 1,
@@ -245,9 +289,16 @@ export function ArchivePage({
                     onClick={() => void openReplay(rec)}
                   >
                     <div className="p6-row-main">
-                      <span className="p6-row-title">
-                        {formatShortDate(rec.createdAt)} · {rec.modeLabel}
-                      </span>
+                      <div className="p6-row-title-line">
+                        <span
+                          className={`p6-hand-badge is-${rec.handedness}`}
+                        >
+                          {handLabelZh(rec.handedness)}
+                        </span>
+                        <span className="p6-row-title">
+                          {formatShortDate(rec.createdAt)} · {rec.modeLabel}
+                        </span>
+                      </div>
                       <span className="p6-row-meta">
                         约 {durationMin} 分钟 · 达标 {rec.completedReps}/
                         {rec.targetReps}
@@ -265,7 +316,7 @@ export function ArchivePage({
                   <button
                     type="button"
                     className="p6-del-btn"
-                    aria-label={`删除 ${rec.modeLabel} 记录`}
+                    aria-label={`删除${handLabelZh(rec.handedness)} ${rec.modeLabel} 记录`}
                     onClick={() => setDeleteTarget({ kind: "single", record: rec })}
                   >
                     <Trash2 size={15} />

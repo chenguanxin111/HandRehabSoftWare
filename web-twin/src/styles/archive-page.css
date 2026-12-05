@@ -49,6 +49,60 @@
   font-weight: 700;
 }
 
+.p6-hand-filter {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 16px;
+  background: #e6eefb;
+}
+
+.p6-hand-filter button {
+  height: 34px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: #64748b;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.p6-hand-filter button.is-active {
+  background: #ffffff;
+  color: #1e6bff;
+  box-shadow: 0 2px 6px rgba(30, 107, 255, 0.12);
+}
+
+.p6-row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.p6-hand-badge {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.p6-hand-badge.is-left {
+  background: #ecfeff;
+  color: #0891b2;
+  border: 1px solid #cffafe;
+}
+
+.p6-hand-badge.is-right {
+  background: #eff6ff;
+  color: #1e6bff;
+  border: 1px solid #dbeafe;
+}
+
 .p6-stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -157,10 +211,83 @@
   box-shadow: 0 2px 5px rgba(15, 23, 42, 0.08);
 }
 
+.p6-trend-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.p6-trend-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.p6-trend-selected {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.p6-trend-selected strong {
+  color: #1e6bff;
+  font-weight: 800;
+}
+
+.p6-trend-swipe {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.p6-trend-frame {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
+}
+
+.p6-trend-yaxis {
+  flex-shrink: 0;
+  display: block;
+}
+
+.p6-trend-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 #f1f5f9;
+}
+
+.p6-trend-scroll::-webkit-scrollbar {
+  height: 5px;
+}
+
+.p6-trend-scroll::-webkit-scrollbar-track {
+  background: #f1f5f9;
+  border-radius: 999px;
+}
+
+.p6-trend-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+
 .p6-trend-svg {
   display: block;
-  width: 100%;
-  height: auto;
+}
+
+.p6-trend-node {
+  cursor: pointer;
 }
 
 .p6-trend-empty {

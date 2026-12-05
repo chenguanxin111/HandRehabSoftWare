@@ -29,9 +29,9 @@ import {
   loadAdoptedPrescription,
   setPendingSettlement,
 } from "../storage/localArchive";
-import { loadBaseline } from "../training/baselineStore";
+import { handLabelZh, loadBaseline } from "../training/baselineStore";
 import { handFlexion, isFrameTrackable } from "../training/fingerMetrics";
-import type { HandStateFrame } from "../types/protocol";
+import type { HandStateFrame, TrainingHand } from "../types/protocol";
 import {
   LiveHand2DCanvas,
   type LiveHand2DVisualState,
@@ -49,6 +49,7 @@ const RECORD_INTERVAL_MS = 65;
 const HUD_REFRESH_MS = 90;
 /** 掌心对准苹果的判定半径（舞台百分比坐标系，宽松舒适便于康复训练）。 */
 const ALIGN_RADIUS_PCT = 21;
+const WRONG_HAND_DEBOUNCE_FRAMES = 4;
 
 type AppleStage = "hanging" | "held" | "falling";
 
@@ -75,15 +76,25 @@ function mapWristToStagePos(wx: number, wy: number): StagePos {
 }
 
 export function OrchardHarvestGame({
+  expectedHand,
+  onSwitchExpectedHand,
   onBack,
   onCompleteToReport,
 }: {
+  expectedHand: TrainingHand;
+  onSwitchExpectedHand: (hand: TrainingHand) => void;
   onBack: () => void;
   onCompleteToReport: () => void;
 }) {
   const source = useFrameSourceApi();
-  const prescription = useMemo(() => loadAdoptedPrescription(), []);
-  const baseline = useMemo(() => loadBaseline(), []);
+  const handText = handLabelZh(expectedHand);
+  const otherHand: TrainingHand = expectedHand === "left" ? "right" : "left";
+  const otherHandText = handLabelZh(otherHand);
+  const prescription = useMemo(
+    () => loadAdoptedPrescription(expectedHand),
+    [expectedHand]
+  );
+  const baseline = useMemo(() => loadBaseline(expectedHand), [expectedHand]);
 
   const targetFlexDeg = useMemo(() => {
     const raw = prescription?.targetFlexionDeg ?? 55;
@@ -110,6 +121,7 @@ export function OrchardHarvestGame({
   const [holdProgress, setHoldProgress] = useState(0);
   const [flexDeg, setFlexDeg] = useState<number | null>(null);
   const [tracked, setTracked] = useState(false);
+  const [wrongHand, setWrongHand] = useState(false);
   const [plusOneKey, setPlusOneKey] = useState(0);
 
   // 高频手部位置与状态仅保存在 ref，由 LiveHand2DCanvas 在 60/120fps RAF 中直接绘制
@@ -117,6 +129,7 @@ export function OrchardHarvestGame({
   const visualStateRef = useRef<LiveHand2DVisualState>({
     tracked: false,
     grasping: false,
+    wrongHand: false,
     holdProgress: 0,
     stage: "hanging",
   });
@@ -129,6 +142,8 @@ export function OrchardHarvestGame({
   applePosRef.current = applePos;
   const alignedRef = useRef(false);
   const trackedRef = useRef(false);
+  const wrongHandRef = useRef(false);
+  const wrongHandStreakRef = useRef(0);
   const lastHudSyncMsRef = useRef(0);
   const lastHudFlexRef = useRef<number | null>(null);
   const lastHudHoldRef = useRef(0);
@@ -183,6 +198,7 @@ export function OrchardHarvestGame({
 
     setPendingSettlement({
       assessment,
+      handedness: expectedHand,
       completedReps: completedCount,
       targetReps: targetApples,
       frames,
@@ -190,6 +206,17 @@ export function OrchardHarvestGame({
     });
     onCompleteToReport();
   };
+
+  // 切换目标手别时重置本局录制与错误手别提示
+  useEffect(() => {
+    wrongHandStreakRef.current = 0;
+    wrongHandRef.current = false;
+    visualStateRef.current.wrongHand = false;
+    setWrongHand(false);
+    recordedFramesRef.current = [];
+    lastRecordTsRef.current = 0;
+    startedAtRef.current = Date.now();
+  }, [expectedHand]);
 
   const finishRef = useRef(finishAndEvaluate);
   finishRef.current = finishAndEvaluate;
@@ -210,6 +237,53 @@ export function OrchardHarvestGame({
 
       const nowMs = Date.now();
       lastFrameSeenMsRef.current = nowMs;
+
+      const isMockStream = frame.source === "mock_glove";
+      const nextHandPos = isMockStream
+        ? applePosRef.current
+        : mapWristToStagePos(frame.wristPos[0], frame.wristPos[1]);
+      targetPosRef.current = nextHandPos;
+
+      // 校验当前手别是否为目标手（仿真流跳过校验）
+      const mismatch =
+        !isMockStream &&
+        (frame.handedness === "left" || frame.handedness === "right") &&
+        frame.handedness !== expectedHand;
+      if (mismatch) {
+        wrongHandStreakRef.current += 1;
+        if (wrongHandStreakRef.current >= WRONG_HAND_DEBOUNCE_FRAMES) {
+          holdSinceRef.current = null;
+          visualStateRef.current.tracked = true;
+          visualStateRef.current.wrongHand = true;
+          visualStateRef.current.grasping = false;
+          visualStateRef.current.holdProgress = 0;
+          if (!trackedRef.current) {
+            trackedRef.current = true;
+            setTracked(true);
+          }
+          if (!wrongHandRef.current) {
+            wrongHandRef.current = true;
+            setWrongHand(true);
+          }
+          if (alignedRef.current) {
+            alignedRef.current = false;
+            setAligned(false);
+          }
+          if (lastHudHoldRef.current !== 0) {
+            lastHudHoldRef.current = 0;
+            setHoldProgress(0);
+          }
+          return;
+        }
+      } else {
+        wrongHandStreakRef.current = 0;
+        visualStateRef.current.wrongHand = false;
+        if (wrongHandRef.current) {
+          wrongHandRef.current = false;
+          setWrongHand(false);
+        }
+      }
+
       if (
         frame.ts - lastRecordTsRef.current >= RECORD_INTERVAL_MS &&
         recordedFramesRef.current.length < MAX_RECORDED_FRAMES
@@ -220,12 +294,6 @@ export function OrchardHarvestGame({
 
       const flex = handFlexion(frame.angles15);
       const flexRounded = Math.round(flex);
-      const isMockStream = frame.source === "mock_glove";
-      const nextHandPos = isMockStream
-        ? applePosRef.current
-        : mapWristToStagePos(frame.wristPos[0], frame.wristPos[1]);
-
-      targetPosRef.current = nextHandPos;
 
       const distPct = Math.hypot(
         nextHandPos.xPct - applePosRef.current.xPct,
@@ -323,7 +391,7 @@ export function OrchardHarvestGame({
       }
     });
     return unsub;
-  }, [source, targetFlexDeg, targetApples]);
+  }, [source, targetFlexDeg, targetApples, expectedHand]);
 
   // 丢手超时看门狗
   useEffect(() => {
@@ -334,11 +402,17 @@ export function OrchardHarvestGame({
         Date.now() - lastFrameSeenMsRef.current >= FRAME_STALE_MS
       ) {
         visualStateRef.current.tracked = false;
+        visualStateRef.current.wrongHand = false;
         visualStateRef.current.grasping = false;
         visualStateRef.current.holdProgress = 0;
+        wrongHandStreakRef.current = 0;
         if (trackedRef.current) {
           trackedRef.current = false;
           setTracked(false);
+        }
+        if (wrongHandRef.current) {
+          wrongHandRef.current = false;
+          setWrongHand(false);
         }
         if (alignedRef.current) {
           alignedRef.current = false;
@@ -363,19 +437,24 @@ export function OrchardHarvestGame({
   const cueText = paused
     ? "游戏已暂停，点击继续"
     : !tracked
-      ? "请将手掌置于镜头前"
-      : stage === "held"
-        ? "抓住啦！张开手掌放进果篮"
-        : stage === "falling"
-          ? "太棒了！苹果落入果篮"
-          : !aligned
-            ? "移动掌心对准苹果"
-            : flexDeg !== null && flexDeg >= targetFlexDeg
-              ? "对准了，保持握紧..."
-              : `已对准！握拳至 ${targetFlexDeg}° 摘下`;
+      ? `请将${handText}置于镜头前`
+      : wrongHand
+        ? `检测到${otherHandText}，请换用${handText}`
+        : stage === "held"
+          ? "抓住啦！张开手掌放进果篮"
+          : stage === "falling"
+            ? "太棒了！苹果落入果篮"
+            : !aligned
+              ? "移动掌心对准苹果"
+              : flexDeg !== null && flexDeg >= targetFlexDeg
+                ? "对准了，保持握紧..."
+                : `已对准！握拳至 ${targetFlexDeg}° 摘下`;
 
-  const cueTone =
-    stage === "held" || stage === "falling" || aligned ? "ok" : "info";
+  const cueTone = wrongHand
+    ? "warn"
+    : stage === "held" || stage === "falling" || aligned
+      ? "ok"
+      : "info";
 
   const reachedNow =
     stage === "held" || (aligned && flexDeg !== null && flexDeg >= targetFlexDeg);
@@ -399,7 +478,7 @@ export function OrchardHarvestGame({
         >
           <ChevronLeft size={22} />
         </button>
-        <h1 className="p2-title">抓取苹果</h1>
+        <h1 className="p2-title">抓取苹果 · {handText}</h1>
         <div className="p2-actions">
           {isAndroidHost ? (
             <>
@@ -457,6 +536,15 @@ export function OrchardHarvestGame({
         <span className={`p3-cue tone-${cueTone}`} aria-live="polite">
           {cueText}
         </span>
+        {wrongHand && (
+          <button
+            type="button"
+            className="p3-switch-hand-btn"
+            onClick={() => onSwitchExpectedHand(otherHand)}
+          >
+            改练{otherHandText}
+          </button>
+        )}
       </div>
 
       {/* 夜色果园舞台：中心柔和随机苹果 + 高刷 Canvas 2D 运动学小手 + 果篮 */}

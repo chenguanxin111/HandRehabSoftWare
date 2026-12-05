@@ -13,8 +13,8 @@ import {
   loadSessionRecords,
   saveAdoptedPrescription,
 } from "../storage/localArchive";
-import { loadBaseline } from "../training/baselineStore";
-import type { RehabPrescription } from "../types/protocol";
+import { handLabelZh, loadBaseline } from "../training/baselineStore";
+import type { RehabPrescription, TrainingHand } from "../types/protocol";
 
 const DIFFICULTY_OPTIONS: readonly {
   level: 1 | 2 | 3;
@@ -34,25 +34,31 @@ const STAGES = [
 
 export function PlanDetailPage({
   draft,
+  hand,
   onBack,
   onAdopted,
 }: {
   draft?: RehabPrescription | null;
+  hand: TrainingHand;
   onBack: () => void;
   onAdopted: () => void;
 }) {
-  const latestAssessment = useMemo(
-    () => loadSessionRecords()[0]?.assessment ?? null,
-    []
-  );
-  const baseline = useMemo(() => loadBaseline(), []);
+  const latestAssessment = useMemo(() => {
+    const all = loadSessionRecords();
+    return (
+      all.find((r) => r.handedness === hand)?.assessment ??
+      all[0]?.assessment ??
+      null
+    );
+  }, [hand]);
+  const baseline = useMemo(() => loadBaseline(hand), [hand]);
 
   const initialPlan = useMemo(
     () =>
       draft ??
-      loadAdoptedPrescription() ??
+      loadAdoptedPrescription(hand) ??
       generateOfflinePrescription({ latestAssessment, baseline }),
-    [draft, latestAssessment, baseline]
+    [draft, hand, latestAssessment, baseline]
   );
 
   const [difficulty, setDifficulty] = useState<1 | 2 | 3>(initialPlan.difficulty);
@@ -73,7 +79,7 @@ export function PlanDetailPage({
   const pinchMin = Math.max(2, totalMin - extMin - gameMin);
 
   const handleAdopt = () => {
-    saveAdoptedPrescription(activePlan);
+    saveAdoptedPrescription(activePlan, hand);
     onAdopted();
   };
 
@@ -88,7 +94,7 @@ export function PlanDetailPage({
         >
           <ChevronLeft size={22} />
         </button>
-        <h1 className="p4-title">个性化康复方案</h1>
+        <h1 className="p4-title">{handLabelZh(hand)}康复方案</h1>
         <span className="p4-spacer" />
       </header>
 

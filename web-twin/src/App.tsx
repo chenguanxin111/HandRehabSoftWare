@@ -21,8 +21,9 @@ import { PlanDetailPage } from "./pages/PlanDetailPage";
 import { SettlementReportPage } from "./pages/SettlementReportPage";
 import { TwinLabPage } from "./pages/TwinLabPage";
 import { TwinTrainingPage } from "./pages/TwinTrainingPage";
+import { loadSelectedHand, saveSelectedHand } from "./training/baselineStore";
 import type { TwinMode } from "./training/twinTypes";
-import type { RehabPrescription } from "./types/protocol";
+import type { RehabPrescription, TrainingHand } from "./types/protocol";
 
 export function App() {
   const route = useHashRoute();
@@ -41,6 +42,21 @@ export function App() {
 function MobileShell({ route }: { route: ParsedRoute }) {
   const source = useFrameSourceApi();
   const [draftPlan, setDraftPlan] = useState<RehabPrescription | null>(null);
+  const [selectedHand, setSelectedHand] = useState<TrainingHand>(() =>
+    loadSelectedHand()
+  );
+
+  const handleSelectHand = (hand: TrainingHand) => {
+    saveSelectedHand(hand);
+    setSelectedHand(hand);
+  };
+
+  const routeHand: TrainingHand =
+    route.query.get("hand") === "left"
+      ? "left"
+      : route.query.get("hand") === "right"
+        ? "right"
+        : selectedHand;
 
   const isDarkStage = route.path === "/twin" || route.path === "/game";
   const isSecondaryLight = route.path === "/report" || route.path === "/plan";
@@ -62,7 +78,7 @@ function MobileShell({ route }: { route: ParsedRoute }) {
       source.setLocalMockPattern("fist");
       source.setLocalMockEnabled(true);
     }
-    navigate("/twin?mode=extension&entry=train");
+    navigate(`/twin?mode=extension&entry=train&hand=${selectedHand}`);
   };
 
   return (
@@ -71,14 +87,30 @@ function MobileShell({ route }: { route: ParsedRoute }) {
         <TwinTrainingPage
           entry={route.query.get("entry") === "assess" ? "assess" : "train"}
           initialMode={route.query.get("mode") === "pinch" ? "pinch" : "extension"}
+          expectedHand={routeHand}
+          onSwitchExpectedHand={(nextHand) => {
+            handleSelectHand(nextHand);
+            const entry = route.query.get("entry") === "assess" ? "assess" : "train";
+            const mode = route.query.get("mode") === "pinch" ? "pinch" : "extension";
+            navigate(`/twin?mode=${mode}&entry=${entry}&hand=${nextHand}`, {
+              replace: true,
+            });
+          }}
           onBack={() => goBack("/train")}
           onStartTraining={() =>
-            navigate("/twin?mode=extension&entry=train", { replace: true })
+            navigate(`/twin?mode=extension&entry=train&hand=${routeHand}`, {
+              replace: true,
+            })
           }
           onCompleteToReport={() => navigate("/report", { replace: true })}
         />
       ) : route.path === "/game" ? (
         <OrchardHarvestGame
+          expectedHand={routeHand}
+          onSwitchExpectedHand={(nextHand) => {
+            handleSelectHand(nextHand);
+            navigate(`/game?hand=${nextHand}`, { replace: true });
+          }}
           onBack={() => goBack("/train")}
           onCompleteToReport={() => navigate("/report", { replace: true })}
         />
@@ -92,6 +124,7 @@ function MobileShell({ route }: { route: ParsedRoute }) {
         ) : (
           <PlanDetailPage
             draft={draftPlan}
+            hand={selectedHand}
             onBack={() => goBack("/assistant")}
             onAdopted={() => {
               setDraftPlan(null);
@@ -104,6 +137,7 @@ function MobileShell({ route }: { route: ParsedRoute }) {
           <main className="m-page">
             {route.path === "/assistant" ? (
               <AssistantPage
+                hand={selectedHand}
                 onOpenPlanDetail={(draft) => {
                   setDraftPlan(draft ?? null);
                   navigate("/plan");
@@ -112,18 +146,20 @@ function MobileShell({ route }: { route: ParsedRoute }) {
             ) : route.path === "/archive" ? (
               <ArchivePage
                 onStartTraining={() =>
-                  navigate("/twin?mode=extension&entry=train")
+                  navigate(`/twin?mode=extension&entry=train&hand=${selectedHand}`)
                 }
               />
             ) : (
               <HomePage
                 activeSource={activeSource}
                 cameraFacing={cameraFacing}
+                selectedHand={selectedHand}
+                onSelectHand={handleSelectHand}
                 onStartTraining={(mode: TwinMode) =>
-                  navigate(`/twin?mode=${mode}&entry=train`)
+                  navigate(`/twin?mode=${mode}&entry=train&hand=${selectedHand}`)
                 }
-                onStartGame={() => navigate("/game")}
-                onAssess={() => navigate("/twin?entry=assess")}
+                onStartGame={() => navigate(`/game?hand=${selectedHand}`)}
+                onAssess={() => navigate(`/twin?entry=assess&hand=${selectedHand}`)}
                 onSelectVision={selectVision}
                 onPreviewMock={previewMock}
               />

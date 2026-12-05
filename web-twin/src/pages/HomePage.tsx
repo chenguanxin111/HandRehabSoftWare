@@ -4,7 +4,7 @@
  * 主视图只保留大号核心信息；数据来源、免责声明等收纳在标题旁 `ⓘ` 弹窗。
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Clock3,
   Info,
@@ -24,11 +24,12 @@ import {
 import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import {
   clearPracticeRecords,
+  handLabelZh,
   loadBaseline,
   type HandBaseline,
 } from "../training/baselineStore";
 import type { TwinMode } from "../training/twinTypes";
-import type { RehabPrescription } from "../types/protocol";
+import type { RehabPrescription, TrainingHand } from "../types/protocol";
 
 /** 离线默认处方的目标角度（度），与 P02 伸展训练阈值一致。 */
 export const PLAN_TARGET_DEG = 65;
@@ -36,6 +37,8 @@ export const PLAN_TARGET_DEG = 65;
 export function HomePage({
   activeSource,
   cameraFacing,
+  selectedHand,
+  onSelectHand,
   onStartTraining,
   onStartGame,
   onAssess,
@@ -45,6 +48,8 @@ export function HomePage({
   /** 当前采集源的 `HandStateFrame.source` 取值。 */
   activeSource: string;
   cameraFacing: "rear" | "front";
+  selectedHand: TrainingHand;
+  onSelectHand: (hand: TrainingHand) => void;
   onStartTraining: (mode: TwinMode) => void;
   onStartGame: () => void;
   onAssess: () => void;
@@ -55,19 +60,34 @@ export function HomePage({
   const [prescription, setPrescription] = useState<RehabPrescription | null>(
     null
   );
-  const [hasAssessment, setHasAssessment] = useState<boolean>(() =>
-    loadSessionRecords().some((r) => r.mode === "baseline_rom")
-  );
+  const [assessedByHand, setAssessedByHand] = useState<{
+    left: boolean;
+    right: boolean;
+  }>(() => {
+    const records = loadSessionRecords();
+    return {
+      left: records.some((r) => r.mode === "baseline_rom" && r.handedness === "left"),
+      right: records.some((r) => r.mode === "baseline_rom" && r.handedness === "right"),
+    };
+  });
   const [infoOpen, setInfoOpen] = useState(false);
   const [gloveOpen, setGloveOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
-    const assessed = loadSessionRecords().some((r) => r.mode === "baseline_rom");
-    setHasAssessment(assessed);
-    setBaseline(assessed ? loadBaseline() : null);
-    setPrescription(loadAdoptedPrescription());
-  }, []);
+    const records = loadSessionRecords();
+    const leftAssessed = records.some(
+      (r) => r.mode === "baseline_rom" && r.handedness === "left"
+    );
+    const rightAssessed = records.some(
+      (r) => r.mode === "baseline_rom" && r.handedness === "right"
+    );
+    setAssessedByHand({ left: leftAssessed, right: rightAssessed });
+    const currentAssessed = selectedHand === "left" ? leftAssessed : rightAssessed;
+    setBaseline(currentAssessed ? loadBaseline(selectedHand) : null);
+    setPrescription(loadAdoptedPrescription(selectedHand));
+  }, [selectedHand]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -75,7 +95,30 @@ export function HomePage({
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  const handleTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    if (!t) return;
+    swipeStartRef.current = { x: t.clientX, y: t.clientY };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    const t = e.changedTouches[0];
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) < 38 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
+    // 左滑切右手，右滑切左手（与下方“左手 | 右手”排布方向一致）
+    if (dx < 0 && selectedHand === "left") {
+      onSelectHand("right");
+    } else if (dx > 0 && selectedHand === "right") {
+      onSelectHand("left");
+    }
+  };
+
   const isMock = activeSource === "mock_glove";
+  const handText = handLabelZh(selectedHand);
   const focusFinger =
     prescription && prescription.focusFingers.length === 1
       ? prescription.focusFingers[0]
@@ -85,15 +128,14 @@ export function HomePage({
   const focusLabel = prescription
     ? prescription.planSummary.title
     : focusFinger === null
-      ? "重点 · 伸展与对指"
-      : `重点 · ${FINGER_NAMES_ZH[focusFinger]}伸展`;
+      ? `${handText} · 伸展与对指`
+      : `${handText} · ${FINGER_NAMES_ZH[focusFinger]}伸展`;
   const targetDeg = prescription?.targetFlexionDeg ?? PLAN_TARGET_DEG;
   const planCycles = prescription?.planSummary.cycles ?? 3;
   const planDurationMin = prescription?.planSummary.durationMin ?? 15;
   const planIntensity = prescription?.planSummary.intensityLabel ?? "中等强度";
-  // 仅当档案中真实存在“手部评估（baseline_rom）”记录时才显示“重新手部评估”；
-  // 仅玩过抓取苹果等小游戏不会错误触发“重新手部评估”。
-  const showReassessCta = hasAssessment;
+  // 仅当档案中真实存在对应手别的“手部评估（baseline_rom）”记录时才显示“重新评估”
+  const showReassessCta = assessedByHand[selectedHand];
 
   const sourceLabel = isMock
     ? "仿真测试源"
@@ -149,19 +191,24 @@ export function HomePage({
         </div>
       )}
 
-      <section className="p1-card" aria-label="今日康复方案">
+      <section
+        className="p1-card"
+        aria-label="今日康复方案"
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+      >
         <div className="p1-card-head">
-          <h2>今日康复方案</h2>
+          <h2>今日{handText}方案</h2>
           <span className="p1-tag">{prescription ? "已同步方案" : "离线方案"}</span>
         </div>
 
         <button
           type="button"
           className="p1-focus"
-          aria-label="进入五指伸展跟练"
+          aria-label={`进入${handText}五指伸展跟练`}
           onClick={() => onStartTraining("extension")}
         >
-          <HandIllustration highlightFinger={focusFinger} />
+          <HandIllustration highlightFinger={focusFinger} hand={selectedHand} />
           <div className="p1-focus-info">
             <span className={`p1-focus-tag ${focusFinger !== null ? "is-weak" : ""}`}>
               {focusLabel}
@@ -208,6 +255,40 @@ export function HomePage({
         </div>
       </section>
 
+      {/* 左右手分侧滑动切换栏（支持点击或左右滑动切换） */}
+      <div
+        className="p1-hand-switch"
+        role="tablist"
+        aria-label="选择训练手别"
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+      >
+        <span
+          className={`p1-hand-thumb ${selectedHand === "right" ? "is-right" : ""}`}
+          aria-hidden="true"
+        />
+        <button
+          type="button"
+          role="tab"
+          aria-selected={selectedHand === "left"}
+          className={`p1-hand-tab ${selectedHand === "left" ? "is-active" : ""}`}
+          onClick={() => onSelectHand("left")}
+        >
+          <strong>左手训练</strong>
+          <span>{assessedByHand.left ? "已评估" : "待评估"}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={selectedHand === "right"}
+          className={`p1-hand-tab ${selectedHand === "right" ? "is-active" : ""}`}
+          onClick={() => onSelectHand("right")}
+        >
+          <strong>右手训练</strong>
+          <span>{assessedByHand.right ? "已评估" : "待评估"}</span>
+        </button>
+      </div>
+
       <div className="p1-actions">
         <button
           type="button"
@@ -215,7 +296,7 @@ export function HomePage({
           onClick={onAssess}
         >
           <ScanLine size={21} />
-          {showReassessCta ? "重新手部评估" : "开始手部评估"}
+          {showReassessCta ? `重新评估${handText}` : `开始${handText}评估`}
         </button>
       </div>
 
@@ -248,7 +329,7 @@ export function HomePage({
               void clearLocalArchive();
               setBaseline(null);
               setPrescription(null);
-              setHasAssessment(false);
+              setAssessedByHand({ left: false, right: false });
               setInfoOpen(false);
               setToast("已重置评估与档案记录");
             }}

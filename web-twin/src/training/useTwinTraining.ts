@@ -6,7 +6,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { UseFrameSourceResult } from "../adapters/frameSource";
-import type { FingerStatus, HandStateFrame } from "../types/protocol";
+import type {
+  FingerStatus,
+  Handedness,
+  HandStateFrame,
+  TrainingHand,
+} from "../types/protocol";
 import type { HandBaseline } from "./baselineStore";
 import {
   FINGER_REFERENCE_ROM_DEG,
@@ -46,6 +51,8 @@ const ASSESS_WINDOW_MS = 120_000;
 const ASSESS_MIN_SPAN_MS = 2000;
 /** 痕迹过久视为无数据，避免沿用陈旧基线。 */
 const MIN_BASELINE_ROM_DEG = 8;
+/** 连续检出非目标手别帧数阈值，防止单帧误判闪烁。 */
+const WRONG_HAND_DEBOUNCE_FRAMES = 4;
 
 export type FeedbackKind =
   | "ready"
@@ -76,6 +83,9 @@ export type FingerStatusTuple = readonly [
 export interface TrainingSnapshot {
   mode: TwinMode;
   tracked: boolean;
+  /** 视觉模式下检测到与目标手别不符的另一只手。 */
+  wrongHand: boolean;
+  detectedHand: Handedness;
   frameSource: string | null;
   phase: ExtensionPhase;
   isArmed: boolean;
@@ -111,6 +121,8 @@ function initialSnapshot(mode: TwinMode): TrainingSnapshot {
   return {
     mode,
     tracked: false,
+    wrongHand: false,
+    detectedHand: "unknown",
     frameSource: null,
     phase: "flexing",
     isArmed: false,
@@ -141,7 +153,7 @@ export function useTwinTraining(
   mode: TwinMode,
   focusFinger: number | null,
   baseline: HandBaseline | null,
-  options: { assessment: boolean }
+  options: { assessment: boolean; expectedHand?: TrainingHand }
 ): {
   snapshot: TrainingSnapshot;
   feedback: TrainingFeedback | null;
@@ -149,6 +161,7 @@ export function useTwinTraining(
   reset: () => void;
 } {
   const assessment = options.assessment;
+  const expectedHand = options.expectedHand;
   const extensionRef = useRef(
     new ExtensionTracker(assessment ? ASSESSMENT_EXTENSION_CONFIG : DEFAULT_EXTENSION_CONFIG)
   );
@@ -159,6 +172,8 @@ export function useTwinTraining(
     Array.from({ length: 5 }, () => new RollingSeries(assessment ? ASSESS_WINDOW_MS : ROM_WINDOW_MS))
   );
   const latestFrameRef = useRef<HandStateFrame | null>(null);
+  const wrongHandStreakRef = useRef(0);
+  const wrongHandRef = useRef(false);
   const dirtyRef = useRef(false);
   const feedbackIdRef = useRef(0);
 
@@ -182,6 +197,8 @@ export function useTwinTraining(
       () => new RollingSeries(assessment ? ASSESS_WINDOW_MS : ROM_WINDOW_MS)
     );
     latestFrameRef.current = null;
+    wrongHandStreakRef.current = 0;
+    wrongHandRef.current = false;
     dirtyRef.current = false;
     setSnapshot({
       ...initialSnapshot(mode),
@@ -194,18 +211,39 @@ export function useTwinTraining(
     });
   }, [mode, assessment]);
 
-  // 模式切换即开始新一轮动作统计
+  // 模式或目标手别切换即开始新一轮动作统计
   useEffect(() => {
     reset();
-  }, [reset]);
+  }, [reset, expectedHand]);
 
   useEffect(() => {
     const unsubscribe = source.subscribe((frame) => {
       latestFrameRef.current = frame;
       if (!isFrameTrackable(frame)) {
+        wrongHandStreakRef.current = 0;
+        wrongHandRef.current = false;
         dirtyRef.current = true;
         return;
       }
+
+      // 实时校验手别：伸出非目标手时暂停计次与评估采样，防止左右手数据串用
+      const mismatch =
+        expectedHand !== undefined &&
+        frame.source !== "mock_glove" &&
+        (frame.handedness === "left" || frame.handedness === "right") &&
+        frame.handedness !== expectedHand;
+      if (mismatch) {
+        wrongHandStreakRef.current += 1;
+        if (wrongHandStreakRef.current >= WRONG_HAND_DEBOUNCE_FRAMES) {
+          wrongHandRef.current = true;
+          dirtyRef.current = true;
+          return;
+        }
+      } else {
+        wrongHandStreakRef.current = 0;
+        wrongHandRef.current = false;
+      }
+
       const ts = frame.ts;
       frame.angles15.forEach((joints, finger) => {
         romRef.current[finger].push((joints[0] + joints[1] + joints[2]) / 3, ts);
@@ -236,7 +274,7 @@ export function useTwinTraining(
       dirtyRef.current = true;
     });
     return unsubscribe;
-  }, [source, mode, emitFeedback]);
+  }, [source, mode, expectedHand, emitFeedback]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -263,6 +301,8 @@ export function useTwinTraining(
       setSnapshot({
         mode,
         tracked,
+        wrongHand: tracked && wrongHandRef.current,
+        detectedHand: tracked ? frame.handedness : "unknown",
         frameSource: tracked ? frame.source : null,
         phase: extension.phase,
         isArmed: extension.isArmed,

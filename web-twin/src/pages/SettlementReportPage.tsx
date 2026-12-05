@@ -26,9 +26,17 @@ import {
   setPendingSettlement,
   TASK_MODE_LABELS_ZH,
 } from "../storage/localArchive";
-import { markFirstPracticeCompleted } from "../training/baselineStore";
+import {
+  handLabelZh,
+  loadSelectedHand,
+  markFirstPracticeCompleted,
+} from "../training/baselineStore";
 import { FINGER_NAMES_ZH } from "../twin/handKinematics";
-import type { FiveDimAssessment, FiveDimScores } from "../types/protocol";
+import type {
+  FiveDimAssessment,
+  FiveDimScores,
+  TrainingHand,
+} from "../types/protocol";
 
 const FATIGUE_OPTIONS = [
   { level: 1, label: "轻松", emoji: "😊" },
@@ -61,6 +69,8 @@ export function SettlementReportPage({
 
   const baseAssessment: FiveDimAssessment | null =
     pending?.assessment ?? fallbackRecord?.assessment ?? null;
+  const sessionHand: TrainingHand =
+    pending?.handedness ?? fallbackRecord?.handedness ?? loadSelectedHand();
 
   const [fatigue, setFatigue] = useState<number>(
     baseAssessment?.userFeedback.fatigue ?? 0
@@ -69,14 +79,17 @@ export function SettlementReportPage({
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
 
-  // 计算较上次同/任意记录的分数变化
+  // 计算较上次同侧手训练记录的分数变化
   const previousRecord = useMemo(() => {
     if (!baseAssessment) return null;
     return (
-      existingRecords.find((r) => r.sessionId !== baseAssessment.sessionId) ??
-      null
+      existingRecords.find(
+        (r) =>
+          r.sessionId !== baseAssessment.sessionId &&
+          r.handedness === sessionHand
+      ) ?? null
     );
-  }, [existingRecords, baseAssessment]);
+  }, [existingRecords, baseAssessment, sessionHand]);
 
   if (!baseAssessment) {
     return (
@@ -136,6 +149,7 @@ export function SettlementReportPage({
     try {
       await saveCompletedSession({
         assessment: enrichedAssessment,
+        handedness: sessionHand,
         completedReps: pending?.completedReps ?? fallbackRecord?.completedReps ?? 0,
         targetReps: pending?.targetReps ?? fallbackRecord?.targetReps ?? 10,
         frames: pending?.frames ?? [],
@@ -188,6 +202,7 @@ export function SettlementReportPage({
         <section className="p4-hero" aria-label="综合评分">
           <div className="p4-hero-top">
             <span className="p4-mode-tag">
+              {handLabelZh(sessionHand)} ·{" "}
               {TASK_MODE_LABELS_ZH[enrichedAssessment.mode] ?? "手部训练"}
             </span>
             {deltaFromLast !== null && (
