@@ -376,6 +376,57 @@ export function speakLocalText(raw: string, onEnd?: () => void): boolean {
   return startLocalSpeech(clean) || abandonUtterance();
 }
 
+/**
+ * 播放 App 内置的预制百炼暖声 MP3 语音包（`./audio/coach/{clipId}.mp3`）：
+ * - 0ms 瞬时出声、零网络请求、离线也与云端回复 100% 同一音色；
+ * - 若个别环境找不到本地音频文件，自动平滑回退到 `speakText(fallbackText, onEnd)`。
+ */
+export function playCoachClip(
+  clipId: string,
+  fallbackText: string,
+  onEnd?: () => void
+): boolean {
+  const clean = beginUtterance(fallbackText, onEnd);
+  if (clean === null) return false;
+
+  const token = speakToken;
+  if (typeof Audio !== "function") {
+    return speakText(fallbackText, onEnd);
+  }
+
+  try {
+    const audio = new Audio(`./audio/coach/${clipId}.mp3`);
+    cloudAudio = audio;
+    cloudAudioUrl = null;
+    setSpeaking(true);
+    audio.onended = () => {
+      if (token === speakToken) currentFinish?.();
+    };
+    audio.onerror = () => {
+      if (token !== speakToken) return;
+      stopCloudAudio();
+      // 本地 MP3 不可用时回退云端/系统播报
+      const cb = currentOnEnd ?? undefined;
+      currentOnEnd = null;
+      currentFinish = null;
+      setSpeaking(false);
+      speakText(fallbackText, cb);
+    };
+    audio.play().catch(() => {
+      if (token !== speakToken) return;
+      stopCloudAudio();
+      const cb = currentOnEnd ?? undefined;
+      currentOnEnd = null;
+      currentFinish = null;
+      setSpeaking(false);
+      speakText(fallbackText, cb);
+    });
+    return true;
+  } catch {
+    return speakText(fallbackText, onEnd);
+  }
+}
+
 // ---------- 流式切片串行预取 TTS 管道（零并发限流 + 句间无缝衔接） ----------
 
 const STREAM_FIRST_CHUNK_MIN_CHARS = 14;
@@ -764,6 +815,67 @@ let voicePhase: VoicePhase = "idle";
 let voiceStartTimer: number | null = null;
 let activeBrowserRec: BrowserSpeechRecognition | null = null;
 
+// ---------- P02 常开免提 VAD 监听 ----------
+
+export interface HandsFreeCallbacks {
+  /** 麦克风常开监听已就绪。 */
+  onReady?: () => void;
+  /** 实时音量（0~1，约 10Hz），用于驱动左上迷你声纹。 */
+  onLevel?: (rms: number) => void;
+  /** VAD 检测到用户开口说话。 */
+  onSpeechStart?: () => void;
+  /** 本句录音切分完成，正在上传云端识别。 */
+  onTranscribing?: () => void;
+  /** 成功识别出完整一句话。 */
+  onSentence: (text: string) => void;
+  /** 本句为静音或误触杂音，已忽略并继续监听。 */
+  onIgnored?: () => void;
+  /** 权限拒绝、麦克风不可用或识别异常。 */
+  onError?: (reason: string) => void;
+  /** 监听已停止（主动暂停或退到后台）。 */
+  onStopped?: () => void;
+}
+
+let handsFreeCallbacks: HandsFreeCallbacks | null = null;
+let handsFreeSession = 0;
+let handsFreeActive = false;
+
+export function isHandsFreeAvailable(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.AndroidHost?.startHandsFreeListening === "function"
+  );
+}
+
+export function setHandsFreeMuted(muted: boolean): void {
+  if (isHandsFreeAvailable()) {
+    androidHostActions.setHandsFreeMuted(muted);
+  }
+}
+
+export function stopHandsFreeListening(): void {
+  handsFreeSession += 1;
+  const wasActive = handsFreeActive;
+  handsFreeActive = false;
+  handsFreeCallbacks = null;
+  if (wasActive && isHandsFreeAvailable()) {
+    androidHostActions.stopHandsFreeListening();
+  }
+}
+
+export function startHandsFreeListening(callbacks: HandsFreeCallbacks): boolean {
+  cancelVoiceInput();
+  stopHandsFreeListening();
+  if (!isHandsFreeAvailable()) return false;
+
+  ensureVoiceBridge();
+  const status = androidHostActions.startHandsFreeListening();
+  if (status === null || status === "busy") return false;
+  handsFreeActive = true;
+  handsFreeCallbacks = callbacks;
+  return true;
+}
+
 function isNativeRecorderAvailable(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -838,6 +950,10 @@ const nativeVoiceHandlers: BridgeVoiceHandlers = {
     currentFinish?.();
   },
   onAudioRecordStarted: () => {
+    if (handsFreeActive && handsFreeCallbacks) {
+      handsFreeCallbacks.onReady?.();
+      return;
+    }
     if (voicePhase !== "opening") {
       // 页面已取消或离开后麦克风才就绪：立即释放，不留后台录音
       androidHostActions.cancelAudioRecord();
@@ -848,7 +964,40 @@ const nativeVoiceHandlers: BridgeVoiceHandlers = {
     voiceCallbacks?.onStart?.();
   },
   onAudioRms: (rms) => {
+    if (handsFreeActive && handsFreeCallbacks) {
+      handsFreeCallbacks.onLevel?.(rms);
+      return;
+    }
     if (voicePhase === "recording") voiceCallbacks?.onLevel?.(rms);
+  },
+  onHandsFreeSpeechStart: () => {
+    if (handsFreeActive && handsFreeCallbacks) {
+      handsFreeCallbacks.onSpeechStart?.();
+    }
+  },
+  onHandsFreeUtterance: (base64Wav) => {
+    if (!handsFreeActive || !handsFreeCallbacks) return;
+    const session = handsFreeSession;
+    const cb = handsFreeCallbacks;
+    cb.onTranscribing?.();
+    void requestCloudAsr(base64Wav).then((result) => {
+      if (session !== handsFreeSession || !handsFreeActive) return;
+      const text = result.ok ? result.text.trim() : "";
+      if (result.ok && text) {
+        cb.onSentence(text);
+        return;
+      }
+      const isNoSpeech =
+        (result.ok && !text) ||
+        (!result.ok &&
+          (result.code === "asr_no_speech" ||
+            result.code === "asr_empty_transcript"));
+      if (isNoSpeech) {
+        cb.onIgnored?.();
+      } else {
+        cb.onError?.(result.ok ? "未识别到语音" : describeAsrFailure(result));
+      }
+    });
   },
   onAudioRecorded: (base64Wav) => {
     // onAudioRecordStarted 极少数情况下可能先于网页注册而丢失，opening 状态也接受录音结果
@@ -886,12 +1035,31 @@ const nativeVoiceHandlers: BridgeVoiceHandlers = {
     });
   },
   onAudioRecordCancelled: () => {
+    if (handsFreeActive) {
+      const cb = handsFreeCallbacks;
+      handsFreeActive = false;
+      handsFreeCallbacks = null;
+      cb?.onStopped?.();
+      return;
+    }
     if (voicePhase !== "idle") settleVoice((callbacks) => callbacks.onEnd?.());
   },
   onAudioRecordNoSpeech: () => {
+    if (handsFreeActive && handsFreeCallbacks) {
+      handsFreeCallbacks.onIgnored?.();
+      return;
+    }
     if (voicePhase !== "idle") settleVoice((callbacks) => callbacks.onNoSpeech?.());
   },
   onAudioRecordError: (reason) => {
+    if (handsFreeActive) {
+      const cb = handsFreeCallbacks;
+      handsFreeActive = false;
+      handsFreeCallbacks = null;
+      cb?.onError?.(describeRecordError(reason));
+      cb?.onStopped?.();
+      return;
+    }
     settleVoice((callbacks) => callbacks.onError?.(describeRecordError(reason)));
   },
 };

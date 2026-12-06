@@ -25,7 +25,7 @@ import {
 } from "./fingerMetrics";
 import {
   ASSESSMENT_EXTENSION_CONFIG,
-  DEFAULT_EXTENSION_CONFIG,
+  GUIDED_EXTENSION_CONFIG,
   ExtensionTracker,
   type ExtensionPhase,
 } from "./extensionTracker";
@@ -43,8 +43,6 @@ import { RollingSeries } from "./rollingStats";
 import type { TwinMode } from "./twinTypes";
 
 const UI_REFRESH_MS = 100;
-/** 实时手指状态的滚动窗口：需覆盖约 2 次握拳-张开。 */
-const ROM_WINDOW_MS = 8000;
 const ROM_MIN_SPAN_MS = 3000;
 /** 评估模式的行程统计窗口。 */
 const ASSESS_WINDOW_MS = 120_000;
@@ -63,6 +61,7 @@ export type FeedbackKind =
   | "pinch"
   | "fingerDone"
   | "roundDone"
+  | "wrongPinchFinger"
   | "relaxHint";
 
 export interface TrainingFeedback {
@@ -129,8 +128,8 @@ function initialSnapshot(mode: TwinMode): TrainingSnapshot {
     reps: 0,
     sets: 0,
     totalReps: 0,
-    repsPerSet: DEFAULT_EXTENSION_CONFIG.repsPerSet,
-    targetSets: DEFAULT_EXTENSION_CONFIG.targetSets,
+    repsPerSet: GUIDED_EXTENSION_CONFIG.repsPerSet,
+    targetSets: GUIDED_EXTENSION_CONFIG.targetSets,
     progress: 0,
     done: false,
     pinchTarget: 1,
@@ -162,14 +161,22 @@ export function useTwinTraining(
 } {
   const assessment = options.assessment;
   const expectedHand = options.expectedHand;
-  const extensionRef = useRef(
-    new ExtensionTracker(assessment ? ASSESSMENT_EXTENSION_CONFIG : DEFAULT_EXTENSION_CONFIG)
+  const activeExtConfig = assessment
+    ? ASSESSMENT_EXTENSION_CONFIG
+    : GUIDED_EXTENSION_CONFIG;
+  const extensionRef = useRef(new ExtensionTracker(activeExtConfig));
+  // 实机对指练习：单指满 3 次后停留 3.2 秒让换指语音播完，再切换下一指并再给 1.2 秒准备宽限期
+  const pinchRef = useRef(
+    new PinchTracker({
+      ...DEFAULT_PINCH_CONFIG,
+      fingerTransitionPauseMs: 3200,
+      wrongFingerGraceMs: 1200,
+    })
   );
-  const pinchRef = useRef(new PinchTracker());
   const synergyRef = useRef(new SynergyEstimator());
   const smoothnessRef = useRef(new SmoothnessEstimator());
   const romRef = useRef(
-    Array.from({ length: 5 }, () => new RollingSeries(assessment ? ASSESS_WINDOW_MS : ROM_WINDOW_MS))
+    Array.from({ length: 5 }, () => new RollingSeries(ASSESS_WINDOW_MS))
   );
   const latestFrameRef = useRef<HandStateFrame | null>(null);
   const wrongHandStreakRef = useRef(0);
@@ -186,15 +193,16 @@ export function useTwinTraining(
   }, []);
 
   const reset = useCallback(() => {
-    extensionRef.current = new ExtensionTracker(
-      assessment ? ASSESSMENT_EXTENSION_CONFIG : DEFAULT_EXTENSION_CONFIG
-    );
+    const cfg = assessment
+      ? ASSESSMENT_EXTENSION_CONFIG
+      : GUIDED_EXTENSION_CONFIG;
+    extensionRef.current = new ExtensionTracker(cfg);
     pinchRef.current.reset();
     synergyRef.current.reset();
     smoothnessRef.current.reset();
     romRef.current = Array.from(
       { length: 5 },
-      () => new RollingSeries(assessment ? ASSESS_WINDOW_MS : ROM_WINDOW_MS)
+      () => new RollingSeries(ASSESS_WINDOW_MS)
     );
     latestFrameRef.current = null;
     wrongHandStreakRef.current = 0;
@@ -202,12 +210,8 @@ export function useTwinTraining(
     dirtyRef.current = false;
     setSnapshot({
       ...initialSnapshot(mode),
-      repsPerSet: assessment
-        ? ASSESSMENT_EXTENSION_CONFIG.repsPerSet
-        : DEFAULT_EXTENSION_CONFIG.repsPerSet,
-      targetSets: assessment
-        ? ASSESSMENT_EXTENSION_CONFIG.targetSets
-        : DEFAULT_EXTENSION_CONFIG.targetSets,
+      repsPerSet: cfg.repsPerSet,
+      targetSets: cfg.targetSets,
     });
   }, [mode, assessment]);
 
@@ -268,6 +272,7 @@ export function useTwinTraining(
           if (event.type === "pinch") emitFeedback("pinch", event.finger, event.count);
           else if (event.type === "fingerDone") emitFeedback("fingerDone", event.finger);
           else if (event.type === "roundDone") emitFeedback("roundDone", null, event.rounds);
+          else if (event.type === "wrongFinger") emitFeedback("wrongPinchFinger", event.expected);
           else emitFeedback("relaxHint");
         });
       }
@@ -311,12 +316,12 @@ export function useTwinTraining(
         totalReps: extension.totalReps,
         repsPerSet: assessment
           ? ASSESSMENT_EXTENSION_CONFIG.repsPerSet
-          : DEFAULT_EXTENSION_CONFIG.repsPerSet,
+          : GUIDED_EXTENSION_CONFIG.repsPerSet,
         targetSets: assessment
           ? ASSESSMENT_EXTENSION_CONFIG.targetSets
-          : DEFAULT_EXTENSION_CONFIG.targetSets,
+          : GUIDED_EXTENSION_CONFIG.targetSets,
         progress: mode === "extension" ? extension.progress : pinch.targetProgress,
-        done: mode === "extension" ? extension.isDone : false,
+        done: mode === "extension" ? extension.isDone : pinch.rounds >= 1,
         pinchTarget: pinch.targetFinger,
         pinchCounts: pinch.countsByFinger,
         pinchTouching: pinch.isTouching,
@@ -380,6 +385,6 @@ export function fingerAchieved(
   pinchCounts: readonly number[]
 ): boolean {
   return mode === "extension"
-    ? fingerPeaks[finger] >= DEFAULT_EXTENSION_CONFIG.flexTargetDeg * 0.8
+    ? fingerPeaks[finger] >= GUIDED_EXTENSION_CONFIG.flexTargetDeg * 0.8
     : pinchCounts[finger] >= DEFAULT_PINCH_CONFIG.repsPerFinger;
 }

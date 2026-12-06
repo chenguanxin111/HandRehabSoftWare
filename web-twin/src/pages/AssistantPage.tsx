@@ -54,11 +54,11 @@ import {
   createStreamingSpeaker,
   finishVoiceInput,
   isTtsAvailable,
+  playCoachClip,
   setCloudTtsAvailable,
   speakText,
   startVoiceInput,
   stopSpeaking,
-  warmTtsPhrase,
   type StreamingSpeaker,
 } from "../adapters/voiceBridge";
 import {
@@ -331,9 +331,6 @@ export function AssistantPage({
     // 云端语音未配置或离线时，播报直接走系统 TTS，不再等待网络
     const cloudVoiceReady = status.reachable && (status.voiceConfigured ?? true);
     setCloudTtsAvailable(cloudVoiceReady);
-    if (cloudVoiceReady) {
-      warmTtsPhrase("好的，您稍等。");
-    }
     setCheckingHealth(false);
     if (status.reachable) {
       const unsynced = loadSessionRecords().filter(
@@ -826,8 +823,8 @@ export function AssistantPage({
         onTranscribing: () => setVoicePhase("transcribing"),
         onResult: (finalText) => {
           resetVoiceInput();
-          // 使用已预热缓存的同一云端暖声播报等待语，避免系统机械音与云端人声切换割裂
-          speakText("好的，您稍等。");
+          // 0ms 播放内置预制百炼暖声等待语，零等待且与后续回复音色完全一致
+          playCoachClip("wait_moment", "好的，您稍等。");
           void appendAndQuery(finalText, { autoSpeak: true, voiceMode: true });
         },
         onError: (reason) => {

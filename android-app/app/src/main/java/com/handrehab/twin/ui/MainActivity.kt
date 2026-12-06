@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
     private var awaitingPermissionForCapture = false
     private var awaitingRecordStart = false
     private var pendingRecordHold = false
+    private var pendingRecordContinuous = false
     private var startRecordingOnResume = false
 
     private val previewVisible = mutableStateOf(true)
@@ -205,10 +206,11 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
-    override fun requestRecordAudioPermission(holdMode: Boolean) {
+    override fun requestRecordAudioPermission(holdMode: Boolean, continuous: Boolean) {
         awaitingRecordStart = true
         pendingRecordHold = holdMode
-        TwinLog.i("host.requestRecordAudioPermission")
+        pendingRecordContinuous = continuous
+        TwinLog.i("host.requestRecordAudioPermission continuous=$continuous")
         runOnUiThread { recordPermissionLauncher?.launch(Manifest.permission.RECORD_AUDIO) }
     }
 
@@ -237,6 +239,11 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
     }
 
     private fun startPendingRecording() {
+        if (pendingRecordContinuous) {
+            pendingRecordContinuous = false
+            audioRecorder.startHandsFreeListening()
+            return
+        }
         audioRecorder.startRecording(
             silenceAutoStopMs =
                 if (pendingRecordHold) 0L else AudioRecorderController.SILENCE_AUTO_STOP_MS

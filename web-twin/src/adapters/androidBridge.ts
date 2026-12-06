@@ -39,6 +39,10 @@ export interface AndroidHostApi {
   startAudioRecord?: (holdMode?: boolean) => StartAudioRecordStatus;
   stopAudioRecord?: () => string;
   cancelAudioRecord?: () => string;
+  /** Phase C：开启/停止 P02 常开免提 VAD 监听与防回声静音门控。 */
+  startHandsFreeListening?: () => StartAudioRecordStatus;
+  stopHandsFreeListening?: () => string;
+  setHandsFreeMuted?: (muted: boolean) => string;
 }
 
 export interface HandRehabBridgeApi {
@@ -50,6 +54,8 @@ export interface HandRehabBridgeApi {
   onAudioRecorded: (base64Wav: string) => void;
   onAudioRecordCancelled: () => void;
   onAudioRecordNoSpeech: () => void;
+  onHandsFreeSpeechStart: () => void;
+  onHandsFreeUtterance: (base64Wav: string) => void;
   onAudioRecordError: (reason: string) => void;
   onTtsState: (state: string) => void;
 }
@@ -61,6 +67,8 @@ export interface BridgeVoiceHandlers {
   onAudioRecorded: (base64Wav: string) => void;
   onAudioRecordCancelled: () => void;
   onAudioRecordNoSpeech: () => void;
+  onHandsFreeSpeechStart?: () => void;
+  onHandsFreeUtterance?: (base64Wav: string) => void;
   onAudioRecordError: (reason: string) => void;
   onTtsState: (state: NativeTtsState) => void;
 }
@@ -72,6 +80,8 @@ type VoiceHooks = Pick<
   | "onAudioRecorded"
   | "onAudioRecordCancelled"
   | "onAudioRecordNoSpeech"
+  | "onHandsFreeSpeechStart"
+  | "onHandsFreeUtterance"
   | "onAudioRecordError"
   | "onTtsState"
 >;
@@ -134,6 +144,11 @@ function createVoiceHooks(): VoiceHooks {
     },
     onAudioRecordCancelled: () => voiceHandlers?.onAudioRecordCancelled(),
     onAudioRecordNoSpeech: () => voiceHandlers?.onAudioRecordNoSpeech(),
+    onHandsFreeSpeechStart: () => voiceHandlers?.onHandsFreeSpeechStart?.(),
+    onHandsFreeUtterance: (base64Wav) => {
+      const wav = parseBridgeString(base64Wav);
+      if (wav) voiceHandlers?.onHandsFreeUtterance?.(wav);
+    },
     onAudioRecordError: (reason) => voiceHandlers?.onAudioRecordError(parseBridgeString(reason)),
     onTtsState: (state) => {
       const parsed = parseBridgeString(state);
@@ -268,6 +283,18 @@ export const androidHostActions = {
   },
   cancelAudioRecord(): void {
     callHost("cancelAudioRecord");
+  },
+  startHandsFreeListening(): StartAudioRecordStatus | null {
+    const status = callHostValue("startHandsFreeListening");
+    return status === "ok" || status === "pending_permission" || status === "busy"
+      ? status
+      : null;
+  },
+  stopHandsFreeListening(): void {
+    callHost("stopHandsFreeListening");
+  },
+  setHandsFreeMuted(muted: boolean): void {
+    callHost("setHandsFreeMuted", muted);
   },
 };
 

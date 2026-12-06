@@ -247,6 +247,10 @@
   border-radius: 14px;
 }
 
+.p1-task-icon.is-ext {
+  background: #eff6ff;
+}
+
 .p1-task-icon.is-apple {
   background: #fff1f2;
 }

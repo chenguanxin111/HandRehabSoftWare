@@ -1,6 +1,7 @@
 package com.handrehab.twin
 
 import com.handrehab.twin.bridge.AudioWav
+import com.handrehab.twin.bridge.HandsFreeVadGate
 import com.handrehab.twin.bridge.SpeechActivityGate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -131,5 +132,76 @@ class SpeechActivityGateTest {
             assertFalse("stopped at ${ms}ms", gate.shouldStop(0.03f, ms))
             ms += 50
         }
+    }
+}
+
+class HandsFreeVadGateTest {
+
+    private val frame = ByteArray(1_600) { 1 }
+
+    @Test
+    fun `quiet ambient noise never triggers speech`() {
+        val gate = HandsFreeVadGate()
+        repeat(100) {
+            val act = gate.feed(frame, frame.size, 0.0125f)
+            assertTrue(act is HandsFreeVadGate.Action.Idle)
+        }
+    }
+
+    @Test
+    fun `short impulse cough is discarded without emitting utterance`() {
+        val gate = HandsFreeVadGate()
+        // 3 active frames (150ms) triggers SpeechStarted, then silence 650ms -> < 250ms discarded
+        assertTrue(gate.feed(frame, frame.size, 0.08f) is HandsFreeVadGate.Action.Idle)
+        assertTrue(gate.feed(frame, frame.size, 0.08f) is HandsFreeVadGate.Action.Idle)
+        assertTrue(gate.feed(frame, frame.size, 0.08f) is HandsFreeVadGate.Action.SpeechStarted)
+
+        var last: HandsFreeVadGate.Action = HandsFreeVadGate.Action.Idle
+        repeat(13) {
+            last = gate.feed(frame, frame.size, 0.008f)
+        }
+        assertTrue(last is HandsFreeVadGate.Action.NoiseDiscarded)
+    }
+
+    @Test
+    fun `short urgent command cuts fast after 650ms trailing silence`() {
+        val gate = HandsFreeVadGate()
+        // 8 active frames (400ms, e.g. "手痛")
+        repeat(8) {
+            gate.feed(frame, frame.size, 0.09f)
+        }
+        // 13 trailing silence frames (650ms) should emit UtteranceReady immediately
+        var ready: HandsFreeVadGate.Action.UtteranceReady? = null
+        repeat(13) {
+            val act = gate.feed(frame, frame.size, 0.008f)
+            if (act is HandsFreeVadGate.Action.UtteranceReady) ready = act
+        }
+        assertTrue(ready != null)
+    }
+
+    @Test
+    fun `full spoken sentence includes pre-roll and emits UtteranceReady after trailing silence`() {
+        val gate = HandsFreeVadGate()
+        // 10 quiet pre-roll frames
+        repeat(10) {
+            assertTrue(gate.feed(frame, frame.size, 0.008f) is HandsFreeVadGate.Action.Idle)
+        }
+        // 24 active speech frames (1200ms -> long sentence uses 1050ms trailing silence)
+        var started = false
+        repeat(24) {
+            val act = gate.feed(frame, frame.size, 0.09f)
+            if (act is HandsFreeVadGate.Action.SpeechStarted) started = true
+        }
+        assertTrue(started)
+
+        // 21 trailing silence frames (1050ms) -> UtteranceReady with pre-roll preserved
+        var ready: HandsFreeVadGate.Action.UtteranceReady? = null
+        repeat(21) {
+            val act = gate.feed(frame, frame.size, 0.008f)
+            if (act is HandsFreeVadGate.Action.UtteranceReady) ready = act
+        }
+        assertTrue(ready != null)
+        assertTrue(ready!!.pcm.size >= 45 * frame.size)
+        assertTrue(ready!!.peakRms >= 0.08f)
     }
 }

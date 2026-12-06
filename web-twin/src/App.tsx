@@ -202,6 +202,16 @@ function MobileShell({
             onBack={() => navigate("/train", { replace: true })}
             onAskAssistant={() => navigate("/assistant", { replace: true })}
             onSavedToArchive={() => navigate("/archive", { replace: true })}
+            onSaveAndContinue={(nextStep, hand) => {
+              handleSelectHand(hand);
+              if (nextStep === "orchard") {
+                navigate(`/game?hand=${hand}`, { replace: true });
+              } else {
+                navigate(`/twin?mode=${nextStep}&entry=train&hand=${hand}`, {
+                  replace: true,
+                });
+              }
+            }}
           />
         ) : (
           <PlanDetailPage

@@ -242,4 +242,77 @@ describe("PinchTracker", () => {
     expect(tracker.totalReps).toBe(0);
     expect(tracker.rounds).toBe(0);
   });
+
+  it("emits wrongFinger when user pinches another finger instead of targetFinger", () => {
+    const tracker = new PinchTracker();
+    // Target is index (1), all fingers spread apart except middle (2) pinching thumb (ratio=0.2)
+    const events: ReturnType<PinchTracker["push"]> = [];
+    for (let i = 1; i <= 20; i += 1) {
+      const frame = makeFrame(2, 0.2, i * FRAME_MS);
+      const lm = frame.landmarks21!;
+      // Keep non-pinching fingertips spread out from thumb [0.3, 0.5, 0]
+      lm[8] = [1.4, 0.5, 0];  // index (target) far
+      lm[16] = [1.4, 0.7, 0]; // ring far
+      lm[20] = [1.4, 0.9, 0]; // pinky far
+      events.push(...tracker.push(frame));
+    }
+    expect(events).toContainEqual({
+      type: "wrongFinger",
+      actual: 2,
+      expected: 1,
+    });
+    expect(tracker.totalReps).toBe(0);
+  });
+
+  it("pauses before switching to next finger and mutes wrongFinger during transition grace", () => {
+    const tracker = new PinchTracker({
+      ...DEFAULT_PINCH_CONFIG,
+      holdMs: 100,
+      repsPerFinger: 1,
+      fingerTransitionPauseMs: 3000,
+      wrongFingerGraceMs: 1000,
+    });
+    const events: ReturnType<PinchTracker["push"]> = [];
+    let ts = 0;
+    const spreadFrame = (pinchedFinger: number, ratio: number) => {
+      ts += 100;
+      const f = makeFrame(pinchedFinger, ratio, ts);
+      const lm = f.landmarks21!;
+      for (const idx of [8, 12, 16, 20]) {
+        if (idx !== 4 + pinchedFinger * 4) lm[idx] = [1.4, 0.8, 0];
+      }
+      return f;
+    };
+
+    // Complete index (1)
+    events.push(...tracker.push(spreadFrame(1, 0.2)));
+    events.push(...tracker.push(spreadFrame(1, 0.2)));
+    expect(events.some((e) => e.type === "fingerDone")).toBe(true);
+    // Still on index (1) while waiting 3s for transition voice prompt!
+    expect(tracker.targetFinger).toBe(1);
+
+    // Keep index pinched for 2.5s -> must NOT switch yet and must NOT emit wrongFinger
+    for (let i = 0; i < 25; i += 1) {
+      events.push(...tracker.push(spreadFrame(1, 0.2)));
+    }
+    expect(tracker.targetFinger).toBe(1);
+    expect(events.some((e) => e.type === "wrongFinger")).toBe(false);
+
+    // Cross 3.0s transition -> switches to middle (2), still muted for 1.0s grace
+    for (let i = 0; i < 8; i += 1) {
+      events.push(...tracker.push(spreadFrame(1, 0.2)));
+    }
+    expect(tracker.targetFinger).toBe(2);
+    expect(events.some((e) => e.type === "wrongFinger")).toBe(false);
+
+    // After 1.0s grace expires, keeping index pinched now triggers wrongFinger
+    for (let i = 0; i < 15; i += 1) {
+      events.push(...tracker.push(spreadFrame(1, 0.2)));
+    }
+    expect(events).toContainEqual({
+      type: "wrongFinger",
+      actual: 1,
+      expected: 2,
+    });
+  });
 });

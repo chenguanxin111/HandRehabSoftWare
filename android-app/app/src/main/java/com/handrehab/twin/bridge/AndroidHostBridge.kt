@@ -22,10 +22,10 @@ interface AudioAccess {
     fun hasRecordAudioPermission(): Boolean
 
     /**
-     * 请求权限；授权成功后由宿主按 [holdMode] 启动录音，拒绝时回传 `permission_denied`。
-     * `holdMode=true` 为按住说话：不启用静音自动停录，由用户松手结束。
+     * 请求权限；授权成功后由宿主按模式启动录音，拒绝时回传 `permission_denied`。
+     * `continuous=true` 为 P02 常开免提 VAD 监听；`holdMode=true` 为按住说话。
      */
-    fun requestRecordAudioPermission(holdMode: Boolean)
+    fun requestRecordAudioPermission(holdMode: Boolean, continuous: Boolean = false)
 }
 
 /**
@@ -146,6 +146,38 @@ class AndroidHostBridge(
     fun cancelAudioRecord(): String {
         TwinLog.i("bridge.cancelAudioRecord")
         audioRecorder.cancelRecording()
+        return OK
+    }
+
+    /** Phase C：开启 P02 常开免提 VAD 监听，检测到完整一句话经 `onHandsFreeUtterance` 回传。 */
+    @JavascriptInterface
+    fun startHandsFreeListening(): String {
+        TwinLog.i(
+            "bridge.startHandsFreeListening hasPermission=${audioAccess.hasRecordAudioPermission()}"
+        )
+        return when {
+            audioRecorder.isHandsFreeActive -> OK
+            audioRecorder.isActive -> BUSY
+            !audioAccess.hasRecordAudioPermission() -> {
+                audioAccess.requestRecordAudioPermission(holdMode = false, continuous = true)
+                PENDING_PERMISSION
+            }
+            else -> if (audioRecorder.startHandsFreeListening()) OK else BUSY
+        }
+    }
+
+    /** Phase C：停止 P02 免提持续监听并释放麦克风。 */
+    @JavascriptInterface
+    fun stopHandsFreeListening(): String {
+        TwinLog.i("bridge.stopHandsFreeListening")
+        audioRecorder.stopHandsFreeListening()
+        return OK
+    }
+
+    /** Phase C：半双工防回声门控，播报期间屏蔽 VAD。 */
+    @JavascriptInterface
+    fun setHandsFreeMuted(muted: Boolean): String {
+        audioRecorder.setHandsFreeMuted(muted)
         return OK
     }
 

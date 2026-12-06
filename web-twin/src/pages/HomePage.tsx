@@ -7,8 +7,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Clock3,
+  Hand,
   Info,
-  ScanLine,
+  Play,
   SignalHigh,
   Sparkles,
 } from "lucide-react";
@@ -16,6 +17,7 @@ import {
 import { navigate } from "../app/routes";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
 import { HandIllustration } from "../components/HandIllustration";
+import { generateOfflinePrescription } from "../offlineAgent/ruleAssistant";
 import {
   clearLocalArchive,
   loadAdoptedPrescription,
@@ -41,7 +43,6 @@ export function HomePage({
   onSelectHand,
   onStartTraining,
   onStartGame,
-  onAssess,
   onSelectVision,
   onPreviewMock,
 }: {
@@ -52,7 +53,7 @@ export function HomePage({
   onSelectHand: (hand: TrainingHand) => void;
   onStartTraining: (mode: TwinMode) => void;
   onStartGame: () => void;
-  onAssess: () => void;
+  onAssess?: () => void;
   onSelectVision: () => void;
   onPreviewMock: () => void;
 }) {
@@ -77,15 +78,10 @@ export function HomePage({
 
   useEffect(() => {
     const records = loadSessionRecords();
-    const leftAssessed = records.some(
-      (r) => r.mode === "baseline_rom" && r.handedness === "left"
-    );
-    const rightAssessed = records.some(
-      (r) => r.mode === "baseline_rom" && r.handedness === "right"
-    );
+    const leftAssessed = records.some((r) => r.handedness === "left");
+    const rightAssessed = records.some((r) => r.handedness === "right");
     setAssessedByHand({ left: leftAssessed, right: rightAssessed });
-    const currentAssessed = selectedHand === "left" ? leftAssessed : rightAssessed;
-    setBaseline(currentAssessed ? loadBaseline(selectedHand) : null);
+    setBaseline(loadBaseline(selectedHand));
     setPrescription(loadAdoptedPrescription(selectedHand));
   }, [selectedHand]);
 
@@ -130,12 +126,14 @@ export function HomePage({
     : focusFinger === null
       ? `${handText} · 伸展与对指`
       : `${handText} · ${FINGER_NAMES_ZH[focusFinger]}伸展`;
-  const targetDeg = prescription?.targetFlexionDeg ?? PLAN_TARGET_DEG;
-  const planCycles = prescription?.planSummary.cycles ?? 3;
-  const planDurationMin = prescription?.planSummary.durationMin ?? 15;
-  const planIntensity = prescription?.planSummary.intensityLabel ?? "中等强度";
-  // 仅当档案中真实存在对应手别的“手部评估（baseline_rom）”记录时才显示“重新评估”
-  const showReassessCta = assessedByHand[selectedHand];
+  const defaultRx = generateOfflinePrescription({
+    hand: selectedHand,
+    baseline,
+  });
+  const effectivePlan = prescription ?? defaultRx;
+  const targetDeg = Math.round(effectivePlan.targetFlexionDeg);
+  const planDurationMin = effectivePlan.planSummary.durationMin;
+  const planIntensity = effectivePlan.planSummary.intensityLabel;
 
   const sourceLabel = isMock
     ? "仿真测试源"
@@ -202,12 +200,7 @@ export function HomePage({
           <span className="p1-tag">{prescription ? "已同步方案" : "离线方案"}</span>
         </div>
 
-        <button
-          type="button"
-          className="p1-focus"
-          aria-label={`进入${handText}五指伸展跟练`}
-          onClick={() => onStartTraining("extension")}
-        >
+        <div className="p1-focus" aria-label={`${handText}方案概览`}>
           <HandIllustration highlightFinger={focusFinger} hand={selectedHand} />
           <div className="p1-focus-info">
             <span className={`p1-focus-tag ${focusFinger !== null ? "is-weak" : ""}`}>
@@ -215,19 +208,20 @@ export function HomePage({
             </span>
             <strong className="p1-target">目标 ≥ {targetDeg}°</strong>
           </div>
-        </button>
+        </div>
 
+        {/* 清晰有序的三步训练链路：1.五指伸展 3次 → 2.拇指对指 每指3次 → 3.抓取苹果游戏 */}
         <div className="p1-tasks">
           <button
             type="button"
             className="p1-task"
-            onClick={onStartGame}
+            onClick={() => onStartTraining("extension")}
           >
-            <span className="p1-task-icon is-apple" aria-hidden="true">
-              <AppleIcon />
+            <span className="p1-task-icon is-ext" aria-hidden="true">
+              <Hand size={21} color="#1E6BFF" />
             </span>
-            <span className="p1-task-name">抓取苹果</span>
-            <span className="p1-task-meta">{planCycles} 组</span>
+            <span className="p1-task-name">1. 五指伸展</span>
+            <span className="p1-task-meta">3 次</span>
           </button>
           <div className="p1-divider" />
           <button
@@ -238,8 +232,20 @@ export function HomePage({
             <span className="p1-task-icon is-pinch" aria-hidden="true">
               <PinchIcon />
             </span>
-            <span className="p1-task-name">拇指对指</span>
-            <span className="p1-task-meta">{planCycles} 组</span>
+            <span className="p1-task-name">2. 拇指对指</span>
+            <span className="p1-task-meta">每指 3 次</span>
+          </button>
+          <div className="p1-divider" />
+          <button
+            type="button"
+            className="p1-task"
+            onClick={onStartGame}
+          >
+            <span className="p1-task-icon is-apple" aria-hidden="true">
+              <AppleIcon />
+            </span>
+            <span className="p1-task-name">3. 抓取苹果</span>
+            <span className="p1-task-meta">游戏训练</span>
           </button>
         </div>
 
@@ -275,7 +281,7 @@ export function HomePage({
           onClick={() => onSelectHand("left")}
         >
           <strong>左手训练</strong>
-          <span>{assessedByHand.left ? "已评估" : "待评估"}</span>
+          <span>{assessedByHand.left ? "已有记录" : "待训练"}</span>
         </button>
         <button
           type="button"
@@ -285,7 +291,7 @@ export function HomePage({
           onClick={() => onSelectHand("right")}
         >
           <strong>右手训练</strong>
-          <span>{assessedByHand.right ? "已评估" : "待评估"}</span>
+          <span>{assessedByHand.right ? "已有记录" : "待训练"}</span>
         </button>
       </div>
 
@@ -293,10 +299,10 @@ export function HomePage({
         <button
           type="button"
           className="p1-btn p1-btn-primary"
-          onClick={onAssess}
+          onClick={() => onStartTraining("extension")}
         >
-          <ScanLine size={21} />
-          {showReassessCta ? `重新评估${handText}` : `开始${handText}评估`}
+          <Play size={20} />
+          开始{handText}训练
         </button>
       </div>
 

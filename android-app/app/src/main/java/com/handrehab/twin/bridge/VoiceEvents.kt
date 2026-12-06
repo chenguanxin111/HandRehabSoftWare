@@ -17,6 +17,9 @@ internal object VoiceEvents {
             "$BRIDGE?.onAudioRecorded(${JSONObject.quote(event.wavBase64)})"
         AudioRecordEvent.Cancelled -> "$BRIDGE?.onAudioRecordCancelled()"
         AudioRecordEvent.NoSpeech -> "$BRIDGE?.onAudioRecordNoSpeech()"
+        AudioRecordEvent.HandsFreeSpeechStart -> "$BRIDGE?.onHandsFreeSpeechStart()"
+        is AudioRecordEvent.HandsFreeUtterance ->
+            "$BRIDGE?.onHandsFreeUtterance(${JSONObject.quote(event.wavBase64)})"
         is AudioRecordEvent.Failed ->
             "$BRIDGE?.onAudioRecordError(${JSONObject.quote(event.reason)})"
     }

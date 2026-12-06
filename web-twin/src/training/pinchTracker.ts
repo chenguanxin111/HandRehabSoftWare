@@ -14,6 +14,9 @@ import {
 
 /** “其余手指放松”提示的最小间隔。 */
 const RELAX_HINT_INTERVAL_MS = 2500;
+/** “捏错手指”持续驻留阈值与冷却间隔（防止手指路过误报）。 */
+const WRONG_FINGER_HOLD_MS = 300;
+const WRONG_FINGER_INTERVAL_MS = 5000;
 
 export interface PinchConfig {
   /** 捏合判定阈值（间距 / 掌宽）。 */
@@ -26,6 +29,10 @@ export interface PinchConfig {
   repsPerFinger: number;
   /** 其余手指平均屈曲角超过该值时提示放松。 */
   relaxHintDeg: number;
+  /** 单指做满 3 次后停留等待语音播报换指提示的缓冲时长（毫秒，默认 0 保持单测快进，实机 P02 传 3200）。 */
+  fingerTransitionPauseMs?: number;
+  /** 换到下一指后暂不触发“捏错手指”的准备宽限期（毫秒）。 */
+  wrongFingerGraceMs?: number;
 }
 
 export const DEFAULT_PINCH_CONFIG: PinchConfig = {
@@ -40,6 +47,7 @@ export type PinchEvent =
   | { type: "pinch"; finger: FourFinger; count: number }
   | { type: "fingerDone"; finger: FourFinger }
   | { type: "roundDone"; rounds: number }
+  | { type: "wrongFinger"; actual: FourFinger; expected: FourFinger }
   | { type: "relaxHint" };
 
 /** 指序：食指 -> 中指 -> 无名指 -> 小指。 */
@@ -56,6 +64,13 @@ export class PinchTracker {
   private latched = false;
   private lostSinceMs: number | null = null;
   private lastRelaxHintMs = Number.NEGATIVE_INFINITY;
+  private wrongFingerCandidate: FourFinger | null = null;
+  private wrongFingerSinceMs = 0;
+  private lastWrongFingerMs = Number.NEGATIVE_INFINITY;
+  /** 单指满 3 次后延迟切到下一指的到期时间戳；期间暂停计次与错指检测，让换指语音说完。 */
+  private pendingAdvanceAtMs: number | null = null;
+  /** 切入新手指后的错指宽限截止时间（避免刚切指还没来得及换姿势就被误报捏错）。 */
+  private wrongFingerMutedUntilMs = 0;
 
   constructor(config: PinchConfig = DEFAULT_PINCH_CONFIG) {
     this.config = config;
@@ -96,13 +111,34 @@ export class PinchTracker {
     this.latched = false;
     this.lostSinceMs = null;
     this.lastRelaxHintMs = Number.NEGATIVE_INFINITY;
+    this.wrongFingerCandidate = null;
+    this.wrongFingerSinceMs = 0;
+    this.lastWrongFingerMs = Number.NEGATIVE_INFINITY;
+    this.pendingAdvanceAtMs = null;
+    this.wrongFingerMutedUntilMs = 0;
   }
 
   /** 逐帧推进，返回这一帧触发的事件。 */
   push(frame: HandStateFrame): PinchEvent[] {
+    const now = frame.ts;
+
+    // 换指播报缓冲期：等语音把下一指提示说完再正式切换目标指并恢复错指判定
+    if (this.pendingAdvanceAtMs !== null) {
+      if (now < this.pendingAdvanceAtMs) {
+        return [];
+      }
+      this.pendingAdvanceAtMs = null;
+      this.targetIndex = (this.targetIndex + 1) % SEQUENCE.length;
+      this.touching = false;
+      this.latched = false;
+      this.wrongFingerCandidate = null;
+      const grace = this.config.wrongFingerGraceMs ?? 1200;
+      this.wrongFingerMutedUntilMs = now + grace;
+    }
+
     if (!isFrameTrackable(frame)) {
-      if (this.lostSinceMs === null) this.lostSinceMs = frame.ts;
-      if (frame.ts - this.lostSinceMs >= this.config.holdMs) this.touching = false;
+      if (this.lostSinceMs === null) this.lostSinceMs = now;
+      if (now - this.lostSinceMs >= this.config.holdMs) this.touching = false;
       return [];
     }
     this.lostSinceMs = null;
@@ -110,20 +146,64 @@ export class PinchTracker {
     const ratio = thumbTipDistanceRatio(frame.landmarks21, this.targetFinger);
     if (ratio === null) return [];
     const events: PinchEvent[] = [];
-    const now = frame.ts;
 
     if (ratio <= this.config.pinchMaxRatio) {
+      this.wrongFingerCandidate = null;
       if (!this.touching) {
         this.touching = true;
         this.touchSinceMs = now;
       }
       if (!this.latched && now - this.touchSinceMs >= this.config.holdMs) {
         this.latched = true;
-        this.recordPinch(events);
+        this.recordPinch(events, now);
       }
-    } else if (ratio >= this.config.releaseMinRatio) {
-      this.touching = false;
-      this.latched = false;
+    } else {
+      if (ratio >= this.config.releaseMinRatio) {
+        this.touching = false;
+        this.latched = false;
+      }
+
+      // 目标指未接触且不在换指宽限期内，检查是否“单指”捏到了错误手指
+      if (
+        now >= this.wrongFingerMutedUntilMs &&
+        ratio > this.config.pinchMaxRatio * 1.15
+      ) {
+        let closestWrong: FourFinger | null = null;
+        let closestWrongRatio = this.config.pinchMaxRatio;
+        let closeWrongCount = 0;
+        for (const f of SEQUENCE) {
+          if (f === this.targetFinger) continue;
+          const otherRatio = thumbTipDistanceRatio(frame.landmarks21, f);
+          if (otherRatio !== null && otherRatio <= this.config.pinchMaxRatio) {
+            closeWrongCount += 1;
+            if (otherRatio <= closestWrongRatio && otherRatio + 0.08 < ratio) {
+              closestWrong = f;
+              closestWrongRatio = otherRatio;
+            }
+          }
+        }
+        if (closeWrongCount === 1 && closestWrong !== null) {
+          if (this.wrongFingerCandidate !== closestWrong) {
+            this.wrongFingerCandidate = closestWrong;
+            this.wrongFingerSinceMs = now;
+          } else if (
+            now - this.wrongFingerSinceMs >= WRONG_FINGER_HOLD_MS &&
+            now - this.lastWrongFingerMs >= WRONG_FINGER_INTERVAL_MS
+          ) {
+            this.lastWrongFingerMs = now;
+            this.wrongFingerCandidate = null;
+            events.push({
+              type: "wrongFinger",
+              actual: closestWrong,
+              expected: this.targetFinger,
+            });
+          }
+        } else {
+          this.wrongFingerCandidate = null;
+        }
+      } else {
+        this.wrongFingerCandidate = null;
+      }
     }
 
     if (
@@ -137,7 +217,7 @@ export class PinchTracker {
     return events;
   }
 
-  private recordPinch(events: PinchEvent[]): void {
+  private recordPinch(events: PinchEvent[], now: number): void {
     const finger = this.targetFinger;
     this.counts[finger] += 1;
     this.totalValue += 1;
@@ -145,10 +225,23 @@ export class PinchTracker {
     if (this.counts[finger] < this.config.repsPerFinger) return;
 
     events.push({ type: "fingerDone", finger });
+    const isLastFinger = this.targetIndex === SEQUENCE.length - 1;
+    const pauseMs = this.config.fingerTransitionPauseMs ?? 0;
+
+    if (!isLastFinger && pauseMs > 0) {
+      // 保留当前手指显示并暂停判定，让换指语音完整播报完毕后再切下一指
+      this.pendingAdvanceAtMs = now + pauseMs;
+      this.touching = false;
+      this.latched = false;
+      this.wrongFingerCandidate = null;
+      return;
+    }
+
     this.targetIndex = (this.targetIndex + 1) % SEQUENCE.length;
     // 相邻指尖本就近，直接滑到下一指捏合也应计数：换指后重新起算保持时间
     this.touching = false;
     this.latched = false;
+    this.wrongFingerCandidate = null;
     if (this.targetIndex === 0) {
       this.roundsValue += 1;
       this.counts.fill(0);

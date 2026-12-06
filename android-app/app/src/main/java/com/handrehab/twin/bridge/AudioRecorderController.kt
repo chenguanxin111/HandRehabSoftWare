@@ -33,6 +33,12 @@ sealed interface AudioRecordEvent {
     /** 没有检测到说话，录音已丢弃（不调用云端 ASR）。 */
     data object NoSpeech : AudioRecordEvent
 
+    /** 免提模式：VAD 检测到用户开口说话。 */
+    data object HandsFreeSpeechStart : AudioRecordEvent
+
+    /** 免提模式：检测到一句完整话语（16kHz 单声道 WAV base64），监听继续保持开启。 */
+    data class HandsFreeUtterance(val wavBase64: String) : AudioRecordEvent
+
     /** 录音失败（[REASON_PERMISSION_DENIED] / [REASON_MIC_UNAVAILABLE] / [REASON_MIC_ERROR]）。 */
     data class Failed(val reason: String) : AudioRecordEvent
 
@@ -58,10 +64,15 @@ class AudioRecorderController(
     private val active = AtomicBoolean(false)
     private val finishRequested = AtomicBoolean(false)
     private val cancelRequested = AtomicBoolean(false)
+    private val handsFreeMode = AtomicBoolean(false)
+    private val handsFreeMuted = AtomicBoolean(false)
     private val activeRecord = AtomicReference<AudioRecord?>(null)
 
-    /** 正在录音或正在收尾（封装 WAV）。 */
+    /** 正在录音或正在免提监听。 */
     val isActive: Boolean get() = active.get()
+
+    /** 是否处于 P02 免提持续监听模式。 */
+    val isHandsFreeActive: Boolean get() = active.get() && handsFreeMode.get()
 
     /**
      * 开始录音；已在录音时返回 false。
@@ -73,6 +84,7 @@ class AudioRecorderController(
         silenceAutoStopMs: Long = SILENCE_AUTO_STOP_MS,
     ): Boolean {
         if (!active.compareAndSet(false, true)) return false
+        handsFreeMode.set(false)
         finishRequested.set(false)
         cancelRequested.set(false)
         scope.launch(Dispatchers.IO) {
@@ -85,10 +97,52 @@ class AudioRecorderController(
                 onEvent(AudioRecordEvent.Failed(AudioRecordEvent.REASON_MIC_ERROR))
             } finally {
                 activeRecord.set(null)
+                handsFreeMode.set(false)
                 active.set(false)
             }
         }
         return true
+    }
+
+    /**
+     * P02 免提持续监听：常开 `AudioRecord` + 端侧 VAD 自动切句。
+     * 每检测到完整一句话经 [AudioRecordEvent.HandsFreeUtterance] 回调，麦克风保持常开等待下一句。
+     */
+    fun startHandsFreeListening(): Boolean {
+        if (!active.compareAndSet(false, true)) return false
+        handsFreeMode.set(true)
+        handsFreeMuted.set(false)
+        finishRequested.set(false)
+        cancelRequested.set(false)
+        scope.launch(Dispatchers.IO) {
+            try {
+                handsFreeLoop()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                TwinLog.e("recorder.handsFreeFailed", e)
+                onEvent(AudioRecordEvent.Failed(AudioRecordEvent.REASON_MIC_ERROR))
+            } finally {
+                activeRecord.set(null)
+                handsFreeMode.set(false)
+                handsFreeMuted.set(false)
+                active.set(false)
+            }
+        }
+        return true
+    }
+
+    /** 停止 P02 免提监听并立即释放麦克风。 */
+    fun stopHandsFreeListening() {
+        if (!handsFreeMode.get()) return
+        cancelRequested.set(true)
+        finishRequested.set(true)
+        activeRecord.get()?.let { runCatching { it.stop() } }
+    }
+
+    /** 半双工防回声门控：播报期间屏蔽 VAD 触发并丢弃残余缓冲，播完自动恢复。 */
+    fun setHandsFreeMuted(muted: Boolean) {
+        handsFreeMuted.set(muted)
     }
 
     /** 正常停录：读完当前数据块后封装 WAV 回传。 */
@@ -184,6 +238,85 @@ class AudioRecorderController(
         val durationMs = pcm.size() * 1000L / (AudioWav.BYTES_PER_FRAME * AudioWav.SAMPLE_RATE)
         TwinLog.i("recorder.recorded $outcome bytes=${wav.size} durationMs=$durationMs peakRms=$peakRms")
         onEvent(AudioRecordEvent.Recorded(Base64.encodeToString(wav, Base64.NO_WRAP)))
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun handsFreeLoop() {
+        val minBuffer = AudioRecord.getMinBufferSize(
+            AudioWav.SAMPLE_RATE, CHANNEL_MASK, AUDIO_ENCODING
+        )
+        val record = createRecord(maxOf(minBuffer, MIN_BUFFER_BYTES))
+        if (record == null) {
+            TwinLog.w("recorder.handsFreeInitFailed minBuffer=$minBuffer")
+            onEvent(AudioRecordEvent.Failed(AudioRecordEvent.REASON_MIC_UNAVAILABLE))
+            return
+        }
+        activeRecord.set(record)
+
+        val chunk = ByteArray(CHUNK_BYTES)
+        val vad = HandsFreeVadGate()
+        var lastLevelAtMs = 0L
+
+        try {
+            record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                TwinLog.w("recorder.handsFreeStartFailed state=${record.recordingState}")
+                onEvent(AudioRecordEvent.Failed(AudioRecordEvent.REASON_MIC_UNAVAILABLE))
+                return
+            }
+            TwinLog.i("recorder.handsFreeStarted minBuffer=$minBuffer")
+            onEvent(AudioRecordEvent.Started)
+
+            while (!finishRequested.get()) {
+                val read = record.read(chunk, 0, chunk.size)
+                if (read < 0) break
+                if (read == 0) continue
+
+                if (handsFreeMuted.get()) {
+                    vad.resetUtterance()
+                    continue
+                }
+
+                val rms = AudioWav.rmsPcm16(chunk, read)
+                val nowMs = SystemClock.elapsedRealtime()
+                if (nowMs - lastLevelAtMs >= LEVEL_INTERVAL_MS) {
+                    lastLevelAtMs = nowMs
+                    onEvent(AudioRecordEvent.Level(rms))
+                }
+
+                when (val action = vad.feed(chunk, read, rms)) {
+                    HandsFreeVadGate.Action.Idle,
+                    HandsFreeVadGate.Action.Speaking -> Unit
+                    HandsFreeVadGate.Action.SpeechStarted -> {
+                        TwinLog.i("recorder.handsFreeSpeechStart rms=$rms")
+                        onEvent(AudioRecordEvent.HandsFreeSpeechStart)
+                    }
+                    is HandsFreeVadGate.Action.UtteranceReady -> {
+                        val wav = AudioWav.wrapWav(action.pcm)
+                        val durMs = action.pcm.size * 1000L / (AudioWav.BYTES_PER_FRAME * AudioWav.SAMPLE_RATE)
+                        TwinLog.i(
+                            "recorder.handsFreeUtterance bytes=${wav.size} durationMs=$durMs peakRms=${action.peakRms}"
+                        )
+                        onEvent(
+                            AudioRecordEvent.HandsFreeUtterance(
+                                Base64.encodeToString(wav, Base64.NO_WRAP)
+                            )
+                        )
+                    }
+                    HandsFreeVadGate.Action.NoiseDiscarded -> {
+                        TwinLog.i("recorder.handsFreeNoiseDiscarded")
+                        onEvent(AudioRecordEvent.NoSpeech)
+                    }
+                }
+            }
+        } finally {
+            activeRecord.set(null)
+            runCatching { record.stop() }
+            runCatching { record.release() }
+        }
+
+        TwinLog.i("recorder.handsFreeStopped")
+        onEvent(AudioRecordEvent.Cancelled)
     }
 
     private fun createRecord(bufferBytes: Int): AudioRecord? = try {

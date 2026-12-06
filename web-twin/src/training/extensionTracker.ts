@@ -38,6 +38,15 @@ export const ASSESSMENT_EXTENSION_CONFIG: ExtensionConfig = {
   targetSets: 1,
 };
 
+/** 统一三步训练链路第 1 步（五指伸展 3 次，同时自动更新五指活动度基线）。 */
+export const GUIDED_EXTENSION_CONFIG: ExtensionConfig = {
+  flexTargetDeg: 50,
+  openMaxDeg: 30,
+  holdMs: 200,
+  repsPerSet: 3,
+  targetSets: 1,
+};
+
 export type ExtensionPhase = "open" | "flexing" | "flexed" | "extending";
 
 export type ExtensionEvent =

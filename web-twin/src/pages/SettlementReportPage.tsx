@@ -4,16 +4,19 @@
  * 双操作按钮（问问 AI 助手 / 同步至康复档案）。
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowRight,
   Bot,
   Check,
   ChevronLeft,
   Info,
+  RotateCcw,
   Sparkles,
   TrendingUp,
 } from "lucide-react";
 
+import { playCoachClip, stopSpeaking } from "../adapters/voiceBridge";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
 import {
   buildEncouragementLine,
@@ -54,14 +57,18 @@ const RADAR_AXES: readonly { key: keyof FiveDimScores; label: string }[] = [
   { key: "completion", label: "完成度" },
 ];
 
+export type NextTrainingStep = "extension" | "pinch" | "orchard";
+
 export function SettlementReportPage({
   onBack,
   onAskAssistant,
   onSavedToArchive,
+  onSaveAndContinue,
 }: {
   onBack: () => void;
   onAskAssistant: () => void;
   onSavedToArchive: () => void;
+  onSaveAndContinue?: (next: NextTrainingStep, hand: TrainingHand) => void;
 }) {
   const pending = useMemo(() => getPendingSettlement(), []);
   const existingRecords = useMemo(() => loadSessionRecords(), []);
@@ -78,6 +85,36 @@ export function SettlementReportPage({
   const [honestyOpen, setHonestyOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+
+  // 刚完成一个训练环节进入结算页时，按所处环节播报对应预制百炼暖声引导（避免最后一步还说“下一组”）
+  useEffect(() => {
+    if (!pending || !baseAssessment) return;
+    let clipId: string;
+    let fallbackText: string;
+    if (
+      baseAssessment.mode === "twin_extension" ||
+      baseAssessment.mode === "baseline_rom"
+    ) {
+      clipId = "stage_done_ext";
+      fallbackText =
+        "五指伸展已完成，做得很好！您可以保存本次记录，或者点击下方继续拇指对指练习。";
+    } else if (baseAssessment.mode === "twin_pinch") {
+      clipId = "stage_done_pinch";
+      fallbackText =
+        "拇指对指已完成，真棒！您可以保存本次记录，或者点击下方继续抓取苹果游戏。";
+    } else {
+      clipId = "stage_done_all";
+      fallbackText =
+        "今天的康复训练已经全部完成，做得非常棒！您可以保存查看报告，或者再继续训练一轮哦。";
+    }
+    const timer = window.setTimeout(() => {
+      playCoachClip(clipId, fallbackText);
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      stopSpeaking();
+    };
+  }, [pending, baseAssessment]);
 
   // 计算较上次同侧手训练记录的分数变化
   const previousRecord = useMemo(() => {
@@ -162,12 +199,34 @@ export function SettlementReportPage({
     }
   };
 
+  // 按标准三步链路推导下一项：五指伸展 -> 拇指对指 -> 抓取苹果游戏 -> 再练一轮
+  const nextStepInfo: {
+    step: NextTrainingStep;
+    label: string;
+    isRestart?: boolean;
+  } =
+    enrichedAssessment.mode === "twin_extension" ||
+    enrichedAssessment.mode === "baseline_rom"
+      ? { step: "pinch", label: "继续：拇指对指" }
+      : enrichedAssessment.mode === "twin_pinch"
+        ? { step: "orchard", label: "继续：抓取苹果" }
+        : { step: "extension", label: "再来一轮训练", isRestart: true };
+
   const handleSaveToArchive = async () => {
     await persistIfNeeded();
-    setSavedToast("已保存至本地康复档案");
+    setSavedToast("已保存至康复档案");
     window.setTimeout(() => {
       onSavedToArchive();
-    }, 360);
+    }, 320);
+  };
+
+  const handleSaveAndContinue = async () => {
+    await persistIfNeeded();
+    if (onSaveAndContinue) {
+      onSaveAndContinue(nextStepInfo.step, sessionHand);
+    } else {
+      onSavedToArchive();
+    }
   };
 
   const handleAskAssistant = async () => {
@@ -257,10 +316,19 @@ export function SettlementReportPage({
           </div>
         </section>
 
-        {/* 康复建议卡（3 条精简短句） */}
+        {/* 康复建议卡（3 条精简短句 + 快捷问 AI 助手） */}
         <section className="p4-card" aria-label="康复建议">
           <div className="p4-card-head">
             <h2>本次康复建议</h2>
+            <button
+              type="button"
+              className="p4-source-pill"
+              disabled={saving}
+              onClick={() => void handleAskAssistant()}
+            >
+              <Bot size={13} />
+              问问 AI
+            </button>
           </div>
           <ul className="p4-tips">
             {recommendations.map((tip, idx) => (
@@ -300,25 +368,29 @@ export function SettlementReportPage({
         </section>
       </div>
 
-      {/* 底部双操作按钮 */}
+      {/* 底部双操作按钮：仅保存记录 / 保存并继续下一项 */}
       <div className="p4-actions">
         <button
           type="button"
           className="p4-btn is-secondary"
           disabled={saving}
-          onClick={() => void handleAskAssistant()}
+          onClick={() => void handleSaveToArchive()}
         >
-          <Bot size={18} />
-          问问 AI 助手
+          <Check size={18} />
+          {saving ? "保存中…" : "保存记录"}
         </button>
         <button
           type="button"
           className="p4-btn is-primary"
           disabled={saving}
-          onClick={() => void handleSaveToArchive()}
+          onClick={() => void handleSaveAndContinue()}
         >
-          <Check size={18} />
-          同步至康复档案
+          {nextStepInfo.isRestart ? (
+            <RotateCcw size={18} />
+          ) : (
+            <ArrowRight size={18} />
+          )}
+          {nextStepInfo.label}
         </button>
       </div>
 
