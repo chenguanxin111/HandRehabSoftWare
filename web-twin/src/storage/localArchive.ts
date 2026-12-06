@@ -14,6 +14,7 @@ import type {
   TaskMode,
   TrainingHand,
 } from "../types/protocol";
+import { scopedStorageKey } from "./authStore";
 
 const REPORTS_KEY = "handrehab.m3.reports";
 const PRESCRIPTION_KEY = "handrehab.m3.prescription";
@@ -67,11 +68,11 @@ export function downsampleFramesForReplay(
   return out;
 }
 
-// ---------- LocalStorage：报告列表与处方 ----------
+// ---------- LocalStorage：报告列表与处方（按登录用户分仓隔离） ----------
 
 export function loadSessionRecords(): LocalSessionRecord[] {
   try {
-    const raw = window.localStorage.getItem(REPORTS_KEY);
+    const raw = window.localStorage.getItem(scopedStorageKey(REPORTS_KEY));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -87,7 +88,7 @@ export function loadSessionRecords(): LocalSessionRecord[] {
 function writeSessionRecords(records: LocalSessionRecord[]): void {
   try {
     window.localStorage.setItem(
-      REPORTS_KEY,
+      scopedStorageKey(REPORTS_KEY),
       JSON.stringify(records.slice(0, MAX_LOCAL_REPORTS))
     );
   } catch {
@@ -115,7 +116,8 @@ export function markSessionsSynced(sessionIds: readonly string[]): void {
 }
 
 function prescriptionKeyFor(hand?: TrainingHand): string {
-  return hand ? `${PRESCRIPTION_KEY}.${hand}` : PRESCRIPTION_KEY;
+  const base = hand ? `${PRESCRIPTION_KEY}.${hand}` : PRESCRIPTION_KEY;
+  return scopedStorageKey(base);
 }
 
 export function loadAdoptedPrescription(
@@ -124,7 +126,7 @@ export function loadAdoptedPrescription(
   try {
     let raw = window.localStorage.getItem(prescriptionKeyFor(hand));
     if (!raw && hand === "right") {
-      raw = window.localStorage.getItem(PRESCRIPTION_KEY);
+      raw = window.localStorage.getItem(scopedStorageKey(PRESCRIPTION_KEY));
     }
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RehabPrescription>;

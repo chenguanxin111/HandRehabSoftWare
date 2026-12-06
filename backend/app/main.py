@@ -9,6 +9,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.agent import router as agent_router
+from app.api.auth import router as auth_router
 from app.api.baseline import router as baseline_router
 from app.api.pairing import router as pairing_router
 from app.api.sessions import router as sessions_router
@@ -48,6 +49,7 @@ async def add_private_network_header(request, call_next):
     response.headers["Access-Control-Allow-Private-Network"] = "true"
     return response
 
+app.include_router(auth_router)
 app.include_router(pairing_router)
 app.include_router(sessions_router)
 app.include_router(baseline_router)

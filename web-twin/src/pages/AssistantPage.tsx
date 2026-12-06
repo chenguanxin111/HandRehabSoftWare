@@ -20,6 +20,7 @@ import {
   HeartHandshake,
   Keyboard,
   Loader2,
+  LogOut,
   MessageSquare,
   Mic,
   Plus,
@@ -78,6 +79,7 @@ import {
   type AssistantMessage,
   type CareGuideCard,
 } from "../offlineAgent/ruleAssistant";
+import type { AuthUserProfile } from "../storage/authStore";
 import {
   buildRollingSummary,
   clearAllChatThreads,
@@ -150,11 +152,15 @@ function isWarmSoakDoc(docId?: string, title?: string): boolean {
 
 export function AssistantPage({
   hand,
+  currentUser,
+  onLogout,
   onSelectHand,
   onOpenPlanDetail,
   onStartAssessment,
 }: {
   hand: TrainingHand;
+  currentUser?: AuthUserProfile;
+  onLogout?: () => void;
   onSelectHand: (next: TrainingHand) => void;
   onOpenPlanDetail: (draft?: RehabPrescription) => void;
   onStartAssessment?: () => void;
@@ -1528,6 +1534,20 @@ export function AssistantPage({
                     清空历史会话
                   </button>
                 ))}
+
+              {currentUser && onLogout && (
+                <button
+                  type="button"
+                  className="p5a-drawer-clear"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    onLogout();
+                  }}
+                >
+                  <LogOut size={15} />
+                  退出账号（{currentUser.username}）
+                </button>
+              )}
             </div>
           </aside>
         </div>

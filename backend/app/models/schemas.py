@@ -559,6 +559,29 @@ class AgentStatusResponse(BaseModel):
     knowledgeDocCount: int
 
 
+class AuthUser(BaseModel):
+    """Public profile for an authenticated rehabilitation user."""
+
+    userId: str
+    username: str
+    displayName: str
+    role: Literal["patient"] = "patient"
+
+
+class AuthLoginRequest(BaseModel):
+    """Request body for POST /api/auth/login."""
+
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class AuthLoginResponse(BaseModel):
+    """Response body for POST /api/auth/login."""
+
+    token: str
+    user: AuthUser
+
+
 class ReplayEvent(BaseModel):
     """Key event marker along a recorded session replay timeline."""
 

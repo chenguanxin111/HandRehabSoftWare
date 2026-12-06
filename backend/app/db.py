@@ -6,7 +6,10 @@ idempotent schema migrations so upgrades from M1 databases never lose data.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import secrets
 import sqlite3
 import time
 import uuid
@@ -15,6 +18,28 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from app.config import settings
+
+# 预设演示账号（严格匿名，密码统一通过 PBKDF2-HMAC-SHA256 加盐哈希落库）
+PRESET_USERS: tuple[tuple[str, str, str], ...] = (
+    ("patient01", "康复用户 01", "123456"),
+    ("patient02", "康复用户 02", "123456"),
+    ("patient03", "康复用户 03", "123456"),
+)
+
+
+def _hash_password(password: str, salt: str) -> str:
+    dk = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), 60_000
+    )
+    return f"{salt}${dk.hex()}"
+
+
+def _verify_password(password: str, stored_hash: str) -> bool:
+    if "$" not in stored_hash:
+        return False
+    salt, expected_hex = stored_hash.split("$", 1)
+    candidate = _hash_password(password, salt).split("$", 1)[1]
+    return hmac.compare_digest(candidate, expected_hex)
 
 
 class DatabaseManager:
@@ -136,9 +161,50 @@ class DatabaseManager:
 
                 CREATE INDEX IF NOT EXISTS idx_chat_messages_thread
                     ON chat_messages(thread_id, id ASC);
+
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id TEXT PRIMARY KEY,
+                    username TEXT NOT NULL UNIQUE,
+                    display_name TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'patient',
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS user_sessions (
+                    token TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+                );
                 """
             )
             self._ensure_session_columns(conn)
+            self._seed_preset_users(conn)
+
+    def _seed_preset_users(self, conn: sqlite3.Connection) -> None:
+        """Idempotently ensure patient01 / patient02 / patient03 exist."""
+        now_ms = int(time.time() * 1000)
+        for username, display_name, raw_password in PRESET_USERS:
+            exists = conn.execute(
+                "SELECT 1 FROM users WHERE username = ?", (username,)
+            ).fetchone()
+            if exists is not None:
+                continue
+            salt = f"hr_{username}_salt"
+            conn.execute(
+                """
+                INSERT INTO users (user_id, username, display_name, password_hash, role, created_at)
+                VALUES (?, ?, ?, ?, 'patient', ?)
+                """,
+                (
+                    username,
+                    username,
+                    display_name,
+                    _hash_password(raw_password, salt),
+                    now_ms,
+                ),
+            )
 
     def _ensure_session_columns(self, conn: sqlite3.Connection) -> None:
         """Upgrade legacy M1 `sessions` tables in place without dropping data."""
@@ -769,6 +835,75 @@ class DatabaseManager:
         with self.connect() as conn:
             cur = conn.execute(
                 "DELETE FROM chat_threads WHERE thread_id = ?", (thread_id,)
+            )
+            return cur.rowcount > 0
+
+    # ---------- Users & Auth Sessions ----------
+
+    def authenticate_user(
+        self, username: str, password: str
+    ) -> dict[str, Any] | None:
+        """Verify username and password; return user dict or None."""
+        uname = username.strip().lower()
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT user_id, username, display_name, password_hash, role
+                FROM users
+                WHERE LOWER(username) = ?
+                """,
+                (uname,),
+            ).fetchone()
+        if row is None or not _verify_password(password, row["password_hash"]):
+            return None
+        return {
+            "userId": row["user_id"],
+            "username": row["username"],
+            "displayName": row["display_name"],
+            "role": row["role"],
+        }
+
+    def create_auth_token(self, user_id: str) -> str:
+        """Issue and store a new opaque bearer token for a user."""
+        token = f"hrt_{secrets.token_urlsafe(24)}"
+        now_ms = int(time.time() * 1000)
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO user_sessions (token, user_id, created_at) VALUES (?, ?, ?)",
+                (token, user_id, now_ms),
+            )
+        return token
+
+    def get_user_by_token(self, token: str) -> dict[str, Any] | None:
+        """Look up active session token and return user profile or None."""
+        if not token:
+            return None
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT u.user_id, u.username, u.display_name, u.role
+                FROM user_sessions s
+                JOIN users u ON u.user_id = s.user_id
+                WHERE s.token = ?
+                """,
+                (token,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "userId": row["user_id"],
+            "username": row["username"],
+            "displayName": row["display_name"],
+            "role": row["role"],
+        }
+
+    def revoke_auth_token(self, token: str) -> bool:
+        """Revoke an existing bearer token."""
+        if not token:
+            return False
+        with self.connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM user_sessions WHERE token = ?", (token,)
             )
             return cur.rowcount > 0
 

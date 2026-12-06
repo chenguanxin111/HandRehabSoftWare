@@ -10,6 +10,7 @@
 import { useState } from "react";
 
 import { androidHostActions } from "./adapters/androidBridge";
+import { loginWithBackend, logoutFromBackend } from "./adapters/backendClient";
 import { FrameSourceProvider, useFrameSourceApi } from "./app/FrameSourceContext";
 import { goBack, navigate, useHashRoute, type ParsedRoute } from "./app/routes";
 import { BottomTabBar } from "./components/BottomTabBar";
@@ -17,29 +18,110 @@ import { OrchardHarvestGame } from "./games/OrchardHarvestGame";
 import { ArchivePage } from "./pages/ArchivePage";
 import { AssistantPage } from "./pages/AssistantPage";
 import { HomePage } from "./pages/HomePage";
+import { LoginPage } from "./pages/LoginPage";
 import { PlanDetailPage } from "./pages/PlanDetailPage";
 import { SettlementReportPage } from "./pages/SettlementReportPage";
 import { TwinLabPage } from "./pages/TwinLabPage";
 import { TwinTrainingPage } from "./pages/TwinTrainingPage";
+import {
+  clearAuthSession,
+  loadAuthSession,
+  migrateLegacyDataToPatient01,
+  saveAuthSession,
+  verifyOfflineAccount,
+  type AuthSession,
+} from "./storage/authStore";
 import { loadSelectedHand, saveSelectedHand } from "./training/baselineStore";
 import type { TwinMode } from "./training/twinTypes";
 import type { RehabPrescription, TrainingHand } from "./types/protocol";
 
 export function App() {
   const route = useHashRoute();
+  const [auth, setAuth] = useState<AuthSession | null>(() => {
+    // 先将未分账号前的本地历史康复数据一次性归入 patient01
+    migrateLegacyDataToPatient01();
+    return loadAuthSession();
+  });
 
   if (route.path === "/lab") {
     return <TwinLabPage onExit={() => navigate("/train", { replace: true })} />;
   }
 
+  const handleLogout = () => {
+    const token = auth?.token ?? "";
+    clearAuthSession();
+    setAuth(null);
+    if (token) void logoutFromBackend(token);
+    navigate("/train", { replace: true });
+  };
+
+  const handleQuickSwitchUser = async (username: string) => {
+    if (auth?.user.username === username) return;
+    const prevToken = auth?.token ?? "";
+    const cloud = await loginWithBackend(username, "123456");
+    let nextSession: AuthSession | null = null;
+    if (cloud.ok) {
+      nextSession = {
+        token: cloud.token,
+        user: cloud.user,
+        loginMode: "cloud",
+        loggedInAt: Date.now(),
+      };
+    } else {
+      const offline = verifyOfflineAccount(username, "123456");
+      if (offline) {
+        nextSession = {
+          token: `offline_${offline.userId}_${Date.now()}`,
+          user: offline,
+          loginMode: "offline",
+          loggedInAt: Date.now(),
+        };
+      }
+    }
+    if (!nextSession) return;
+    if (prevToken) void logoutFromBackend(prevToken);
+    saveAuthSession(nextSession);
+    setAuth(nextSession);
+    navigate("/train", { replace: true });
+  };
+
+  if (!auth) {
+    return (
+      <div className="m-shell theme-light">
+        <LoginPage
+          onLoggedIn={(session) => {
+            setAuth(session);
+            navigate("/train", { replace: true });
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <FrameSourceProvider>
-      <MobileShell route={route} />
+      <MobileShell
+        key={auth.user.userId}
+        route={route}
+        auth={auth}
+        onSwitchUser={handleQuickSwitchUser}
+        onLogout={handleLogout}
+      />
     </FrameSourceProvider>
   );
 }
 
-function MobileShell({ route }: { route: ParsedRoute }) {
+function MobileShell({
+  route,
+  auth,
+  onSwitchUser,
+  onLogout,
+}: {
+  route: ParsedRoute;
+  auth: AuthSession;
+  onSwitchUser: (username: string) => Promise<void>;
+  onLogout: () => void;
+}) {
   const source = useFrameSourceApi();
   const [draftPlan, setDraftPlan] = useState<RehabPrescription | null>(null);
   const [selectedHand, setSelectedHand] = useState<TrainingHand>(() =>
@@ -145,6 +227,8 @@ function MobileShell({ route }: { route: ParsedRoute }) {
             {route.path === "/assistant" ? (
               <AssistantPage
                 hand={selectedHand}
+                currentUser={auth.user}
+                onLogout={onLogout}
                 onSelectHand={handleSelectHand}
                 onOpenPlanDetail={(draft) => {
                   setDraftPlan(draft ?? null);
@@ -156,6 +240,10 @@ function MobileShell({ route }: { route: ParsedRoute }) {
               />
             ) : route.path === "/archive" ? (
               <ArchivePage
+                currentUser={auth.user}
+                loginMode={auth.loginMode}
+                onSwitchUser={onSwitchUser}
+                onLogout={onLogout}
                 onStartTraining={() =>
                   navigate(`/twin?mode=extension&entry=train&hand=${selectedHand}`)
                 }

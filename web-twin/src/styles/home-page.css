@@ -358,6 +358,358 @@
   color: #3b82f6;
 }
 
+/* ---------- 首页账号胶囊与切换抽屉 ---------- */
+
+.p1-user-strip {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: -6px;
+}
+
+.p1-user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid #dbeafe;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0f172a;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.p1-user-pill svg {
+  color: #1e6bff;
+}
+
+.p1-user-pill strong {
+  font-weight: 800;
+}
+
+.p1-user-pill span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.p1-user-pill em {
+  font-style: normal;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1e6bff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.p1-account-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.p1-account-current {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #eff6ff;
+  color: #0f172a;
+}
+
+.p1-account-current strong {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.p1-account-current span {
+  font-size: 13px;
+  color: #475569;
+}
+
+.p1-account-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.p1-account-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 15px;
+  background: #f8fafc;
+  color: #0f172a;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.p1-account-item.is-active {
+  border-color: #1e6bff;
+  background: #eff6ff;
+}
+
+.p1-account-item strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.p1-account-item span {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.p1-account-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8 !important;
+  font-weight: 800;
+}
+
+.p1-account-go {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #334155 !important;
+  font-weight: 700;
+}
+
+.p1-account-logout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 46px;
+  border: 1.5px solid #fecaca;
+  border-radius: 14px;
+  background: #fef2f2;
+  color: #dc2626;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* ---------- 登录页（适老化医疗清新风格） ---------- */
+
+.login-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+  padding: 24px 20px 28px;
+  background: linear-gradient(180deg, #eaf2ff 0%, #f4f7fc 42%, #f4f7fc 100%);
+}
+
+.login-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.login-hand-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 92px;
+  height: 92px;
+  border-radius: 26px;
+  background: #ffffff;
+  box-shadow: 0 10px 26px rgba(30, 107, 255, 0.14);
+  margin-bottom: 4px;
+}
+
+.login-hero h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 900;
+  color: #0f172a;
+}
+
+.login-hero p {
+  margin: 0;
+  font-size: 14px;
+  color: #475569;
+  font-weight: 600;
+}
+
+.login-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 18px;
+  border-radius: 24px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+}
+
+.login-card h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.login-sub {
+  margin: -8px 0 2px;
+  font-size: 13px;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+.login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.login-field > span {
+  font-size: 14px;
+  font-weight: 800;
+  color: #334155;
+}
+
+.login-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 50px;
+  padding: 0 12px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 15px;
+  background: #f8fafc;
+}
+
+.login-input-wrap:focus-within {
+  border-color: #1e6bff;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(30, 107, 255, 0.12);
+}
+
+.login-input-icon {
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.login-input-wrap input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #0f172a;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.login-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.login-error {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #dc2626;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.login-submit {
+  margin-top: 2px;
+  height: 52px;
+  font-size: 17px;
+}
+
+.login-preset-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.login-preset-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.login-preset-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.login-preset-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 9px 6px;
+  border: 1.5px solid #dbeafe;
+  border-radius: 14px;
+  background: #f8fbff;
+  color: #1e293b;
+  font: inherit;
+  cursor: pointer;
+}
+
+.login-preset-chip.is-active {
+  border-color: #1e6bff;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.login-preset-chip strong {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.login-preset-chip span {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.login-footer-note {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #64748b;
+}
+
 .p1-actions {
   display: flex;
   flex-direction: column;

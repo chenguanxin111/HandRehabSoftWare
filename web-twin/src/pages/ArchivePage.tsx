@@ -5,13 +5,26 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Info, Play, Trash2, TrendingUp } from "lucide-react";
+import {
+  Activity,
+  Check,
+  Info,
+  LogOut,
+  Play,
+  Trash2,
+  TrendingUp,
+  UserRound,
+} from "lucide-react";
 
 import {
   SessionReplayModal,
   TrendLineChart,
 } from "../components/ArchiveVisuals";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
+import {
+  PRESET_ACCOUNTS,
+  type AuthUserProfile,
+} from "../storage/authStore";
 import {
   clearLocalArchive,
   computeArchiveSummary,
@@ -31,8 +44,16 @@ type HandFilter = "all" | TrainingHand;
 
 export function ArchivePage({
   onStartTraining,
+  currentUser,
+  loginMode,
+  onSwitchUser,
+  onLogout,
 }: {
   onStartTraining: () => void;
+  currentUser?: AuthUserProfile;
+  loginMode?: "cloud" | "offline";
+  onSwitchUser?: (username: string) => Promise<void>;
+  onLogout?: () => void;
 }) {
   const [records, setRecords] = useState<LocalSessionRecord[]>(() =>
     loadSessionRecords()
@@ -40,6 +61,7 @@ export function ArchivePage({
   const [handFilter, setHandFilter] = useState<HandFilter>("all");
   const [range, setRange] = useState<"4w" | "all">("4w");
   const [clinInfoOpen, setClinInfoOpen] = useState(false);
+  const [switchingTo, setSwitchingTo] = useState<string | null>(null);
   const [replaySession, setReplaySession] = useState<{
     record: LocalSessionRecord;
     frames: HandStateFrame[];
@@ -327,6 +349,65 @@ export function ArchivePage({
           </ul>
         )}
       </section>
+
+      {currentUser && onSwitchUser && onLogout && (
+        <section className="p6-card" aria-label="账号管理与切换">
+          <div className="p6-card-head">
+            <div className="p6-head-left">
+              <UserRound size={17} color="#1e6bff" />
+              <h2>账号管理</h2>
+            </div>
+            <span className="p6-sub-hint">
+              {loginMode === "cloud" ? "云端已登录" : "离线登录"}
+            </span>
+          </div>
+
+          <div className="p1-account-sheet">
+            <div className="p1-account-list">
+              {PRESET_ACCOUNTS.map((acc) => {
+                const isCurrent = acc.userId === currentUser.userId;
+                return (
+                  <button
+                    key={acc.userId}
+                    type="button"
+                    disabled={switchingTo !== null}
+                    className={`p1-account-item ${isCurrent ? "is-active" : ""}`}
+                    onClick={async () => {
+                      if (isCurrent) return;
+                      setSwitchingTo(acc.username);
+                      await onSwitchUser(acc.username);
+                      setSwitchingTo(null);
+                    }}
+                  >
+                    <div>
+                      <strong>{acc.displayName}</strong>
+                      <span>{acc.username}</span>
+                    </div>
+                    {isCurrent ? (
+                      <span className="p1-account-badge">
+                        <Check size={14} /> 当前
+                      </span>
+                    ) : (
+                      <span className="p1-account-go">
+                        {switchingTo === acc.username ? "切换中…" : "切换"}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              className="p1-account-logout"
+              onClick={onLogout}
+            >
+              <LogOut size={16} />
+              退出登录
+            </button>
+          </div>
+        </section>
+      )}
 
       {toast && <div className="p2-toast is-visible">{toast}</div>}
 

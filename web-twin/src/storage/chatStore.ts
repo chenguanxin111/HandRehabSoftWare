@@ -7,6 +7,7 @@
 
 import type { AssistantMessage } from "../offlineAgent/ruleAssistant";
 import type { TrainingHand } from "../types/protocol";
+import { scopedStorageKey } from "./authStore";
 
 const THREADS_KEY = "handrehab2027.chat_threads.v1";
 const ACTIVE_KEY = "handrehab2027.chat_active.v1";
@@ -28,7 +29,7 @@ type ActiveThreadMap = Partial<Record<TrainingHand, string>>;
 
 function readActiveMap(): ActiveThreadMap {
   try {
-    const raw = window.localStorage.getItem(ACTIVE_KEY);
+    const raw = window.localStorage.getItem(scopedStorageKey(ACTIVE_KEY));
     if (!raw) return {};
     const parsed = JSON.parse(raw) as ActiveThreadMap;
     return parsed && typeof parsed === "object" ? parsed : {};
@@ -39,7 +40,7 @@ function readActiveMap(): ActiveThreadMap {
 
 function writeActiveMap(map: ActiveThreadMap): void {
   try {
-    window.localStorage.setItem(ACTIVE_KEY, JSON.stringify(map));
+    window.localStorage.setItem(scopedStorageKey(ACTIVE_KEY), JSON.stringify(map));
   } catch {
     // ignore storage errors
   }
@@ -65,7 +66,7 @@ function dedupeEmptyThreads(threads: ChatThread[]): ChatThread[] {
 
 export function loadChatThreads(): ChatThread[] {
   try {
-    const raw = window.localStorage.getItem(THREADS_KEY);
+    const raw = window.localStorage.getItem(scopedStorageKey(THREADS_KEY));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -91,7 +92,10 @@ function writeChatThreads(threads: ChatThread[]): void {
         ...t,
         messages: t.messages.slice(-MAX_MESSAGES_PER_THREAD),
       }));
-    window.localStorage.setItem(THREADS_KEY, JSON.stringify(trimmed));
+    window.localStorage.setItem(
+      scopedStorageKey(THREADS_KEY),
+      JSON.stringify(trimmed)
+    );
   } catch {
     // ignore storage quota failures
   }

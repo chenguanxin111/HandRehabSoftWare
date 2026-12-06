@@ -4,6 +4,7 @@
  * - 左右手各自独立维护一套 ROM 基线，互不覆盖。
  */
 
+import { scopedStorageKey } from "../storage/authStore";
 import type { FingerStatus, TrainingHand } from "../types/protocol";
 import {
   FINGER_REFERENCE_ROM_DEG,
@@ -15,7 +16,7 @@ const PRACTICE_DONE_KEY = "handrehab.m2.practice_done";
 const ACTIVE_HAND_KEY = "handrehab.m3.active_hand";
 
 function baselineKeyFor(hand: TrainingHand): string {
-  return `${LEGACY_STORAGE_KEY}.${hand}`;
+  return scopedStorageKey(`${LEGACY_STORAGE_KEY}.${hand}`);
 }
 
 export function handLabelZh(hand: TrainingHand): string {
@@ -24,7 +25,7 @@ export function handLabelZh(hand: TrainingHand): string {
 
 export function loadSelectedHand(): TrainingHand {
   try {
-    const raw = window.localStorage.getItem(ACTIVE_HAND_KEY);
+    const raw = window.localStorage.getItem(scopedStorageKey(ACTIVE_HAND_KEY));
     return raw === "left" ? "left" : "right";
   } catch {
     return "right";
@@ -33,7 +34,7 @@ export function loadSelectedHand(): TrainingHand {
 
 export function saveSelectedHand(hand: TrainingHand): void {
   try {
-    window.localStorage.setItem(ACTIVE_HAND_KEY, hand);
+    window.localStorage.setItem(scopedStorageKey(ACTIVE_HAND_KEY), hand);
   } catch {
     // 存储不可用时静默忽略
   }
@@ -90,9 +91,9 @@ export function loadBaseline(hand?: TrainingHand): HandBaseline | null {
   try {
     const targetHand = hand ?? loadSelectedHand();
     let raw = window.localStorage.getItem(baselineKeyFor(targetHand));
-    // 兼容旧版未分左右手的数据（仅回退给右手，避免污染左手）
+    // 兼容旧版未分左右手的数据（仅在未分用户且为右手时回退）
     if (!raw && targetHand === "right") {
-      raw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+      raw = window.localStorage.getItem(scopedStorageKey(LEGACY_STORAGE_KEY));
     }
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<HandBaseline>;
@@ -128,7 +129,7 @@ export function saveBaseline(
       baselineKeyFor(targetHand),
       JSON.stringify(baseline)
     );
-    window.localStorage.setItem(PRACTICE_DONE_KEY, "1");
+    window.localStorage.setItem(scopedStorageKey(PRACTICE_DONE_KEY), "1");
   } catch {
     // 存储不可用时静默降级为仅本次会话有效
   }
@@ -137,7 +138,7 @@ export function saveBaseline(
 export function hasCompletedFirstPractice(): boolean {
   try {
     return (
-      window.localStorage.getItem(PRACTICE_DONE_KEY) === "1" ||
+      window.localStorage.getItem(scopedStorageKey(PRACTICE_DONE_KEY)) === "1" ||
       loadBaseline("left") !== null ||
       loadBaseline("right") !== null
     );
@@ -148,7 +149,7 @@ export function hasCompletedFirstPractice(): boolean {
 
 export function markFirstPracticeCompleted(): void {
   try {
-    window.localStorage.setItem(PRACTICE_DONE_KEY, "1");
+    window.localStorage.setItem(scopedStorageKey(PRACTICE_DONE_KEY), "1");
   } catch {
     // 静默忽略存储异常
   }
@@ -159,14 +160,14 @@ export function clearPracticeRecords(hand?: TrainingHand): void {
     if (hand) {
       window.localStorage.removeItem(baselineKeyFor(hand));
       if (hand === "right") {
-        window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+        window.localStorage.removeItem(scopedStorageKey(LEGACY_STORAGE_KEY));
       }
       return;
     }
-    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    window.localStorage.removeItem(scopedStorageKey(LEGACY_STORAGE_KEY));
     window.localStorage.removeItem(baselineKeyFor("left"));
     window.localStorage.removeItem(baselineKeyFor("right"));
-    window.localStorage.removeItem(PRACTICE_DONE_KEY);
+    window.localStorage.removeItem(scopedStorageKey(PRACTICE_DONE_KEY));
   } catch {
     // 静默忽略存储异常
   }

@@ -5,6 +5,10 @@
  * - 语音链路（`/api/agent/asr`、`/api/agent/tts`）失败时返回带错误码的结果，供端侧切换离线方案。
  */
 
+import {
+  getActiveUserId,
+  type AuthUserProfile,
+} from "../storage/authStore";
 import type {
   FiveDimAssessment,
   KnowledgeCitation,
@@ -118,11 +122,68 @@ export function saveServerUrl(url: string): string {
 }
 
 export function loadUserId(): string {
+  const active = getActiveUserId();
+  if (active && active !== "default_user") return active;
   try {
     return localStorage.getItem(USER_ID_KEY) || "default_user";
   } catch {
     return "default_user";
   }
+}
+
+export type CloudLoginResult =
+  | { ok: true; token: string; user: AuthUserProfile }
+  | { ok: false; reason: "invalid_credentials" | "network_error"; message: string };
+
+/** 调用云端 POST /api/auth/login 校验账号密码并获取会话令牌。 */
+export async function loginWithBackend(
+  username: string,
+  password: string
+): Promise<CloudLoginResult> {
+  const resp = await fetchRawWithTimeout(
+    `${loadServerUrl()}/api/auth/login`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: username.trim(), password }),
+    },
+    6000
+  );
+  if (!resp) {
+    return { ok: false, reason: "network_error", message: "暂未连接云端服务器" };
+  }
+  if (resp.status === 401 || resp.status === 400 || resp.status === 422) {
+    return {
+      ok: false,
+      reason: "invalid_credentials",
+      message: "账号或密码错误，请核对后重试",
+    };
+  }
+  if (!resp.ok) {
+    return { ok: false, reason: "network_error", message: "云端登录服务暂不可用" };
+  }
+  try {
+    const data = (await resp.json()) as { token: string; user: AuthUserProfile };
+    if (!data?.token || !data?.user?.userId) {
+      return { ok: false, reason: "network_error", message: "登录响应异常" };
+    }
+    return { ok: true, token: data.token, user: data.user };
+  } catch {
+    return { ok: false, reason: "network_error", message: "登录响应异常" };
+  }
+}
+
+/** 退出登录时静默吊销云端会话令牌。 */
+export async function logoutFromBackend(token: string): Promise<void> {
+  if (!token || token.startsWith("offline_")) return;
+  await fetchRawWithTimeout(
+    `${loadServerUrl()}/api/auth/logout`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    },
+    3000
+  );
 }
 
 /** 带超时的原始请求；断网、超时或非 2xx 之外的异常统一返回 null。 */
