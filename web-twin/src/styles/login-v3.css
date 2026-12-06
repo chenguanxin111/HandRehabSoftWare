@@ -1,0 +1,60 @@
+/* Login v3 —— 医疗级 token（信任蓝、圆角 16、轻阴影） */
+.login-page {
+  background: var(--ui-bg);
+}
+.login-hero h1 {
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+.login-hero p {
+  color: var(--ui-muted);
+  font-weight: 400;
+}
+.login-card {
+  border-radius: var(--ui-r-xl);
+  border: 1px solid var(--ui-line);
+  box-shadow: var(--ui-sh-2);
+}
+.login-card h2 {
+  font-weight: 600;
+}
+.login-sub {
+  color: var(--ui-muted);
+}
+.login-field > span {
+  font-weight: 600;
+  color: var(--ui-ink-2);
+}
+.login-input-wrap {
+  border-radius: var(--ui-r-md);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-subtle);
+}
+.login-input-wrap:focus-within {
+  border-color: var(--ui-brand);
+  background: var(--ui-surface);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+.login-submit {
+  border-radius: var(--ui-r-md);
+  background: var(--ui-brand);
+  box-shadow: var(--ui-sh-brand);
+  font-weight: 600;
+}
+.login-submit:active {
+  background: var(--ui-brand-600);
+}
+.login-preset-chip {
+  border-radius: var(--ui-r-md);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+}
+.login-preset-chip.is-active {
+  border-color: var(--ui-brand);
+  background: var(--ui-brand-50);
+  color: var(--ui-brand);
+}
+.login-hand-badge {
+  border-radius: var(--ui-r-2xl);
+  box-shadow: var(--ui-sh-2);
+}

@@ -746,14 +746,6 @@ export function AssistantPage({
     });
   };
 
-  const handleFatigueOrPain = () => {
-    const handZh = handLabelZh(hand);
-    void appendAndQuery(
-      `今天${handZh}感觉有点累、微微发酸，帮我调整为最轻柔安全的方案`,
-      { fatigue: 4 }
-    );
-  };
-
   // 本次训练感受 → 联动训练强度
   const handleFeelOption = (level: "none" | "mild" | "pain") => {
     setFeelSheetOpen(false);

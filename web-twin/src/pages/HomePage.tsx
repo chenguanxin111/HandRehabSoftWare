@@ -7,13 +7,10 @@
 import { useEffect, useState } from "react";
 import {
   Activity,
-  Bot,
   Check,
   ChevronRight,
-  Clock3,
   Flame,
   Hand,
-  Info,
   Lock,
   Play,
   Sparkles,
@@ -23,14 +20,12 @@ import {
 
 import { navigate } from "../app/routes";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
-import { HandIllustration } from "../components/HandIllustration";
 import { generateOfflinePrescription } from "../offlineAgent/ruleAssistant";
 import {
   clearLocalArchive,
   computeArchiveSummary,
   loadAdoptedPrescription,
   loadSessionRecords,
-  type LocalSessionRecord,
 } from "../storage/localArchive";
 import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import {
@@ -40,7 +35,11 @@ import {
   type HandBaseline,
 } from "../training/baselineStore";
 import type { TwinMode } from "../training/twinTypes";
-import type { RehabPrescription, TrainingHand } from "../types/protocol";
+import type {
+  LocalSessionRecord,
+  RehabPrescription,
+  TrainingHand,
+} from "../types/protocol";
 
 export const PLAN_TARGET_DEG = 65;
 
