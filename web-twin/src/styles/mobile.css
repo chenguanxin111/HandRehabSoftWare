@@ -1,5 +1,6 @@
 /*
- * M2-M3 手机端样式总入口（按页面职责拆分为独立模块）。
+ * 手机端样式总入口（按页面职责拆分为独立模块）。
+ * 顺序：tokens 基础 → 各页面原始样式 → 各页面 v3 覆盖 → 首页 v3 最后。
  */
 @import "./tokens.css";
 @import "./mobile-shell.css";
@@ -7,6 +8,7 @@
 @import "./twin-page.css";
 @import "./orchard-game.css";
 @import "./report-page.css";
+@import "./report-v3.css";
 @import "./assistant-plan.css";
 @import "./archive-page.css";
 @import "./home-v2.css";

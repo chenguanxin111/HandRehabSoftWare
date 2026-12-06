@@ -1,0 +1,170 @@
+/* Report v3 —— 套用医疗级 token（信任蓝 / 中性灰 / 大字轻字重 / 圆角 12–16） */
+.p4,
+.p5b {
+  background: var(--ui-bg);
+  color: var(--ui-ink);
+  font-family: var(--ui-font);
+}
+.p4-topbar {
+  height: 54px;
+}
+.p4-back,
+.p4-info-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-sh-1);
+}
+.p4-title {
+  font-size: var(--ui-fs-h2);
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+.p4-scroll,
+.p5b-scroll {
+  gap: 12px;
+  padding: 4px 18px 20px;
+}
+
+/* 分数 hero —— 克制可信的深蓝，而非亮蓝糖果渐变 */
+.p4-hero {
+  gap: 8px;
+  padding: 22px 18px;
+  border-radius: var(--ui-r-xl);
+  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
+  box-shadow: var(--ui-sh-brand);
+}
+.p4-mode-tag,
+.p4-delta {
+  border-radius: var(--ui-r-pill);
+  font-size: var(--ui-fs-label);
+  font-weight: 500;
+  padding: 4px 11px;
+}
+.p4-score {
+  font-family: var(--ui-font-num);
+  font-size: 52px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.p4-score-max {
+  font-weight: 500;
+  opacity: 0.85;
+}
+.p4-encourage {
+  font-size: var(--ui-fs-sm);
+  font-weight: 500;
+}
+
+/* 卡片 */
+.p4-card {
+  gap: 14px;
+  padding: 16px;
+  border-radius: var(--ui-r-xl);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  box-shadow: var(--ui-sh-1);
+}
+.p4-card-head h2 {
+  font-size: var(--ui-fs-h3);
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+.p4-source-pill {
+  border: 1px solid #dbe6ff;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-brand-50);
+  color: var(--ui-brand);
+  font-weight: 500;
+}
+.p4-source-pill.is-mock {
+  border-color: #fde9c2;
+  background: var(--ui-warning-bg);
+  color: #b45309;
+}
+.p4-focus-badge {
+  border-radius: var(--ui-r-pill);
+  font-weight: 500;
+}
+.p4-focus-badge.is-weak {
+  background: var(--ui-danger-bg);
+  color: #b91c1c;
+}
+.p4-focus-badge.is-ok {
+  background: var(--ui-success-bg);
+  color: #047857;
+}
+.p4-clin-chip {
+  font-weight: 400;
+  color: var(--ui-muted);
+}
+.p4-tips li {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ui-ink-2);
+}
+.p4-tip-num {
+  background: var(--ui-brand-50);
+  color: var(--ui-brand);
+  font-weight: 600;
+}
+.p4-fatigue-val {
+  color: var(--ui-brand);
+  font-weight: 500;
+}
+.p4-fatigue-btn {
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-subtle);
+  color: var(--ui-ink-2);
+  font-weight: 500;
+}
+.p4-fatigue-btn.is-active {
+  border-color: var(--ui-brand);
+  background: var(--ui-brand-50);
+  color: var(--ui-brand);
+  font-weight: 600;
+}
+
+/* 底部操作 */
+.p4-actions {
+  grid-template-columns: 1fr 1.25fr;
+  gap: 10px;
+  padding: 12px 18px 18px;
+  background: var(--ui-surface);
+  border-top: 1px solid var(--ui-line);
+}
+.p4-btn {
+  height: 50px;
+  border-radius: var(--ui-r-md);
+  font-size: var(--ui-fs-h3);
+  font-weight: 600;
+}
+.p4-btn.is-secondary {
+  border: 1px solid #dbe6ff;
+  background: var(--ui-brand-50);
+  color: var(--ui-brand);
+}
+.p4-btn.is-primary {
+  background: var(--ui-brand);
+  color: #fff;
+  box-shadow: var(--ui-sh-brand);
+}
+.p4-btn.is-primary:active {
+  background: var(--ui-brand-600);
+}
+
+/* 桌面：报告中栏居中，专业阅读宽度 */
+@media (min-width: 1024px) {
+  .p4,
+  .p5b {
+    max-width: 840px;
+    margin: 0 auto;
+    width: 100%;
+    border-left: 1px solid var(--ui-line);
+    border-right: 1px solid var(--ui-line);
+  }
+}
