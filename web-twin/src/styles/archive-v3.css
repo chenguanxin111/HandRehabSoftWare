@@ -1,0 +1,155 @@
+/* Archive (P06) v3 —— 医疗级 token */
+.p6 {
+  background: var(--ui-bg);
+  color: var(--ui-ink);
+  font-family: var(--ui-font);
+}
+.p6-header h1 {
+  font-size: var(--ui-fs-h1);
+  font-weight: 600;
+}
+.p6-clear-btn {
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  color: var(--ui-muted);
+  font-weight: 500;
+}
+.p6-local-tag,
+.p6-sync-pill,
+.p6-map-pill,
+.p6-improve {
+  border-radius: var(--ui-r-pill);
+  font-weight: 500;
+}
+.p6-hand-filter {
+  background: var(--ui-subtle);
+  border-radius: var(--ui-r-sm);
+  padding: 3px;
+}
+.p6-hand-filter button {
+  border-radius: 6px;
+  color: var(--ui-muted);
+  font-weight: 500;
+}
+.p6-hand-filter button.is-active {
+  background: var(--ui-surface);
+  color: var(--ui-brand);
+  font-weight: 600;
+  box-shadow: var(--ui-sh-1);
+}
+.p6-stats {
+  gap: 10px;
+}
+.p6-stat {
+  border-radius: var(--ui-r-lg);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+}
+.p6-stat strong {
+  font-family: var(--ui-font-num);
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+.p6-card {
+  border-radius: var(--ui-r-xl);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-sh-1);
+}
+.p6-card-head h2 {
+  font-size: var(--ui-fs-h3);
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+.p6-seg {
+  background: var(--ui-subtle);
+  border-radius: var(--ui-r-sm);
+  padding: 3px;
+}
+.p6-seg button {
+  border-radius: 6px;
+  color: var(--ui-muted);
+  font-weight: 500;
+}
+.p6-seg button.is-active {
+  background: var(--ui-surface);
+  color: var(--ui-brand);
+  font-weight: 600;
+}
+.p6-clin-grid {
+  gap: 8px;
+}
+.p6-clin-box {
+  border-radius: var(--ui-r-md);
+  background: var(--ui-subtle);
+  border: 1px solid var(--ui-line);
+}
+.p6-empty-btn {
+  border-radius: var(--ui-r-md);
+  background: var(--ui-brand);
+  color: #fff;
+  font-weight: 600;
+}
+.p6-list {
+  gap: 10px;
+}
+.p6-row-item {
+  border-radius: var(--ui-r-lg);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-sh-1);
+}
+.p6-row-title {
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+.p6-row-meta {
+  color: var(--ui-muted);
+}
+.p6-row-score {
+  font-family: var(--ui-font-num);
+  font-weight: 600;
+  color: var(--ui-brand);
+}
+.p6-play-chip {
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-brand-50);
+  color: var(--ui-brand);
+  font-weight: 500;
+}
+
+/* 手指角度趋势 */
+.p6-rom-seg {
+  display: flex;
+  gap: 4px;
+  margin: 4px 0 10px;
+  padding: 3px;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-subtle);
+}
+.p6-rom-seg button {
+  flex: 1;
+  height: 30px;
+  border: none;
+  background: transparent;
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.p6-rom-seg button.is-active {
+  background: var(--ui-surface);
+  color: var(--ui-brand);
+  font-weight: 600;
+  box-shadow: var(--ui-sh-1);
+}
+.p6-rom-chart {
+  width: 100%;
+  height: 96px;
+  display: block;
+  margin: 4px 0 8px;
+}

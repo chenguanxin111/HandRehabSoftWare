@@ -41,6 +41,7 @@ import {
   loadSessionRecords,
 } from "../storage/localArchive";
 import { clearPracticeRecords, handLabelZh } from "../training/baselineStore";
+import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import type {
   HandStateFrame,
   LocalSessionRecord,
@@ -67,6 +68,7 @@ export function ArchivePage({
   );
   const [handFilter, setHandFilter] = useState<HandFilter>("all");
   const [range, setRange] = useState<"4w" | "all">("4w");
+  const [romFinger, setRomFinger] = useState(0);
   const [clinInfoOpen, setClinInfoOpen] = useState(false);
   const [switchingTo, setSwitchingTo] = useState<string | null>(null);
   const [replaySession, setReplaySession] = useState<{
@@ -123,6 +125,24 @@ export function ArchivePage({
     () => computeArchiveSummary(filteredRecords, range),
     [filteredRecords, range]
   );
+
+  // 单指伸展角度随训练的变化（正向反馈用）
+  const romSeries = useMemo(() => {
+    const asc = [...filteredRecords]
+      .filter((r) => Array.isArray(r.assessment.fingerRom))
+      .sort((a, b) => a.createdAt - b.createdAt);
+    return asc
+      .map((r) => ({
+        t: r.createdAt,
+        v: (r.assessment.fingerRom as number[])[romFinger],
+      }))
+      .filter((p) => typeof p.v === "number" && Number.isFinite(p.v));
+  }, [filteredRecords, romFinger]);
+
+  const romDelta =
+    romSeries.length >= 2
+      ? Math.round(romSeries[romSeries.length - 1].v - romSeries[0].v)
+      : null;
 
   const openReplay = async (record: LocalSessionRecord) => {
     setLoadingReplayId(record.sessionId);
@@ -291,6 +311,45 @@ export function ArchivePage({
         </div>
 
         <TrendLineChart points={summary.trendPoints} />
+      </section>
+
+      {/* 手指角度趋势：看到单指一点点变好（康复正向反馈） */}
+      <section className="p6-card" aria-label="手指角度趋势">
+        <div className="p6-card-head">
+          <div className="p6-head-left">
+            <h2>手指角度趋势</h2>
+            {romDelta !== null && (
+              <span className={`p6-improve ${romDelta >= 0 ? "is-up" : "is-down"}`}>
+                <TrendingUp size={12} />
+                {romDelta >= 0 ? `+${romDelta}°` : `${romDelta}°`}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="p6-rom-seg" role="tablist" aria-label="选择手指">
+          {FINGER_NAMES_ZH.map((name, idx) => (
+            <button
+              key={name}
+              type="button"
+              role="tab"
+              aria-selected={romFinger === idx}
+              className={romFinger === idx ? "is-active" : ""}
+              onClick={() => setRomFinger(idx)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        {romSeries.length >= 2 ? (
+          <RomChart series={romSeries} />
+        ) : (
+          <div className="p6-trend-empty">
+            完成几次训练后，这里会显示「{FINGER_NAMES_ZH[romFinger]}」角度随时间的进步曲线。
+          </div>
+        )}
+        <p className="p6-sub-hint">
+          数值为每次训练该手指的最大伸展角度（°），虚线为健康参考 80°。坚持练习能看到它一点点变大。
+        </p>
       </section>
 
       <section className="p6-card" aria-label="临床量表参考">
@@ -527,5 +586,53 @@ export function ArchivePage({
         />
       )}
     </div>
+  );
+}
+
+function RomChart({ series }: { series: { t: number; v: number }[] }) {
+  const W = 280;
+  const H = 96;
+  const pad = 8;
+  const vals = series.map((p) => p.v);
+  const maxV = Math.max(90, ...vals);
+  const minV = Math.min(0, ...vals);
+  const n = series.length;
+  const x = (i: number) => pad + (i * (W - 2 * pad)) / Math.max(1, n - 1);
+  const y = (v: number) =>
+    H - pad - ((v - minV) / Math.max(1, maxV - minV)) * (H - 2 * pad);
+  const pts = series.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ");
+  const refY = y(80);
+  return (
+    <svg
+      className="p6-rom-chart"
+      viewBox={`0 0 ${W} ${H}`}
+      preserveAspectRatio="none"
+      role="img"
+      aria-label="手指角度趋势图"
+    >
+      <line
+        x1={pad}
+        y1={refY}
+        x2={W - pad}
+        y2={refY}
+        stroke="#94a3b8"
+        strokeWidth="1"
+        strokeDasharray="4 4"
+      />
+      <text x={W - pad} y={refY - 4} textAnchor="end" fontSize="9" fill="#94a3b8">
+        健康参考 80°
+      </text>
+      <polyline
+        points={pts}
+        fill="none"
+        stroke="#2563eb"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {series.map((p, i) => (
+        <circle key={i} cx={x(i)} cy={y(p.v)} r="3" fill="#2563eb" />
+      ))}
+    </svg>
   );
 }
