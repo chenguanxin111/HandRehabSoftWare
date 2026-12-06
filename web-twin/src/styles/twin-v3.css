@@ -1,0 +1,99 @@
+/*
+ * Twin (P02) v3 —— 深色"高级感"精修：更深的海军底、克制的青蓝光、字号更大字重更轻、圆角收敛。
+ * 结构保持原样，仅覆盖视觉；手机为沉浸深色舞台，宽屏居中成控制台。
+ */
+.p2 {
+  background:
+    radial-gradient(90% 55% at 50% 0%, rgba(56, 189, 248, 0.1), transparent 60%),
+    linear-gradient(180deg, #080f1e 0%, #0b1730 55%, #0c1a34 100%);
+  font-family: var(--ui-font);
+}
+.p2-title {
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+.p2-top-chip {
+  font-weight: 500;
+}
+.p2-companion {
+  border-radius: var(--ui-r-xl);
+  background: rgba(13, 26, 51, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.26);
+}
+.p2-companion-status {
+  font-weight: 500;
+}
+.p2-ai-reply {
+  font-weight: 500;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.p2-dock {
+  border-radius: 18px;
+  background: rgba(13, 26, 51, 0.9);
+  border: 1px solid rgba(96, 165, 250, 0.2);
+}
+.p2-progress {
+  height: 8px;
+  border-radius: var(--ui-r-pill);
+}
+.p2-progress i {
+  border-radius: var(--ui-r-pill);
+  background: linear-gradient(90deg, #2563eb, #38bdf8);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.35);
+}
+.p2-cta {
+  height: 52px;
+  border-radius: var(--ui-r-md);
+  font-size: 16px;
+  font-weight: 600;
+  background: linear-gradient(135deg, #2563eb, #0ea5e9);
+  box-shadow: 0 8px 20px rgba(14, 165, 233, 0.28);
+}
+.p2-mini-btn.is-primary {
+  border-radius: var(--ui-r-sm);
+  background: #2563eb;
+}
+.p2-seg {
+  border-radius: var(--ui-r-md);
+}
+.p2-seg-item.is-active {
+  border-radius: 9px;
+  background: #2563eb;
+}
+.p2-metric {
+  border-radius: 14px;
+  background: rgba(15, 30, 58, 0.72);
+  border: 1px solid rgba(96, 165, 250, 0.18);
+}
+.p2-metric-label {
+  font-weight: 500;
+}
+.p2-metric-value {
+  font-family: var(--ui-font-num);
+  font-weight: 600;
+}
+
+/* 宽屏：居中成沉浸式控制台，避免横向拉伸 */
+@media (min-width: 1024px) {
+  body:has(> #root > .m-shell.theme-dark) {
+    display: block !important;
+    background: #05080f !important;
+  }
+  #root:has(> .m-shell) {
+    width: 100% !important;
+    height: 100dvh !important;
+    max-height: none !important;
+  }
+  .m-shell.theme-dark {
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+  .p2 {
+    max-width: 760px;
+    margin: 0 auto;
+    height: 100dvh;
+    border-left: 1px solid rgba(255, 255, 255, 0.06);
+    border-right: 1px solid rgba(255, 255, 255, 0.06);
+  }
+}
