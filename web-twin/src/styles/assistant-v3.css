@@ -155,3 +155,133 @@
   background: var(--ui-surface);
   color: var(--ui-ink-2);
 }
+
+/* ---------- 手部状态：简洁手形 + 活动度条形面板 ---------- */
+.p5a-hand-title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.p5a-rom-sub {
+  font-size: var(--ui-fs-label);
+  font-weight: 400;
+  color: var(--ui-muted);
+  line-height: 1.4;
+}
+.p5a-hand-visual {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.p5a-hand-svg {
+  width: 100%;
+  max-width: 260px;
+  height: auto;
+  margin: 4px auto 0;
+}
+.p5a-hand-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: var(--ui-fs-label);
+  color: var(--ui-muted);
+  font-weight: 500;
+}
+.p5a-hand-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.p5a-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.p5a-dot.is-green {
+  background: var(--ui-success);
+}
+.p5a-dot.is-yellow {
+  background: var(--ui-warning);
+}
+.p5a-dot.is-red {
+  background: var(--ui-danger);
+}
+.p5a-hand-tip {
+  margin-left: auto;
+  color: var(--ui-brand);
+  font-weight: 500;
+}
+.p5a-rom-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-line-2);
+}
+.p5a-rom-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 3px 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.p5a-rom-row:disabled {
+  cursor: default;
+}
+.p5a-rom-name {
+  width: 46px;
+  flex-shrink: 0;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ui-ink-2);
+}
+.p5a-rom-track {
+  flex: 1;
+  height: 8px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-subtle);
+  overflow: hidden;
+}
+.p5a-rom-track i {
+  display: block;
+  height: 100%;
+  border-radius: var(--ui-r-pill);
+  background: #93c5fd;
+  transition: width 0.3s ease;
+}
+.p5a-rom-track i.is-green {
+  background: var(--ui-success);
+}
+.p5a-rom-track i.is-yellow {
+  background: var(--ui-warning);
+}
+.p5a-rom-track i.is-red {
+  background: var(--ui-danger);
+}
+.p5a-rom-val {
+  width: 42px;
+  flex-shrink: 0;
+  text-align: right;
+  font-family: var(--ui-font-num);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+/* 让条形面板占满卡片宽度（父级原本居中收缩） */
+.p5a-hand-stage {
+  align-items: stretch;
+}
+.p5a-rom-list {
+  width: 100%;
+  align-self: stretch;
+}
