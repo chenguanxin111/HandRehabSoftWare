@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, AsyncIterator
 
 from openai import (
     APIConnectionError,
@@ -129,6 +129,48 @@ class OpenAICompatLLMClient:
         except Exception as exc:  # pragma: no cover - defensive catch
             logger.warning("Unexpected LLM error: %s", type(exc).__name__)
             return None
+        finally:
+            await client.close()
+
+    async def chat_text_stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float | None = None,
+        max_tokens: int = 2048,
+    ) -> AsyncIterator[str]:
+        """Stream assistant content deltas token-by-token; yields nothing on failure."""
+        cfg = self.cfg
+        if not cfg.llm_configured:
+            return
+
+        client = self._build_client(cfg, min_timeout=35.0)
+        try:
+            stream = await client.chat.completions.create(
+                model=cfg.llm_model,
+                messages=messages,  # type: ignore[arg-type]
+                temperature=(
+                    cfg.llm_temperature if temperature is None else temperature
+                ),
+                max_tokens=max_tokens,
+                stream=True,
+            )
+            async for chunk in stream:
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                content = getattr(delta, "content", None) if delta else None
+                if content:
+                    yield content
+        except (APITimeoutError, APIConnectionError, APIError) as exc:
+            logger.warning(
+                "LLM chat_text_stream failed (%s/%s): %s",
+                cfg.llm_provider,
+                cfg.llm_model,
+                type(exc).__name__,
+            )
+        except Exception as exc:  # pragma: no cover - defensive catch
+            logger.warning("Unexpected LLM stream error: %s", type(exc).__name__)
         finally:
             await client.close()
 

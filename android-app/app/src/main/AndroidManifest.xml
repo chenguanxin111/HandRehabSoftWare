@@ -1,14 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- M2–M3 为纯单机离线闭环，代码不发起任何网络请求；
-         INTERNET 仅用于 WebView 加载本地 https 虚拟地址（WebViewAssetLoader）。 -->
+    <!-- INTERNET 用于 WebView 加载本地 https 虚拟地址并直连云服务器后端；
+         RECORD_AUDIO 用于 AI 语音私教录音（AudioRecord -> 云端 ASR）。 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <uses-feature
         android:name="android.hardware.camera.any"
         android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
+    <!-- OPPO ColorOS / Android 11+ 包可见性：不声明则部分机型找不到离线中文 TTS 引擎 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"

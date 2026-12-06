@@ -1,7 +1,8 @@
 /**
- * 端云协同 HTTP 客户端（支持 USB adb reverse `http://127.0.0.1:8000` 与局域网 WiFi 地址）：
+ * 端云协同 HTTP 客户端（默认直连云服务器，保留 USB adb reverse `http://127.0.0.1:8000` 与局域网手动覆盖）：
  * - 所有云端调用均带超时与异常兜底，断网/未启动后端时返回 null，绝不阻塞端侧主流程；
- * - 严格按左右手 `handedness` 传递档案与处方。
+ * - 严格按左右手 `handedness` 传递档案与处方；
+ * - 语音链路（`/api/agent/asr`、`/api/agent/tts`）失败时返回带错误码的结果，供端侧切换离线方案。
  */
 
 import type {
@@ -13,8 +14,17 @@ import type {
 } from "../types/protocol";
 
 const SERVER_URL_KEY = "handrehab2027.server_url.v1";
+/** 显式自定义覆盖标识：仅当用户主动保存了非默认地址时写入，旧缓存迁移以它为准。 */
+const SERVER_URL_CUSTOM_KEY = "handrehab2027.server_url.custom.v1";
 const USER_ID_KEY = "handrehab2027.user_id.v1";
-export const DEFAULT_SERVER_URL = "http://127.0.0.1:8000";
+export const DEFAULT_SERVER_URL = "http://134.175.40.66/handrehab";
+/** USB 本地调试地址（`adb reverse tcp:8000 tcp:8000`），作为备用快捷选项保留。 */
+export const USB_DEBUG_SERVER_URL = "http://127.0.0.1:8000";
+/** 旧版本默认地址：覆盖安装后若无显式自定义标识，自动升级为默认云服务器。 */
+const LEGACY_SERVER_URLS: ReadonlySet<string> = new Set([
+  USB_DEBUG_SERVER_URL,
+  "http://134.175.40.66:8090",
+]);
 
 export interface BackendHealthStatus {
   reachable: boolean;
@@ -23,7 +33,20 @@ export interface BackendHealthStatus {
   llmProvider: string;
   llmModel: string;
   llmConfigured: boolean;
+  /** 云端语音（百炼 ASR/TTS）是否已配置；旧版后端不返回时为 undefined。 */
+  voiceConfigured?: boolean;
+  voiceAsrModel?: string;
+  voiceTtsModel?: string;
+  voiceTtsVoice?: string;
 }
+
+/** 云端 ASR 结果：成功返回文本，失败返回稳定错误码供端侧降级。 */
+export type CloudAsrResult =
+  | { ok: true; text: string; model: string | null }
+  | { ok: false; code: string; message: string };
+
+/** 云端 TTS 结果：成功返回音频 Blob，失败返回错误码（调用方切换系统 TTS）。 */
+export type CloudTtsResult = { ok: true; blob: Blob } | { ok: false; code: string };
 
 export interface CloudChatTurn {
   role: "user" | "assistant";
@@ -55,10 +78,25 @@ export function normalizeServerUrl(raw: string): string {
   return `http://${trimmed}`;
 }
 
+function hasExplicitCustomOverride(): boolean {
+  try {
+    return localStorage.getItem(SERVER_URL_CUSTOM_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function loadServerUrl(): string {
   try {
     const saved = localStorage.getItem(SERVER_URL_KEY);
-    return saved ? normalizeServerUrl(saved) : DEFAULT_SERVER_URL;
+    if (!saved) return DEFAULT_SERVER_URL;
+    const normalized = normalizeServerUrl(saved);
+    if (LEGACY_SERVER_URLS.has(normalized) && !hasExplicitCustomOverride()) {
+      // 兼容旧缓存迁移：老安装覆盖后无显式自定义标识，自动升级为默认云服务器
+      localStorage.setItem(SERVER_URL_KEY, DEFAULT_SERVER_URL);
+      return DEFAULT_SERVER_URL;
+    }
+    return normalized;
   } catch {
     return DEFAULT_SERVER_URL;
   }
@@ -68,6 +106,11 @@ export function saveServerUrl(url: string): string {
   const normalized = normalizeServerUrl(url);
   try {
     localStorage.setItem(SERVER_URL_KEY, normalized);
+    if (normalized === DEFAULT_SERVER_URL) {
+      localStorage.removeItem(SERVER_URL_CUSTOM_KEY);
+    } else {
+      localStorage.setItem(SERVER_URL_CUSTOM_KEY, "1");
+    }
   } catch {
     // ignore storage failures
   }
@@ -82,25 +125,34 @@ export function loadUserId(): string {
   }
 }
 
-async function fetchJsonWithTimeout<T>(
+/** 带超时的原始请求；断网、超时或非 2xx 之外的异常统一返回 null。 */
+async function fetchRawWithTimeout(
   url: string,
   init: RequestInit,
   timeoutMs: number
-): Promise<T | null> {
+): Promise<Response | null> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const resp = await fetch(url, {
+    return await fetch(url, {
       ...init,
       signal: controller.signal,
     });
-    if (!resp.ok) return null;
-    return (await resp.json()) as T;
   } catch {
     return null;
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<T | null> {
+  const resp = await fetchRawWithTimeout(url, init, timeoutMs);
+  if (!resp || !resp.ok) return null;
+  return (await resp.json()) as T;
 }
 
 /** 规范化后端返回的 RehabPrescription，补齐前端必需的 planSummary 默认值。 */
@@ -137,6 +189,10 @@ export async function checkBackendHealth(
     llmProvider?: string;
     llmModel?: string;
     llmConfigured?: boolean;
+    voiceConfigured?: boolean;
+    voiceAsrModel?: string;
+    voiceTtsModel?: string;
+    voiceTtsVoice?: string;
   }>(`${serverUrl}/health`, { method: "GET" }, 3000);
 
   if (!data || data.status !== "ok") {
@@ -147,6 +203,7 @@ export async function checkBackendHealth(
       llmProvider: "offline",
       llmModel: "offline_rules",
       llmConfigured: false,
+      voiceConfigured: false,
     };
   }
 
@@ -157,7 +214,69 @@ export async function checkBackendHealth(
     llmProvider: data.llmProvider ?? "longcat",
     llmModel: data.llmModel ?? "LongCat-2.5",
     llmConfigured: Boolean(data.llmConfigured),
+    voiceConfigured: data.voiceConfigured,
+    voiceAsrModel: data.voiceAsrModel,
+    voiceTtsModel: data.voiceTtsModel,
+    voiceTtsVoice: data.voiceTtsVoice,
   };
+}
+
+/**
+ * 调用云端 ASR（后端转百炼）把 16kHz WAV 的 base64 转成带标点中文。
+ * 失败返回带 `code` 的结果，由端侧切换离线方案。
+ */
+export async function requestCloudAsr(wavBase64: string): Promise<CloudAsrResult> {
+  const resp = await fetchRawWithTimeout(
+    `${loadServerUrl()}/api/agent/asr`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ audioBase64: wavBase64 }),
+    },
+    15000
+  );
+  if (!resp) {
+    return { ok: false, code: "network_error", message: "无法连接语音识别服务" };
+  }
+  const body = (await resp.json().catch(() => null)) as {
+    text?: string;
+    model?: string | null;
+    code?: string;
+    message?: string;
+  } | null;
+  if (resp.ok && typeof body?.text === "string") {
+    return { ok: true, text: body.text, model: body.model ?? null };
+  }
+  return {
+    ok: false,
+    code: body?.code ?? `http_${resp.status}`,
+    message: body?.message ?? "云端语音识别暂时不可用",
+  };
+}
+
+/**
+ * 拉取云端 TTS 音频；失败、超时、离线或未配置 Key 均返回错误码，
+ * 由 voiceBridge 秒级切换系统 TTS。
+ */
+export async function requestCloudTtsAudio(
+  text: string,
+  timeoutMs: number
+): Promise<CloudTtsResult> {
+  const resp = await fetchRawWithTimeout(
+    `${loadServerUrl()}/api/agent/tts`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    },
+    timeoutMs
+  );
+  if (!resp) return { ok: false, code: "network_error" };
+  if (!resp.ok) {
+    const body = (await resp.json().catch(() => null)) as { code?: string } | null;
+    return { ok: false, code: body?.code ?? `http_${resp.status}` };
+  }
+  return { ok: true, blob: await resp.blob() };
 }
 
 /** 调用云端 RAG 对话智能体（42 秒超时，携带三层上下文记忆与会话 ID）。 */
@@ -171,6 +290,8 @@ export async function requestCloudChat(params: {
   recentScores?: number[];
   latestAssessment?: FiveDimAssessment | null;
   fatigue?: number;
+  /** 语音播报模式：约束云端回复为 50~90 字口语化短答。 */
+  voiceMode?: boolean;
 }): Promise<CloudChatResponse | null> {
   const serverUrl = loadServerUrl();
   const payload = {
@@ -184,6 +305,7 @@ export async function requestCloudChat(params: {
     recentScores: params.recentScores?.slice(0, 6) ?? null,
     latestAssessment: params.latestAssessment ?? null,
     fatigue: params.fatigue ?? 0,
+    voiceMode: params.voiceMode ?? false,
   };
 
   const data = await fetchJsonWithTimeout<CloudChatResponse>(
@@ -203,6 +325,111 @@ export async function requestCloudChat(params: {
       ? normalizePrescription(data.prescriptionCard)
       : null,
   };
+}
+
+/**
+ * 流式调用云端 RAG 对话（SSE `/api/agent/chat/stream`）：
+ * 边生成边通过 `onDelta` 回调增量文本，供界面实时打字机展示与语音按句切片 TTS；
+ * 结束时返回完整的 `CloudChatResponse`（含处方卡、指南卡、引用与会话 ID）。
+ */
+export async function requestCloudChatStream(
+  params: {
+    handedness: TrainingHand;
+    threadId?: string | null;
+    message: string;
+    history?: CloudChatTurn[];
+    rollingSummary?: string | null;
+    activePlanSummary?: string | null;
+    recentScores?: number[];
+    latestAssessment?: FiveDimAssessment | null;
+    fatigue?: number;
+    voiceMode?: boolean;
+  },
+  callbacks: {
+    onDelta: (delta: string) => void;
+  }
+): Promise<CloudChatResponse | null> {
+  const serverUrl = loadServerUrl();
+  const payload = {
+    userId: loadUserId(),
+    handedness: params.handedness,
+    threadId: params.threadId ?? null,
+    message: params.message,
+    history: (params.history ?? []).slice(-10),
+    rollingSummary: params.rollingSummary || null,
+    activePlanSummary: params.activePlanSummary || null,
+    recentScores: params.recentScores?.slice(0, 6) ?? null,
+    latestAssessment: params.latestAssessment ?? null,
+    fatigue: params.fatigue ?? 0,
+    voiceMode: params.voiceMode ?? false,
+  };
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 45000);
+  try {
+    const resp = await fetch(`${serverUrl}/api/agent/chat/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    if (!resp.ok || !resp.body) return null;
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let finalResponse: CloudChatResponse | null = null;
+    let accumulated = "";
+
+    const handleBlock = (block: string) => {
+      let eventName = "";
+      const dataLines: string[] = [];
+      for (const rawLine of block.split(/\r?\n/)) {
+        if (rawLine.startsWith("event:")) {
+          eventName = rawLine.slice(6).trim();
+        } else if (rawLine.startsWith("data:")) {
+          dataLines.push(rawLine.slice(5).trim());
+        }
+      }
+      if (!dataLines.length) return;
+      const jsonText = dataLines.join("\n");
+      try {
+        const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+        if (eventName === "delta" && typeof parsed.delta === "string" && parsed.delta) {
+          accumulated += parsed.delta;
+          callbacks.onDelta(parsed.delta);
+        } else if (eventName === "done") {
+          const doneObj = parsed as unknown as CloudChatResponse;
+          finalResponse = {
+            ...doneObj,
+            reply: doneObj.reply || accumulated,
+            prescriptionCard: doneObj.prescriptionCard
+              ? normalizePrescription(doneObj.prescriptionCard)
+              : null,
+          };
+        }
+      } catch {
+        // ignore malformed partial frame
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() ?? "";
+      for (const block of blocks) {
+        if (block.trim()) handleBlock(block);
+      }
+    }
+    if (buffer.trim()) handleBlock(buffer);
+    return finalResponse;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 /** 同步删除云端会话记录（静默忽略离线失败）。 */

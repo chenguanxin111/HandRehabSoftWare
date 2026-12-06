@@ -36,6 +36,22 @@ def _get_float_env(name: str, default: float) -> float:
         return default
 
 
+def _is_real_secret(key: str) -> bool:
+    """True when a key is non-empty and not an obvious placeholder."""
+    stripped = key.strip()
+    if not stripped:
+        return False
+    lowered = stripped.lower()
+    if lowered.startswith("your_") or lowered in {
+        "changeme",
+        "placeholder",
+        "sk-placeholder",
+        "xxx",
+    }:
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class Settings:
     """Immutable runtime settings loaded from environment variables."""
@@ -51,6 +67,15 @@ class Settings:
     llm_timeout_sec: int = 15
     llm_temperature: float = 0.3
     app_version: str = "1.0.0"
+    # 阿里云百炼语音（ASR/TTS）：密钥仅来自环境变量，严禁硬编码
+    dashscope_api_key: str = ""
+    dashscope_base_url: str = "https://dashscope.aliyuncs.com"
+    voice_asr_model: str = "qwen-audio-3.1-asr-flash"
+    voice_tts_model: str = "qwen-audio-3.1-tts-flash"
+    voice_tts_voice: str = "longanlingxin_v3.1"
+    voice_tts_format: str = "mp3"
+    voice_tts_sample_rate: int = 24000
+    voice_timeout_sec: int = 20
 
     @property
     def resolved_sqlite_path(self) -> Path:
@@ -70,18 +95,12 @@ class Settings:
         """True when OpenAI-compatible mode is active with a non-placeholder key."""
         if self.llm_mode.strip().lower() != "openai_compat":
             return False
-        key = self.llm_api_key.strip()
-        if not key:
-            return False
-        lowered = key.lower()
-        if lowered.startswith("your_") or lowered in {
-            "changeme",
-            "placeholder",
-            "sk-placeholder",
-            "xxx",
-        }:
-            return False
-        return True
+        return _is_real_secret(self.llm_api_key)
+
+    @property
+    def voice_configured(self) -> bool:
+        """True when a non-placeholder Bailian (DashScope) key is configured."""
+        return _is_real_secret(self.dashscope_api_key)
 
 
 def load_settings() -> Settings:
@@ -99,6 +118,16 @@ def load_settings() -> Settings:
         llm_api_key=os.getenv("LLM_API_KEY", ""),
         llm_timeout_sec=_get_int_env("LLM_TIMEOUT_SEC", 15),
         llm_temperature=_get_float_env("LLM_TEMPERATURE", 0.3),
+        dashscope_api_key=os.getenv("DASHSCOPE_API_KEY", ""),
+        dashscope_base_url=os.getenv(
+            "DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com"
+        ).rstrip("/"),
+        voice_asr_model=os.getenv("VOICE_ASR_MODEL", "qwen-audio-3.1-asr-flash"),
+        voice_tts_model=os.getenv("VOICE_TTS_MODEL", "qwen-audio-3.1-tts-flash"),
+        voice_tts_voice=os.getenv("VOICE_TTS_VOICE", "longanlingxin_v3.1"),
+        voice_tts_format=os.getenv("VOICE_TTS_FORMAT", "mp3").strip().lower(),
+        voice_tts_sample_rate=_get_int_env("VOICE_TTS_SAMPLE_RATE", 24000),
+        voice_timeout_sec=_get_int_env("VOICE_TIMEOUT_SEC", 20),
     )
 
 

@@ -13,7 +13,8 @@ Powers `POST /api/agent/chat`:
 from __future__ import annotations
 
 import json
-from typing import Sequence
+import re
+from typing import Any, AsyncIterator, Sequence
 
 from app.agent.llm_client import OpenAICompatLLMClient, llm_client
 from app.agent.prescription_engine import (
@@ -61,6 +62,20 @@ GUIDE_INTENT_KEYWORDS = (
     "肿胀",
     "护理",
 )
+VOICE_NON_DIAGNOSTIC_NOTE = "以上仅供参考，不能替代医生诊断。"
+# 语音播报的硬上限：大模型常超出「50~90 字」要求，超长回复会让用户干等十秒以上
+VOICE_REPLY_MAX_CHARS = 100
+_SENTENCE_RE = re.compile(r"[^。！？!?…]+[。！？!?…]*")
+
+
+def trim_voice_reply(text: str, max_chars: int = VOICE_REPLY_MAX_CHARS) -> str:
+    """Keep leading whole sentences so a spoken reply stays short and never ends mid-sentence."""
+    kept = ""
+    for sentence in _SENTENCE_RE.findall(text):
+        if kept and len(kept) + len(sentence) > max_chars:
+            break
+        kept += sentence
+    return kept.strip() or text.strip()
 
 
 def _wants_plan(message: str) -> bool:
@@ -111,19 +126,25 @@ class RehabCoachService:
         self._client = client or llm_client
         self._rx_engine = rx_engine or prescription_engine
 
-    async def chat(
+    async def _prepare_turn(
         self,
         req: AgentChatRequest,
         *,
         baseline_rom: Sequence[float] | None = None,
         recent_scores: Sequence[float] | None = None,
-    ) -> AgentChatResponse:
+    ) -> tuple[
+        str,
+        bool,
+        bool,
+        list[KnowledgeDoc],
+        RehabPrescription | None,
+        AgentGuideCard | None,
+    ]:
         hand_zh = "左手" if req.handedness == "left" else "右手"
         pain_flag = has_pain_or_spasm_signal(req.message)
         fatigue_flag = req.fatigue >= 4
         safety_triggered = pain_flag or fatigue_flag
 
-        # 1. Retrieve grounded knowledge documents
         extra_tags: list[str] = [hand_zh]
         if pain_flag:
             extra_tags.extend(["疼痛", "抽筋", "停止", "安全"])
@@ -142,9 +163,6 @@ class RehabCoachService:
             if fat_doc and all(d.doc_id != fat_doc.doc_id for d in docs):
                 docs = [fat_doc, *docs[:2]]
 
-        citations = [d.to_citation() for d in docs]
-
-        # 2. Optional structured cards (prescription card or guide card)
         prescription_card: RehabPrescription | None = None
         guide_card: AgentGuideCard | None = None
 
@@ -168,6 +186,34 @@ class RehabCoachService:
             if chosen is not None:
                 guide_card = _doc_to_guide_card(chosen)
 
+        return (
+            hand_zh,
+            pain_flag,
+            safety_triggered,
+            docs,
+            prescription_card,
+            guide_card,
+        )
+
+    async def chat(
+        self,
+        req: AgentChatRequest,
+        *,
+        baseline_rom: Sequence[float] | None = None,
+        recent_scores: Sequence[float] | None = None,
+    ) -> AgentChatResponse:
+        (
+            hand_zh,
+            pain_flag,
+            safety_triggered,
+            docs,
+            prescription_card,
+            guide_card,
+        ) = await self._prepare_turn(
+            req, baseline_rom=baseline_rom, recent_scores=recent_scores
+        )
+        citations = [d.to_citation() for d in docs]
+
         # 3. Call LLM when configured; fall back deterministically if offline/unavailable
         if self._client.is_configured:
             messages = self._build_chat_messages(
@@ -179,7 +225,11 @@ class RehabCoachService:
                 prescription_card=prescription_card,
                 safety_triggered=safety_triggered,
             )
-            llm_reply = await self._client.chat_text(messages, max_tokens=2048)
+            llm_reply = await self._client.chat_text(
+                messages, max_tokens=280 if req.voiceMode else 2048
+            )
+            if llm_reply and req.voiceMode:
+                llm_reply = trim_voice_reply(llm_reply)
             if llm_reply:
                 if safety_triggered and "停止" not in llm_reply and "休息" not in llm_reply:
                     llm_reply = f"安全提示：如感到疼痛、麻木或抽筋，请立即暂停训练并休息。{llm_reply}"
@@ -212,6 +262,100 @@ class RehabCoachService:
             guideCard=guide_card,
             safetyTriggered=safety_triggered,
         )
+
+    async def chat_stream(
+        self,
+        req: AgentChatRequest,
+        *,
+        baseline_rom: Sequence[float] | None = None,
+        recent_scores: Sequence[float] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Stream LLM reply deltas immediately so the client can slice sentences into TTS.
+
+        Yields `{"event": "delta", "delta": str}` items followed by a single
+        `{"event": "done", "response": AgentChatResponse}`.
+        """
+        (
+            hand_zh,
+            pain_flag,
+            safety_triggered,
+            docs,
+            prescription_card,
+            guide_card,
+        ) = await self._prepare_turn(
+            req, baseline_rom=baseline_rom, recent_scores=recent_scores
+        )
+        citations = [d.to_citation() for d in docs]
+
+        if self._client.is_configured:
+            messages = self._build_chat_messages(
+                req=req,
+                hand_zh=hand_zh,
+                docs=docs,
+                baseline_rom=baseline_rom,
+                recent_scores=recent_scores,
+                prescription_card=prescription_card,
+                safety_triggered=safety_triggered,
+            )
+            acc = ""
+            async for delta in self._client.chat_text_stream(
+                messages, max_tokens=640 if req.voiceMode else 2048
+            ):
+                acc += delta
+                yield {"event": "delta", "delta": delta}
+                # 语音模式下到达完整句末且已够长度时提前收尾，减少尾句拖延
+                if (
+                    req.voiceMode
+                    and len(acc) >= VOICE_REPLY_MAX_CHARS
+                    and acc.rstrip().endswith(("。", "！", "？", "!", "?"))
+                ):
+                    break
+
+            final_reply = acc.strip()
+            if final_reply:
+                if (
+                    safety_triggered
+                    and "停止" not in final_reply
+                    and "休息" not in final_reply
+                ):
+                    prefix = "安全提示：如感到疼痛、麻木或抽筋，请立即暂停训练并休息。"
+                    final_reply = f"{prefix}{final_reply}"
+                yield {
+                    "event": "done",
+                    "response": AgentChatResponse(
+                        reply=final_reply,
+                        generatedBy="llm_rag",
+                        model=self._client.model_name,
+                        citations=citations,
+                        prescriptionCard=prescription_card,
+                        guideCard=guide_card,
+                        safetyTriggered=safety_triggered,
+                    ),
+                }
+                return
+
+        offline_reply = self._build_offline_reply(
+            req=req,
+            hand_zh=hand_zh,
+            docs=docs,
+            prescription_card=prescription_card,
+            guide_card=guide_card,
+            safety_triggered=safety_triggered,
+            pain_flag=pain_flag,
+        )
+        yield {"event": "delta", "delta": offline_reply}
+        yield {
+            "event": "done",
+            "response": AgentChatResponse(
+                reply=offline_reply,
+                generatedBy="offline_rules",
+                model=None,
+                citations=citations,
+                prescriptionCard=prescription_card,
+                guideCard=guide_card,
+                safetyTriggered=safety_triggered,
+            ),
+        }
 
     def _build_chat_messages(
         self,
@@ -269,10 +413,16 @@ class RehabCoachService:
                 else None
             ),
         }
+        reply_style_rule = (
+            "1. 当前为语音播报模式：回复必须是 50~90 字的口语化短句，像面对面说话一样直接说给用户听；"
+            "不要使用表格、编号列表、Markdown 符号或冗长罗列，只讲最关键的两三条建议。\n"
+            if req.voiceMode
+            else "1. 回复简洁通俗（120-260字），优先分点给出可执行的居家操作建议。\n"
+        )
         system_prompt = (
             "你是「AI 绕指柔」手部康复助手，风格温和、清晰、鼓励式，适合居家及中老年用户阅读。\n"
             "严格遵守以下原则：\n"
-            "1. 回复简洁通俗（120-260字），优先分点给出可执行的居家操作建议。\n"
+            f"{reply_style_rule}"
             "2. 充分参考【当前手部档案摘要】里的近期趋势、正在执行的方案与较早对话摘要，避免反复重复已说过的建议。\n"
             "3. 严格依据参考知识库与用户运动学数据回答，严禁编造缺失的肌张力或 IMU 数据。\n"
             "4. 若用户提到疼痛、刺痛、麻木、抽筋、红肿或疲劳度≥4，必须第一时间提醒停止训练并休息，不得鼓励硬撑。\n"
@@ -304,6 +454,16 @@ class RehabCoachService:
         safety_triggered: bool,
         pain_flag: bool,
     ) -> str:
+        if req.voiceMode:
+            return self._build_voice_offline_reply(
+                req=req,
+                hand_zh=hand_zh,
+                docs=docs,
+                prescription_card=prescription_card,
+                guide_card=guide_card,
+                safety_triggered=safety_triggered,
+                pain_flag=pain_flag,
+            )
         parts: list[str] = []
         if pain_flag:
             parts.append(
@@ -339,6 +499,43 @@ class RehabCoachService:
 
         parts.append(NON_DIAGNOSTIC_NOTE)
         return "\n".join(parts)
+
+    def _build_voice_offline_reply(
+        self,
+        *,
+        req: AgentChatRequest,
+        hand_zh: str,
+        docs: Sequence[KnowledgeDoc],
+        prescription_card: RehabPrescription | None,
+        guide_card: AgentGuideCard | None,
+        safety_triggered: bool,
+        pain_flag: bool,
+    ) -> str:
+        """Compact spoken reply (no Markdown) mirroring the offline text reply."""
+        parts: list[str] = []
+        if pain_flag:
+            parts.append(f"您提到{hand_zh}有疼痛、麻木或抽筋，请马上停下休息，别硬撑。")
+        elif safety_triggered:
+            parts.append("您今天有点累，咱们以放松为主，别硬撑。")
+
+        if prescription_card is not None and prescription_card.planSummary is not None:
+            focus_zh = "、".join(
+                FINGER_NAMES_ZH[i] for i in prescription_card.focusFingers
+            )
+            parts.append(
+                f"我给您换成{prescription_card.planSummary.intensityLabel}档方案，"
+                f"重点练{focus_zh}，大概{prescription_card.planSummary.durationMin}分钟。"
+            )
+        elif guide_card is not None:
+            parts.append(f"您可以试试：{'；'.join(guide_card.bullets[:2])}。")
+        elif docs:
+            lead = docs[0]
+            parts.append(lead.snippet)
+            if lead.guidance:
+                parts.append(lead.guidance)
+
+        parts.append(VOICE_NON_DIAGNOSTIC_NOTE)
+        return "".join(parts)
 
 
 coach_service = RehabCoachService()

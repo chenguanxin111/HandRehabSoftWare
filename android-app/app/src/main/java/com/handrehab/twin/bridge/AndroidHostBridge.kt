@@ -17,6 +17,17 @@ interface CameraAccess {
     fun requestPermission()
 }
 
+/** 麦克风权限闸门，由宿主 Activity 实现。 */
+interface AudioAccess {
+    fun hasRecordAudioPermission(): Boolean
+
+    /**
+     * 请求权限；授权成功后由宿主按 [holdMode] 启动录音，拒绝时回传 `permission_denied`。
+     * `holdMode=true` 为按住说话：不启用静音自动停录，由用户松手结束。
+     */
+    fun requestRecordAudioPermission(holdMode: Boolean)
+}
+
 /**
  * Web -> Android 原生桥（01-architecture-and-protocol.md §5.2），通过 `window.AndroidHost` 暴露给网页。
  * 所有方法运行在 WebView 的 JavaBridge 线程，仅做线程安全的状态投递，不直接操作视图。
@@ -26,6 +37,8 @@ class AndroidHostBridge(
     private val cameraAccess: CameraAccess,
     private val onPreviewVisibilityChanged: (Boolean) -> Unit,
     private val voiceCoach: VoiceCoach,
+    private val audioRecorder: AudioRecorderController,
+    private val audioAccess: AudioAccess,
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
 ) {
 
@@ -96,7 +109,50 @@ class AndroidHostBridge(
         voiceCoach.stop()
     }
 
+    /**
+     * M5：开始录音（16kHz 单声道 WAV）。首次调用会先申请系统麦克风权限，
+     * 授权后开始采集并回调 `onAudioRecordStarted()`，拒绝则回调 `onAudioRecordError`。
+     */
+    @JavascriptInterface
+    fun startAudioRecord(holdMode: Boolean): String {
+        TwinLog.i(
+            "bridge.startAudioRecord hold=$holdMode " +
+                "hasPermission=${audioAccess.hasRecordAudioPermission()}"
+        )
+        return when {
+            audioRecorder.isActive -> BUSY
+            !audioAccess.hasRecordAudioPermission() -> {
+                audioAccess.requestRecordAudioPermission(holdMode)
+                PENDING_PERMISSION
+            }
+            else -> if (audioRecorder.startRecording(silenceAutoStopMs = silenceAutoStopMs(holdMode))) OK
+            else BUSY
+        }
+    }
+
+    private fun silenceAutoStopMs(holdMode: Boolean): Long =
+        if (holdMode) 0L else AudioRecorderController.SILENCE_AUTO_STOP_MS
+
+    /** M5：正常停录，WAV 经 `onAudioRecorded(base64Wav)` 回传网页。 */
+    @JavascriptInterface
+    fun stopAudioRecord(): String {
+        TwinLog.i("bridge.stopAudioRecord")
+        audioRecorder.stopRecording()
+        return OK
+    }
+
+    /** M5：取消录音，立即丢弃缓冲并释放麦克风。 */
+    @JavascriptInterface
+    fun cancelAudioRecord(): String {
+        TwinLog.i("bridge.cancelAudioRecord")
+        audioRecorder.cancelRecording()
+        return OK
+    }
+
     companion object {
         const val UNSUPPORTED = "unsupported_in_m2"
+        const val OK = "ok"
+        const val BUSY = "busy"
+        const val PENDING_PERMISSION = "pending_permission"
     }
 }

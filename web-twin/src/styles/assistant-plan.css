@@ -122,6 +122,32 @@
   color: #1d4ed8;
 }
 
+.p5a-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.p5a-autospeak-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.p5a-autospeak-btn.is-on {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1e6bff;
+}
+
 .p5a-hand-switch {
   display: inline-flex;
   flex-shrink: 0;
@@ -574,6 +600,18 @@
   flex-shrink: 0;
 }
 
+.p5a-stream-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 700;
+}
+
 @keyframes p5a-rotate {
   from {
     transform: rotate(0deg);
@@ -824,10 +862,86 @@
   text-align: center;
 }
 
-.p5a-voice-banner.is-listening {
-  background: #fef2f2;
-  border-top-color: #fecaca;
-  color: #dc2626;
+/* 录音舞台：自包含深蓝/警示红渐变卡（固定像素高度，绝不依赖 WebView 易塌陷的 vh） */
+.p5a-voice-stage {
+  position: relative;
+  z-index: 41;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  height: 108px;
+  margin: 0 12px 8px;
+  padding: 12px 16px;
+  border-radius: 22px;
+  background: linear-gradient(150deg, #1d4ed8 0%, #2563eb 52%, #0284c7 100%);
+  box-shadow: 0 10px 26px rgba(30, 107, 255, 0.34);
+  pointer-events: none;
+  animation: p5a-voice-stage-in 160ms ease-out;
+}
+
+.p5a-voice-stage.is-cancel {
+  background: linear-gradient(150deg, #b91c1c 0%, #dc2626 52%, #ef4444 100%);
+  box-shadow: 0 10px 26px rgba(220, 38, 38, 0.36);
+}
+
+.p5a-voice-stage.is-processing {
+  background: linear-gradient(150deg, #1e40af 0%, #2563eb 55%, #4f46e5 100%);
+}
+
+@keyframes p5a-voice-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.p5a-voice-hint {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(15, 23, 42, 0.22);
+}
+
+.p5a-voice-wave {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 276px;
+  height: 36px;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+
+.p5a-voice-wave i {
+  width: 3.5px;
+  height: 10px;
+  border-radius: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
+}
+
+.p5a-voice-stage.is-processing .p5a-voice-wave,
+.p5a-voice-stage.is-opening .p5a-voice-wave {
+  animation: p5a-voice-breathe 1.3s ease-in-out infinite;
+}
+
+@keyframes p5a-voice-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 .p5a-composer {
@@ -871,11 +985,34 @@
   font-weight: 800;
   cursor: pointer;
   box-shadow: 0 6px 16px rgba(30, 107, 255, 0.25);
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
+/* 录音中：实色高对比深海蓝 + 呼吸光圈，绝不出现白底白字 */
 .p5a-voice-main.is-listening {
-  background: linear-gradient(90deg, #ef4444, #dc2626);
-  box-shadow: 0 6px 16px rgba(239, 68, 68, 0.3);
+  background: linear-gradient(90deg, #1d4ed8, #0284c7);
+  color: #ffffff;
+  box-shadow:
+    0 0 0 4px rgba(37, 99, 235, 0.22),
+    0 6px 16px rgba(29, 78, 216, 0.28);
+}
+
+/* 上滑取消区：醒目警示红 */
+.p5a-voice-main.is-cancel {
+  background: linear-gradient(90deg, #dc2626, #ef4444);
+  color: #ffffff;
+  box-shadow:
+    0 0 0 4px rgba(239, 68, 68, 0.24),
+    0 6px 16px rgba(220, 38, 38, 0.28);
+}
+
+/* 识别中：清晰靛蓝实底 */
+.p5a-voice-main.is-transcribing {
+  background: linear-gradient(90deg, #2563eb, #4f46e5);
+  color: #ffffff;
+  opacity: 0.92;
 }
 
 .p5a-voice-main:disabled {

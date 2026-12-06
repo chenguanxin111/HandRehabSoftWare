@@ -1,23 +1,34 @@
-"""Cloud rehabilitation agent endpoints: status, prescription, confirmation, chat."""
+"""Cloud rehabilitation agent endpoints: status, prescription, confirmation, chat, voice."""
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import time
+from typing import AsyncIterator
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import ValidationError
+from starlette.datastructures import UploadFile
 
 from app.agent.coach_service import coach_service
 from app.agent.prescription_engine import prescription_engine
 from app.agent.retriever import retriever
+from app.agent.voice_service import voice_service
 from app.config import load_settings
 from app.db import db
 from app.models.schemas import (
+    AgentAsrJsonRequest,
+    AgentAsrResponse,
     AgentChatRequest,
     AgentChatResponse,
     AgentConfirmRequest,
     AgentConfirmResponse,
     AgentPrescribeRequest,
     AgentStatusResponse,
+    AgentTtsRequest,
     ChatThreadDetail,
     ChatThreadSummary,
     FiveDimAssessment,
@@ -26,6 +37,33 @@ from app.models.schemas import (
 )
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
+
+# 30 秒 16kHz/16bit 单声道 WAV 的 base64 约 1.3MB，上限预留余量
+_MAX_AUDIO_BYTES = 4 * 1024 * 1024
+
+_ASR_READ_ERRORS: dict[str, tuple[int, str]] = {
+    "audio_too_large": (413, "录音文件过大，请缩短后重试"),
+    "unsupported_media_type": (415, "请上传 WAV 文件或 JSON audioBase64"),
+    "invalid_request": (400, "请求格式不正确"),
+    "invalid_audio": (400, "音频数据无法解码"),
+}
+_ASR_FAILURES: dict[str, str] = {
+    "not_configured": "云端语音识别尚未配置",
+    "empty_audio": "录音内容为空",
+    "timeout": "云端语音识别超时",
+    "network_error": "无法连接语音识别服务",
+    "upstream_error": "云端语音识别服务返回错误",
+    "no_speech": "没有识别到您说的话哦",
+    "empty_transcript": "没有识别到您说的话哦",
+    "internal_error": "云端语音识别发生内部错误",
+}
+
+
+def _voice_error(status_code: int, code: str, message: str) -> JSONResponse:
+    """Stable error shape for voice endpoints so the app can switch to its fallback."""
+    return JSONResponse(
+        status_code=status_code, content={"code": code, "message": message}
+    )
 
 
 def _load_hand_context(
@@ -161,6 +199,137 @@ async def chat_with_coach(payload: AgentChatRequest) -> AgentChatResponse:
         },
     )
     return response.model_copy(update={"threadId": thread_id})
+
+
+@router.post("/chat/stream")
+async def chat_with_coach_stream(payload: AgentChatRequest) -> StreamingResponse:
+    """Server-Sent Events streaming chat endpoint for low-latency text + sentence-sliced TTS."""
+    baseline_rom, recent_scores, stored_assessment = _load_hand_context(
+        payload.userId, payload.handedness
+    )
+    enriched_req = (
+        payload
+        if payload.latestAssessment is not None or stored_assessment is None
+        else payload.model_copy(update={"latestAssessment": stored_assessment})
+    )
+
+    async def event_stream() -> AsyncIterator[str]:
+        async for item in coach_service.chat_stream(
+            enriched_req,
+            baseline_rom=baseline_rom,
+            recent_scores=recent_scores,
+        ):
+            ev = item["event"]
+            if ev == "delta":
+                data = json.dumps({"delta": item["delta"]}, ensure_ascii=False)
+                yield f"event: delta\ndata: {data}\n\n"
+            elif ev == "done":
+                response: AgentChatResponse = item["response"]
+                thread_id = db.append_chat_exchange(
+                    thread_id=payload.threadId,
+                    user_id=payload.userId,
+                    handedness=payload.handedness,
+                    user_message=payload.message,
+                    assistant_reply=response.reply,
+                    rolling_summary=payload.rollingSummary,
+                    assistant_meta={
+                        "generatedBy": response.generatedBy,
+                        "model": response.model,
+                        "safetyTriggered": response.safetyTriggered,
+                    },
+                )
+                final_payload = response.model_copy(
+                    update={"threadId": thread_id}
+                ).model_dump_json()
+                yield f"event: done\ndata: {final_payload}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+async def _read_wav_upload(request: Request) -> tuple[bytes | None, str | None]:
+    """Extract raw WAV bytes from a multipart file or JSON `audioBase64` body.
+
+    Returns `(audio, None)` or `(None, error_code)`.
+    """
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > _MAX_AUDIO_BYTES:
+        return None, "audio_too_large"
+
+    if content_type == "application/json":
+        try:
+            payload = AgentAsrJsonRequest.model_validate_json(await request.body())
+        except ValidationError:
+            return None, "invalid_request"
+        try:
+            audio = base64.b64decode(payload.audioBase64, validate=False)
+        except (ValueError, binascii.Error):
+            return None, "invalid_audio"
+    elif content_type == "multipart/form-data":
+        try:
+            form = await request.form(max_files=1, max_fields=4)
+            upload = next((v for v in form.values() if isinstance(v, UploadFile)), None)
+            if upload is None:
+                return None, "invalid_request"
+            audio = await upload.read()
+        except Exception:
+            return None, "invalid_request"
+    else:
+        return None, "unsupported_media_type"
+
+    if not audio:
+        return None, "invalid_audio"
+    if len(audio) > _MAX_AUDIO_BYTES:
+        return None, "audio_too_large"
+    return audio, None
+
+
+@router.post("/asr", response_model=AgentAsrResponse)
+async def transcribe_speech(request: Request) -> AgentAsrResponse | JSONResponse:
+    """Transcribe a phone-recorded 16kHz mono WAV into punctuated Chinese text.
+
+    Accepts `multipart/form-data` (WAV file) or JSON `{ "audioBase64": "..." }`.
+    Failures answer 503 with a stable `code` so the app switches to its offline flow.
+    """
+    audio, read_error = await _read_wav_upload(request)
+    if audio is None:
+        status, message = _ASR_READ_ERRORS.get(read_error or "", (400, "请求格式不正确"))
+        return _voice_error(status, f"asr_{read_error}", message)
+
+    text, error = await voice_service.transcribe_wav(audio)
+    if text is None:
+        return _voice_error(
+            503, f"asr_{error}", _ASR_FAILURES.get(error or "", "云端语音识别暂时不可用")
+        )
+    return AgentAsrResponse(text=text, model=load_settings().voice_asr_model)
+
+
+@router.post("/tts")
+async def synthesize_tts(payload: AgentTtsRequest) -> Response:
+    """Stream synthesized speech (`audio/mpeg` or `audio/wav`); 503 triggers system TTS."""
+    if not load_settings().voice_configured:
+        return _voice_error(503, "tts_not_configured", "云端语音合成尚未配置")
+
+    result = await voice_service.synthesize_speech(payload.text, payload.voice)
+    if result is None:
+        return _voice_error(503, "tts_failed", "云端语音合成暂时不可用")
+    audio, content_type = result
+    return Response(
+        content=audio,
+        media_type=content_type,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Voice-Model": load_settings().voice_tts_model,
+        },
+    )
 
 
 @router.get("/threads", response_model=list[ChatThreadSummary])

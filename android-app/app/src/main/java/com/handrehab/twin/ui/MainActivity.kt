@@ -21,10 +21,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import com.handrehab.twin.bridge.AndroidHostBridge
+import com.handrehab.twin.bridge.AudioAccess
+import com.handrehab.twin.bridge.AudioRecordEvent
+import com.handrehab.twin.bridge.AudioRecorderController
 import com.handrehab.twin.bridge.CameraAccess
 import com.handrehab.twin.bridge.TwinBridgeDispatcher
 import com.handrehab.twin.bridge.VoiceCoach
+import com.handrehab.twin.bridge.VoiceEvents
 import com.handrehab.twin.data.source.BleGloveHandSource
 import com.handrehab.twin.data.source.HandSourceManager
 import com.handrehab.twin.data.source.MockGloveHandSource
@@ -44,19 +49,25 @@ import kotlinx.coroutines.launch
  *
  * 相机与 MediaPipe 仅在网页进入 P02/P03（沉浸采集页）时由 `AndroidHost.setCaptureActive(true)` 开启，
  * 回到 P01 等静态页自动暂停；页面切换到后台时暂停向 WebView 注入帧。
+ * M5 起：麦克风录音（`AndroidHost.startAudioRecord()`）与系统 TTS 播报状态经语音通道即时回调网页。
  */
-class MainActivity : ComponentActivity(), CameraAccess {
+class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
 
     private val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val voiceCoach by lazy { VoiceCoach(this) }
+    private val voiceCoach by lazy { VoiceCoach(this) { state -> emitWebScript(VoiceEvents.ttsState(state)) } }
     private val bundleReady by lazy { TwinWebViewFactory.isWebBundleReady(this) }
 
     private lateinit var manager: HandSourceManager
     private lateinit var dispatcher: TwinBridgeDispatcher
     private lateinit var hostBridge: AndroidHostBridge
+    private lateinit var audioRecorder: AudioRecorderController
     private var permissionLauncher: ActivityResultLauncher<String>? = null
+    private var recordPermissionLauncher: ActivityResultLauncher<String>? = null
     private var webView: WebView? = null
     private var awaitingPermissionForCapture = false
+    private var awaitingRecordStart = false
+    private var pendingRecordHold = false
+    private var startRecordingOnResume = false
 
     private val previewVisible = mutableStateOf(true)
     private val canGoBack = mutableStateOf(false)
@@ -81,6 +92,9 @@ class MainActivity : ComponentActivity(), CameraAccess {
             newSessionId = SessionIdGenerator(getPreferences(MODE_PRIVATE))::next,
         )
         dispatcher = TwinBridgeDispatcher(hostScope, manager) { webView }
+        audioRecorder = AudioRecorderController(hostScope) { event ->
+            emitWebScript(VoiceEvents.audioRecord(event))
+        }
         hostBridge = AndroidHostBridge(
             manager = manager,
             cameraAccess = this,
@@ -90,14 +104,19 @@ class MainActivity : ComponentActivity(), CameraAccess {
                 manager.vision.previewEnabled = visible
             },
             voiceCoach = voiceCoach,
+            audioRecorder = audioRecorder,
+            audioAccess = this,
         )
         permissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted -> onCameraPermissionResult(granted) }
+        recordPermissionLauncher = registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted -> onRecordAudioPermissionResult(granted) }
         dispatcher.start()
         TwinLog.i(
             "activity.onCreate bundleReady=$bundleReady webViewDebugging=${isDebuggable} " +
-                "cameraPermission=${hasPermission()}"
+                "cameraPermission=${hasPermission()} recordAudioPermission=${hasRecordAudioPermission()}"
         )
 
         setContent {
@@ -118,11 +137,17 @@ class MainActivity : ComponentActivity(), CameraAccess {
         super.onResume()
         TwinLog.i("activity.onResume immersive=${manager.immersiveWanted.value}")
         dispatcher.setHostVisible(true)
+        if (startRecordingOnResume) {
+            startRecordingOnResume = false
+            startPendingRecording()
+        }
     }
 
     override fun onPause() {
         TwinLog.i("activity.onPause immersive=${manager.immersiveWanted.value}")
         dispatcher.setHostVisible(false)
+        // 退到后台不再持有麦克风，丢弃进行中的录音
+        audioRecorder.cancelRecording()
         super.onPause()
     }
 
@@ -172,6 +197,55 @@ class MainActivity : ComponentActivity(), CameraAccess {
         )
         runCatching { startActivity(intent) }
             .onFailure { TwinLog.e("host.openAppSettings failed", it) }
+    }
+
+    // ---------- AudioAccess ----------
+
+    override fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    override fun requestRecordAudioPermission(holdMode: Boolean) {
+        awaitingRecordStart = true
+        pendingRecordHold = holdMode
+        TwinLog.i("host.requestRecordAudioPermission")
+        runOnUiThread { recordPermissionLauncher?.launch(Manifest.permission.RECORD_AUDIO) }
+    }
+
+    private fun onRecordAudioPermissionResult(granted: Boolean) {
+        TwinLog.i(
+            "host.recordAudioPermissionResult granted=$granted awaitingStart=$awaitingRecordStart"
+        )
+        if (!awaitingRecordStart) return
+        awaitingRecordStart = false
+        if (granted) {
+            // 麦克风属 while-in-use 权限：权限弹窗关闭后 Activity 尚未 resumed 时，等 onResume 再开录
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                startPendingRecording()
+            } else {
+                startRecordingOnResume = true
+            }
+            return
+        }
+        // 拒绝权限：回传友好提示而非崩溃，网页自动降级为「常问」快捷面板
+        TwinLog.w("host.recordAudioPermissionDenied")
+        emitWebScript(
+            VoiceEvents.audioRecord(
+                AudioRecordEvent.Failed(AudioRecordEvent.REASON_PERMISSION_DENIED)
+            )
+        )
+    }
+
+    private fun startPendingRecording() {
+        audioRecorder.startRecording(
+            silenceAutoStopMs =
+                if (pendingRecordHold) 0L else AudioRecorderController.SILENCE_AUTO_STOP_MS
+        )
+    }
+
+    /** 立即把语音事件脚本注入 WebView（不经过手部帧通道的合并背压）。 */
+    private fun emitWebScript(script: String) {
+        runOnUiThread { webView?.evaluateJavascript(script, null) }
     }
 
     // ---------- WebView ----------

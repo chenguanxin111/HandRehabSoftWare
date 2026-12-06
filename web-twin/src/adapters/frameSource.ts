@@ -29,6 +29,7 @@ import {
   isAndroidHostAvailable,
   registerAndroidBridge,
 } from "./androidBridge";
+import { loadServerUrl } from "./backendClient";
 import { webLog } from "./webLog";
 
 export type TransportMode = "bridge" | "ws" | "local_mock" | "idle";
@@ -87,15 +88,26 @@ function resolveInitialRoomId(): string {
   return fromUrl && /^[A-Za-z0-9_-]{2,32}$/.test(fromUrl) ? fromUrl : "DEMO";
 }
 
+/**
+ * 默认 WebSocket Viewer 地址由 `loadServerUrl()` 自动推导，例如
+ * `http://134.175.40.66/handrehab` -> `ws://134.175.40.66/handrehab/ws/viewer/{roomId}`，
+ * `https://` 地址则推导为 `wss://`；URL 参数 `wsViewerUrl` 可显式覆盖。
+ */
 function buildViewerWsUrl(roomId: string): string {
-  if (typeof window === "undefined") {
+  if (typeof window !== "undefined") {
+    const explicitWs = new URLSearchParams(window.location.search).get("wsViewerUrl");
+    if (explicitWs) return explicitWs;
+  }
+  try {
+    const base = new URL(loadServerUrl());
+    base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
+    base.pathname = `${base.pathname.replace(/\/+$/, "")}/ws/viewer/${roomId}`;
+    base.search = "";
+    base.hash = "";
+    return base.toString();
+  } catch {
     return `ws://127.0.0.1:8000/ws/viewer/${roomId}`;
   }
-  const params = new URLSearchParams(window.location.search);
-  const explicitWs = params.get("wsViewerUrl");
-  if (explicitWs) return explicitWs;
-  const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${wsProto}//${window.location.host}/ws/viewer/${roomId}`;
 }
 
 export function createDefaultFrame(

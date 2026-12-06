@@ -308,6 +308,10 @@ class HealthResponse(BaseModel):
     llmProvider: str = "longcat"
     llmModel: str = "LongCat-2.5"
     llmConfigured: bool = False
+    voiceConfigured: bool = False
+    voiceAsrModel: str = "qwen-audio-3.1-asr-flash"
+    voiceTtsModel: str = "qwen-audio-3.1-tts-flash"
+    voiceTtsVoice: str = "longanyan_v3.1"
     version: str
 
 
@@ -468,6 +472,8 @@ class AgentChatRequest(BaseModel):
     recentScores: list[float] | None = Field(default=None, max_length=10)
     latestAssessment: FiveDimAssessment | None = None
     fatigue: int = Field(default=0, ge=0, le=5)
+    # 语音播报模式：约束大模型输出 50~90 字口语化短答（无表格/冗长列表）
+    voiceMode: bool = False
 
 
 class AgentGuideCard(BaseModel):
@@ -490,6 +496,29 @@ class AgentChatResponse(BaseModel):
     prescriptionCard: RehabPrescription | None = None
     guideCard: AgentGuideCard | None = None
     safetyTriggered: bool = False
+
+
+class AgentAsrJsonRequest(BaseModel):
+    """JSON body variant for POST /api/agent/asr: base64-encoded 16kHz mono WAV."""
+
+    audioBase64: str = Field(..., min_length=16, max_length=4_000_000)
+
+
+class AgentAsrResponse(BaseModel):
+    """Transcript returned by POST /api/agent/asr."""
+
+    text: str
+    model: str | None = None
+    fallback: bool = False
+
+
+class AgentTtsRequest(BaseModel):
+    """Request body for POST /api/agent/tts."""
+
+    text: str = Field(..., min_length=1, max_length=600)
+    voice: str | None = Field(
+        default=None, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$"
+    )
 
 
 class ChatThreadSummary(BaseModel):

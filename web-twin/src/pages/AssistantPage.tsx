@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   BarChart3,
   Bot,
@@ -40,17 +41,24 @@ import {
   deleteCloudThread,
   loadServerUrl,
   requestCloudChat,
+  requestCloudChatStream,
   requestCloudPrescription,
   saveServerUrl,
   syncLocalSessionsToCloud,
   type BackendHealthStatus,
+  USB_DEBUG_SERVER_URL,
 } from "../adapters/backendClient";
 import {
+  cancelVoiceInput,
+  createStreamingSpeaker,
+  finishVoiceInput,
   isTtsAvailable,
+  setCloudTtsAvailable,
   speakText,
   startVoiceInput,
   stopSpeaking,
-  stopVoiceInput,
+  warmTtsPhrase,
+  type StreamingSpeaker,
 } from "../adapters/voiceBridge";
 import {
   buildFingerTiles,
@@ -60,6 +68,7 @@ import {
   type FingerTileItem,
 } from "../components/AssistantWidgets";
 import { BottomSheet } from "../components/BottomSheet";
+import { VoiceWaveStage } from "../components/VoiceWaveStage";
 import {
   buildFingerSpecificOfflineReply,
   buildOfflineReply,
@@ -99,6 +108,14 @@ const VOICE_QUICK_PHRASES = [
   "用大白话给我讲讲上次评估结果",
   "我练完手有点发酸发紧，正常吗？",
 ] as const;
+
+/** 语音输入阶段：开启麦克风 → 说话中 → 云端识别中。 */
+type VoiceInputPhase = "idle" | "opening" | "recording" | "transcribing";
+
+/** 按住超过该时长进入“按住说话”，否则按短按（点一下开始/再点一下结束）处理。 */
+const LONG_PRESS_MS = 320;
+/** 按住说话时，手指上滑超过该距离进入“取消区”。 */
+const CANCEL_SLIDE_PX = 72;
 
 const DIFFICULTY_TIERS: readonly {
   level: 1 | 2 | 3;
@@ -205,14 +222,27 @@ export function AssistantPage({
   const [composerMode, setComposerMode] = useState<"voice" | "text">("voice");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [streamingText, setStreamingText] = useState("");
+  const [autoSpeakEnabled, setAutoSpeakEnabled] = useState(true);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [adoptedIds, setAdoptedIds] = useState<Record<string, boolean>>({});
+  const streamSpeakerRef = useRef<StreamingSpeaker | null>(null);
+  const revealCleanupRef = useRef<(() => void) | null>(null);
 
-  // 语音输入状态
-  const [listening, setListening] = useState(false);
-  const [voicePartial, setVoicePartial] = useState("");
+  // 语音输入状态与实时音量（驱动声波动画）
+  const [voicePhase, setVoicePhase] = useState<VoiceInputPhase>("idle");
+  const [holdMode, setHoldMode] = useState(false);
+  const [cancelArmed, setCancelArmed] = useState(false);
   const [voiceToast, setVoiceToast] = useState<string | null>(null);
   const [voicePhraseSheetOpen, setVoicePhraseSheetOpen] = useState(false);
+  // 约 10Hz 的音量回调只写入 ref，由声纹组件逐帧读取，避免整页高频重渲染
+  const voiceLevelRef = useRef(0);
+  const holdActiveRef = useRef(false);
+  const cancelArmedRef = useRef(false);
+  const pointerStartYRef = useRef(0);
+  const ignoreClickRef = useRef(false);
+  const pressTimerRef = useRef<number | null>(null);
+  const listening = voicePhase === "opening" || voicePhase === "recording";
 
   // 弹窗：难度快捷调节 & 云端连接设置
   const [difficultySheetOpen, setDifficultySheetOpen] = useState(false);
@@ -277,8 +307,13 @@ export function AssistantPage({
   // 页面卸载时停止播报与收音
   useEffect(() => {
     return () => {
+      revealCleanupRef.current?.();
+      revealCleanupRef.current = null;
+      streamSpeakerRef.current?.cancel();
+      streamSpeakerRef.current = null;
       stopSpeaking();
-      stopVoiceInput();
+      cancelVoiceInput();
+      if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
     };
   }, []);
 
@@ -287,6 +322,12 @@ export function AssistantPage({
     setCheckingHealth(true);
     const status = await checkBackendHealth(customUrl);
     setHealth(status);
+    // 云端语音未配置或离线时，播报直接走系统 TTS，不再等待网络
+    const cloudVoiceReady = status.reachable && (status.voiceConfigured ?? true);
+    setCloudTtsAvailable(cloudVoiceReady);
+    if (cloudVoiceReady) {
+      warmTtsPhrase("好的，您稍等。");
+    }
     setCheckingHealth(false);
     if (status.reachable) {
       const unsynced = loadSessionRecords().filter(
@@ -307,10 +348,10 @@ export function AssistantPage({
   }, [probeBackend]);
 
   useEffect(() => {
-    if (messages.length > 1 || busy) {
+    if (messages.length > 1 || busy || streamingText) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages.length, busy]);
+  }, [messages.length, busy, streamingText]);
 
   useEffect(() => {
     if (!voiceToast) return;
@@ -441,6 +482,8 @@ export function AssistantPage({
       fatigue?: number;
       offlineFallback?: () => AssistantMessage;
       autoSpeak?: boolean;
+      /** 由语音发起的提问：云端回复为 50~90 字口语化短答，适合直接播报。 */
+      voiceMode?: boolean;
     }
   ) => {
     const trimmed = userText.trim();
@@ -461,21 +504,142 @@ export function AssistantPage({
     commitMessages(withUser, tid, currentHand);
     setInput("");
     setBusy(true);
+    setStreamingText("");
 
+    const shouldAutoSpeak = (options?.autoSpeak ?? autoSpeakEnabled) && ttsSupported;
     let replyMsg: AssistantMessage | null = null;
+    const replyId = `cloud_${Date.now()}`;
+    let usedStreamSpeaker = false;
 
     if (health.reachable) {
-      const cloud = await requestCloudChat({
-        handedness: currentHand,
-        threadId: tid,
-        message: trimmed,
-        history: historyTurns,
-        rollingSummary: rollingSummary || null,
-        activePlanSummary: activePlanSummaryText,
-        recentScores,
-        latestAssessment,
-        fatigue: options?.fatigue ?? latestAssessment?.userFeedback.fatigue ?? 0,
-      });
+      let fullStreamed = "";
+      let revealStarted = !shouldAutoSpeak;
+      let revealedLen = 0;
+      let streamDone = false;
+      let finalized = false;
+      let revealTimer: number | null = null;
+      let releaseGuardTimer: number | null = null;
+      let pendingFinalizeMsg: AssistantMessage | null = null;
+
+      const clearSyncTimers = () => {
+        if (revealTimer !== null) {
+          window.clearInterval(revealTimer);
+          revealTimer = null;
+        }
+        if (releaseGuardTimer !== null) {
+          window.clearTimeout(releaseGuardTimer);
+          releaseGuardTimer = null;
+        }
+      };
+
+      const finishVisual = () => {
+        if (finalized) return;
+        finalized = true;
+        clearSyncTimers();
+        revealCleanupRef.current = null;
+        setBusy(false);
+        setStreamingText("");
+        if (pendingFinalizeMsg) {
+          commitMessages([...withUser, pendingFinalizeMsg], tid, currentHand);
+        }
+      };
+
+      const startSyncedTypewriter = () => {
+        if (revealStarted) return;
+        revealStarted = true;
+        if (releaseGuardTimer !== null) {
+          window.clearTimeout(releaseGuardTimer);
+          releaseGuardTimer = null;
+        }
+        // 首段语音开播瞬间立刻吐出前几个字，再按 ~7.5 字/秒（略领先语速）平滑同步展开
+        revealedLen = Math.min(fullStreamed.length, 4);
+        if (revealedLen > 0) {
+          setStreamingText(fullStreamed.slice(0, revealedLen));
+        }
+        revealTimer = window.setInterval(() => {
+          if (revealedLen < fullStreamed.length) {
+            revealedLen = Math.min(fullStreamed.length, revealedLen + 1);
+            setStreamingText(fullStreamed.slice(0, revealedLen));
+          } else if (streamDone && pendingFinalizeMsg) {
+            finishVisual();
+          }
+        }, 135);
+      };
+
+      revealCleanupRef.current = () => {
+        clearSyncTimers();
+        if (pendingFinalizeMsg && !finalized) {
+          finishVisual();
+        }
+      };
+
+      const speaker = shouldAutoSpeak
+        ? createStreamingSpeaker({
+            onAudioStart: () => {
+              setSpeakingId(replyId);
+              startSyncedTypewriter();
+            },
+            onAllDone: () => {
+              setSpeakingId((cur) => (cur === replyId ? null : cur));
+              // 语音播完时若文字还有余尾，立刻完整落定气泡
+              if (streamDone && pendingFinalizeMsg && !finalized) {
+                finishVisual();
+              }
+            },
+          })
+        : null;
+      streamSpeakerRef.current = speaker;
+
+      let cloud = await requestCloudChatStream(
+        {
+          handedness: currentHand,
+          threadId: tid,
+          message: trimmed,
+          history: historyTurns,
+          rollingSummary: rollingSummary || null,
+          activePlanSummary: activePlanSummaryText,
+          recentScores,
+          latestAssessment,
+          fatigue: options?.fatigue ?? latestAssessment?.userFeedback.fatigue ?? 0,
+          voiceMode: options?.voiceMode,
+        },
+        {
+          onDelta: (delta) => {
+            fullStreamed += delta;
+            if (!shouldAutoSpeak) {
+              setStreamingText(fullStreamed);
+            } else if (speaker) {
+              if (!usedStreamSpeaker) {
+                usedStreamSpeaker = true;
+                // 兜底：若第一段 TTS 超过 4 秒仍未开播，自动放行文字不让界面干等
+                releaseGuardTimer = window.setTimeout(startSyncedTypewriter, 4000);
+              }
+              speaker.pushDelta(delta);
+            }
+          },
+        }
+      );
+
+      if (cloud && speaker && usedStreamSpeaker) {
+        speaker.finish();
+      } else if (!cloud) {
+        speaker?.cancel();
+        clearSyncTimers();
+        usedStreamSpeaker = false;
+        cloud = await requestCloudChat({
+          handedness: currentHand,
+          threadId: tid,
+          message: trimmed,
+          history: historyTurns,
+          rollingSummary: rollingSummary || null,
+          activePlanSummary: activePlanSummaryText,
+          recentScores,
+          latestAssessment,
+          fatigue: options?.fatigue ?? latestAssessment?.userFeedback.fatigue ?? 0,
+          voiceMode: options?.voiceMode,
+        });
+      }
+
       if (cloud) {
         let guideCard: CareGuideCard | undefined;
         if (cloud.guideCard) {
@@ -492,7 +656,7 @@ export function AssistantPage({
           };
         }
         replyMsg = {
-          id: `cloud_${Date.now()}`,
+          id: replyId,
           role: "assistant",
           sourceLabel:
             cloud.generatedBy === "llm_rag"
@@ -504,7 +668,22 @@ export function AssistantPage({
           citations: cloud.citations,
           safetyTriggered: cloud.safetyTriggered,
         };
+        fullStreamed = cloud.reply;
+        streamDone = true;
+        pendingFinalizeMsg = replyMsg;
+
+        if (shouldAutoSpeak && usedStreamSpeaker) {
+          // 若文字已等语音同步展开完毕则立即落定，否则交由同步打字机/语音结束自动落定
+          if (revealStarted && revealedLen >= fullStreamed.length) {
+            finishVisual();
+          }
+          streamSpeakerRef.current = null;
+          return;
+        }
       }
+      clearSyncTimers();
+      revealCleanupRef.current = null;
+      streamSpeakerRef.current = null;
     }
 
     if (!replyMsg) {
@@ -520,9 +699,10 @@ export function AssistantPage({
     }
 
     setBusy(false);
+    setStreamingText("");
     commitMessages([...withUser, replyMsg], tid, currentHand);
 
-    if (options?.autoSpeak && ttsSupported) {
+    if (shouldAutoSpeak && !usedStreamSpeaker) {
       setSpeakingId(replyMsg.id);
       speakText(replyMsg.text, () => {
         setSpeakingId((cur) => (cur === replyMsg!.id ? null : cur));
@@ -623,41 +803,119 @@ export function AssistantPage({
     );
   };
 
-  const handleVoiceButton = () => {
-    if (listening) {
-      stopVoiceInput();
-      setListening(false);
-      setVoicePartial("");
-      return;
-    }
+  const resetVoiceInput = () => {
+    setVoicePhase("idle");
+    setHoldMode(false);
+    setCancelArmed(false);
+    cancelArmedRef.current = false;
+  };
 
-    const started = startVoiceInput({
-      onStart: () => {
-        setListening(true);
-        setVoicePartial("正在倾听，请直接说出您的问题…");
+  const beginVoiceInput = (hold: boolean) => {
+    const started = startVoiceInput(
+      {
+        onStart: () => setVoicePhase("recording"),
+        onLevel: (rms) => {
+          voiceLevelRef.current = Math.min(1, rms * 5);
+        },
+        onTranscribing: () => setVoicePhase("transcribing"),
+        onResult: (finalText) => {
+          resetVoiceInput();
+          // 使用已预热缓存的同一云端暖声播报等待语，避免系统机械音与云端人声切换割裂
+          speakText("好的，您稍等。");
+          void appendAndQuery(finalText, { autoSpeak: true, voiceMode: true });
+        },
+        onError: (reason) => {
+          resetVoiceInput();
+          setVoiceToast(reason);
+          setVoicePhraseSheetOpen(true);
+        },
+        onNoSpeech: () => {
+          resetVoiceInput();
+          setVoiceToast("没有识别到您说的话哦");
+        },
+        onEnd: resetVoiceInput,
       },
-      onPartial: (text) => {
-        setVoicePartial(text);
-      },
-      onResult: (finalText) => {
-        setListening(false);
-        setVoicePartial("");
-        void appendAndQuery(finalText, { autoSpeak: true });
-      },
-      onError: (reason) => {
-        setListening(false);
-        setVoicePartial("");
-        setVoiceToast(reason);
-        setVoicePhraseSheetOpen(true);
-      },
-      onEnd: () => {
-        setListening(false);
-      },
-    });
+      { hold }
+    );
 
     if (!started) {
       setVoicePhraseSheetOpen(true);
+      return;
     }
+    setVoicePhase("opening");
+  };
+
+  const clearPressTimer = () => {
+    if (pressTimerRef.current !== null) {
+      window.clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = null;
+    }
+  };
+
+  // 长按进入“按住说话”：松手发送，上滑进入取消区；短按则是“点一下开始、再点一下结束”
+  const handleVoicePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (busy || voicePhase !== "idle") return;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // 个别宿主不支持指针捕获：松手事件仍落在按钮上
+    }
+    pointerStartYRef.current = event.clientY;
+    holdActiveRef.current = false;
+    pressTimerRef.current = window.setTimeout(() => {
+      pressTimerRef.current = null;
+      holdActiveRef.current = true;
+      setHoldMode(true);
+      beginVoiceInput(true);
+    }, LONG_PRESS_MS);
+  };
+
+  // 按住期间手指上滑超过阈值进入“取消区”（变红），移回则恢复
+  const handleVoicePointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!holdActiveRef.current || voicePhase !== "recording") return;
+    const armed = pointerStartYRef.current - event.clientY > CANCEL_SLIDE_PX;
+    if (armed !== cancelArmedRef.current) {
+      cancelArmedRef.current = armed;
+      setCancelArmed(armed);
+    }
+  };
+
+  const handleVoicePointerUp = () => {
+    if (holdActiveRef.current) {
+      holdActiveRef.current = false;
+      ignoreClickRef.current = true;
+      if (voicePhase === "recording") {
+        if (cancelArmedRef.current) {
+          cancelVoiceInput();
+          resetVoiceInput();
+        } else {
+          finishVoiceInput();
+        }
+      } else {
+        // 还在等权限弹窗时松手：转为点按模式继续
+        setHoldMode(false);
+      }
+      return;
+    }
+    clearPressTimer();
+  };
+
+  const handleVoiceButtonClick = () => {
+    if (ignoreClickRef.current) {
+      ignoreClickRef.current = false;
+      return;
+    }
+    if (voicePhase === "recording") {
+      finishVoiceInput();
+      return;
+    }
+    if (voicePhase === "opening") {
+      cancelVoiceInput();
+      resetVoiceInput();
+      return;
+    }
+    if (voicePhase === "transcribing") return;
+    beginVoiceInput(false);
   };
 
   const handleSaveAndTestServer = async () => {
@@ -732,7 +990,28 @@ export function AssistantPage({
             </div>
           </div>
 
-          <div className="p5a-hand-switch" role="tablist" aria-label="切换左手右手">
+          <div className="p5a-header-right">
+            {ttsSupported && (
+              <button
+                type="button"
+                className={`p5a-autospeak-btn ${autoSpeakEnabled ? "is-on" : ""}`}
+                aria-label={autoSpeakEnabled ? "关闭自动播报" : "开启自动播报"}
+                onClick={() => {
+                  const next = !autoSpeakEnabled;
+                  setAutoSpeakEnabled(next);
+                  if (!next) {
+                    streamSpeakerRef.current?.cancel();
+                    revealCleanupRef.current?.();
+                    stopSpeaking();
+                    setSpeakingId(null);
+                  }
+                }}
+              >
+                {autoSpeakEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
+              </button>
+            )}
+
+            <div className="p5a-hand-switch" role="tablist" aria-label="切换左手右手">
             <button
               type="button"
               role="tab"
@@ -751,6 +1030,7 @@ export function AssistantPage({
             >
               右手
             </button>
+            </div>
           </div>
         </div>
       </header>
@@ -927,45 +1207,105 @@ export function AssistantPage({
           );
         })}
 
-        {busy && (
+        {busy && streamingText ? (
           <div className="p5a-msg is-bot">
-            <div className="p5a-bubble is-thinking">
-              <Loader2 size={18} className="p5a-spin" />
-              <div>
-                <strong>AI 康复管家正在思考…</strong>
-                <span>
+            <div className="p5a-bubble">
+              <div className="p5a-bubble-bar">
+                <span className="p5a-source-tag">
                   {cloudOnline
-                    ? `已结合您的${handLabelZh(hand)}记录${userTurnCount > 1 ? `与前 ${userTurnCount} 轮上下文` : ""}生成建议`
-                    : "正在整理康复建议"}
+                    ? `云端智能体 · ${health.llmModel}`
+                    : "AI 康复管家"}
                 </span>
+                {speakingId ? (
+                  <button
+                    type="button"
+                    className="p5a-speak-btn is-speaking"
+                    onClick={() => {
+                      streamSpeakerRef.current?.cancel();
+                      stopSpeaking();
+                      setSpeakingId(null);
+                      revealCleanupRef.current?.();
+                    }}
+                  >
+                    <VolumeX size={15} />
+                    停止
+                  </button>
+                ) : (
+                  <span className="p5a-stream-pill">
+                    <Loader2 size={12} className="p5a-spin" />
+                    回复中
+                  </span>
+                )}
               </div>
+              <FormattedSpeechText text={`${streamingText} ▍`} />
             </div>
           </div>
+        ) : (
+          busy && (
+            <div className="p5a-msg is-bot">
+              <div className="p5a-bubble is-thinking">
+                <Loader2 size={18} className="p5a-spin" />
+                <div>
+                  <strong>AI 康复管家正在思考…</strong>
+                  <span>
+                    {cloudOnline
+                      ? `已结合您的${handLabelZh(hand)}记录${userTurnCount > 1 ? `与前 ${userTurnCount} 轮上下文` : ""}生成建议`
+                      : "正在整理康复建议"}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )
         )}
 
         <div ref={bottomRef} />
       </div>
 
-      {/* 语音识别字幕 / 轻量提示条 */}
-      {(listening || voiceToast) && (
-        <div
-          className={`p5a-voice-banner ${listening ? "is-listening" : ""}`}
-          role="status"
-        >
-          {listening ? voicePartial || "正在倾听，请直接说出您的问题…" : voiceToast}
+      {/* 语音提示条：只在出错或没有识别到说话时显示文字 */}
+      {voiceToast && (
+        <div className="p5a-voice-banner" role="status">
+          {voiceToast}
         </div>
       )}
 
-      {/* 底部输入栏：默认「语音优先」大按钮，一键切键盘 */}
+      {/* 录音舞台：底部光晕 + 横条声纹 + 一行提示，仅在录音与识别期间出现 */}
+      {voicePhase !== "idle" && (
+        <VoiceWaveStage
+          mode={
+            cancelArmed
+              ? "cancel"
+              : voicePhase === "transcribing"
+                ? "processing"
+                : voicePhase === "opening"
+                  ? "opening"
+                  : "listening"
+          }
+          hint={
+            voicePhase === "opening"
+              ? "正在开启麦克风…"
+              : voicePhase === "transcribing"
+                ? "正在识别…"
+                : holdMode
+                  ? cancelArmed
+                    ? "松开取消"
+                    : "松手发送，上滑取消"
+                  : "说完自动结束，或点一下结束"
+          }
+          levelRef={voiceLevelRef}
+        />
+      )}
+
+      {/* 底部输入栏：默认「语音优先」大按钮（点一下启停，或按住说话），一键切键盘 */}
       {composerMode === "voice" ? (
         <div className="p5a-composer is-voice-first">
           <button
             type="button"
             className="p5a-mode-toggle"
             aria-label="切换为打字输入"
+            disabled={busy || voicePhase === "transcribing"}
             onClick={() => {
-              stopVoiceInput();
-              setListening(false);
+              cancelVoiceInput();
+              resetVoiceInput();
               setComposerMode("text");
             }}
           >
@@ -974,13 +1314,34 @@ export function AssistantPage({
 
           <button
             type="button"
-            className={`p5a-voice-main ${listening ? "is-listening" : ""}`}
-            disabled={busy}
-            onClick={handleVoiceButton}
+            className={`p5a-voice-main ${cancelArmed ? "is-cancel" : listening ? "is-listening" : ""} ${voicePhase === "transcribing" ? "is-transcribing" : ""}`}
+            disabled={busy || voicePhase === "transcribing"}
+            onPointerDown={handleVoicePointerDown}
+            onPointerMove={handleVoicePointerMove}
+            onPointerUp={handleVoicePointerUp}
+            onPointerCancel={handleVoicePointerUp}
+            onContextMenu={(event) => event.preventDefault()}
+            onClick={handleVoiceButtonClick}
           >
-            {listening ? <Square size={18} /> : <Mic size={20} />}
+            {voicePhase === "transcribing" ? (
+              <Loader2 size={18} className="p5a-spin" />
+            ) : listening ? (
+              <Square size={18} />
+            ) : (
+              <Mic size={20} />
+            )}
             <span>
-              {listening ? "正在听您说…点此结束" : "点一下，直接说问题"}
+              {voicePhase === "opening"
+                ? "正在开启麦克风…"
+                : voicePhase === "recording"
+                  ? holdMode
+                    ? cancelArmed
+                      ? "松开取消录音"
+                      : "松开发送"
+                    : "点一下结束"
+                  : voicePhase === "transcribing"
+                    ? "正在识别…"
+                    : "点一下，或按住说话"}
             </span>
           </button>
 
@@ -1240,6 +1601,14 @@ export function AssistantPage({
                 ? `服务器：${health.serverUrl}`
                 : "无需联网也可完整训练；配置电脑后端地址后即可启用云端 RAG 智能体"}
             </span>
+            {health.reachable && (
+              <span>
+                语音：
+                {health.voiceConfigured
+                  ? `云端拟人语音已接入（${health.voiceTtsVoice ?? ""}）`
+                  : "服务器未配置语音 Key，使用系统语音"}
+              </span>
+            )}
           </div>
 
           <label className="p5a-cloud-field">
@@ -1248,7 +1617,7 @@ export function AssistantPage({
               type="url"
               value={serverUrlInput}
               onChange={(e) => setServerUrlInput(e.target.value)}
-              placeholder="http://127.0.0.1:8000"
+              placeholder={DEFAULT_SERVER_URL}
             />
           </label>
 
@@ -1257,7 +1626,13 @@ export function AssistantPage({
               type="button"
               onClick={() => setServerUrlInput(DEFAULT_SERVER_URL)}
             >
-              USB 直连 (127.0.0.1:8000)
+              默认云服务器 (134.175.40.66/handrehab)
+            </button>
+            <button
+              type="button"
+              onClick={() => setServerUrlInput(USB_DEBUG_SERVER_URL)}
+            >
+              USB 本地调试 (127.0.0.1:8000)
             </button>
             <button
               type="button"
@@ -1294,8 +1669,9 @@ export function AssistantPage({
           {syncFeedback && <p className="p5a-cloud-feedback">{syncFeedback}</p>}
 
           <p className="sheet-note">
-            说明：插数据线联调时在电脑执行 <code>adb reverse tcp:8000 tcp:8000</code>{" "}
-            即可通过 127.0.0.1:8000 免 WiFi 直连。所有建议仅供居家康复参考，不构成医疗诊断。
+            说明：新安装默认直连云服务器，4G/5G 或任意 WiFi
+            下开箱即连。插数据线联调时在电脑执行 <code>adb reverse tcp:8000 tcp:8000</code>{" "}
+            并选择「USB 本地调试」即可免 WiFi 直连。所有建议仅供居家康复参考，不构成医疗诊断。
           </p>
         </div>
       </BottomSheet>

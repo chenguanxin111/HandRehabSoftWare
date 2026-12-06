@@ -31,7 +31,8 @@ handrehab2027/
 │   │   ├── M1-foundation-and-3d-twin.md
 │   │   ├── M2-mobile-offline-vision-twin.md
 │   │   ├── M3-mobile-games-eval-archive.md
-│   │   └── M4-backend-server-dual-sync-agent.md
+│   │   ├── M4-backend-server-dual-sync-agent.md
+│   │   └── M5-voice-companion-and-cloud-binding.md
 │   ├── report/                            # 阶段实现报告与实测截图
 │   └── reviews/
 │       └── README.md                      # 审阅流程与标准清单（后续生成 M*-review.md）
@@ -80,4 +81,5 @@ handrehab2027/
 | **M1** | Monorepo 骨架、Protocol Schema、W3C 15-DOF 3D 蒙皮手模与运动学引擎、基础后端骨架 | [M1-foundation-and-3d-twin.md](./plans/M1-foundation-and-3d-twin.md) | 已完成（暂免审阅） | 详见 [M1实现报告](./report/M1-implementation-report.md) |
 | **M2** | **手机纯单机视觉与数字孪生核心**：Android 后置视觉采集 + WebView 离线托管 + P01 首页 + P02 数字孪生实时姿态与训练（五指伸展、拇指对指捏合），零后端零外网 | [M2-mobile-offline-vision-twin.md](./plans/M2-mobile-offline-vision-twin.md) | **已完成核心交付（已装真机待现场终验）**（3D 刚性解剖驱动/共面捏合/防穿模、低延迟桥接、2D 对指放宽、五指伸展计次、P01 SVG 重绘与 P02 布局修复均已通过单测与真机构建） | 详见 [M2 实现与真机验收报告](./report/M2-implementation-report.md)（历史过程见 [M2 阶段性状态报告](./report/M2-status-report.md)） |
 | **M3** | **离线游戏闭环、端侧五维结算与本地档案**：P03 抓取苹果游戏 + 端侧 TS 五维评估 + P04 结算报告 + P06 本地档案与 3D 回放 + P05a/P05b 离线基础版界面 | [M3-mobile-games-eval-archive.md](./plans/M3-mobile-games-eval-archive.md) | **已完成纯单机闭环交付（已装真机）**（P03 2D 运动学小手抓苹果、端侧五维评估、P04 雷达结算、P06 本地档案与 IndexedDB 3D 回放、P05a/P05b 离线方案采纳均已通过单测与真机构建） | 详见 [M3 实现与真机验证报告](./report/M3-implementation-report.md) |
-| **M4** | **独立后端服务器、双端直连与云侧 RAG 智能体**：后端服务化部署（手机与电脑直连）、云端档案同步与大屏镜像、RAG + 可配置 OpenAI 接口（LongCat-2.5 / DeepSeek）、匿名与性能审计 | [M4-backend-server-dual-sync-agent.md](./plans/M4-backend-server-dual-sync-agent.md) | 待开发 | 待 M4 完成后生成 |
+| **M4** | **独立后端服务器、双端直连与云侧 RAG 智能体**：后端服务化部署（手机与电脑直连）、云端档案同步与大屏镜像、RAG + 可配置 OpenAI 接口（LongCat-2.5 / DeepSeek）、匿名与性能审计 | [M4-backend-server-dual-sync-agent.md](./plans/M4-backend-server-dual-sync-agent.md) | **核心能力与云端部署已完成**（16 篇知识库 RAG、LongCat-2.5/DeepSeek 兼容接口、P05a/P05b 适老化重构均已实现，独立后端通过 Nginx 反代上线于 `http://134.175.40.66/handrehab`，内部绑定 `127.0.0.1:8090` 完全隔离） | 详见 [M4 交接与语音规划](./report/M4-handoff-cloud-agent-and-voice-plan.md) 与 [部署文档](./report/M4-server-deployment-guide.md) |
+| **M5** | **云服务器 IP 绑定、全品牌语音底座与 P02 实时 AI 语音陪伴**：默认直连 `134.175.40.66/handrehab`、Android `AudioRecord` + 百炼 ASR/TTS + OPPO 兼容兜底、P02 实时动作教练与半双工语音互动 | [M5-voice-companion-and-cloud-binding.md](./plans/M5-voice-companion-and-cloud-binding.md) | **下一步待开发** | 待 M5 完成后生成 |

@@ -64,6 +64,10 @@ def health_check() -> HealthResponse:
         llmProvider=cfg.llm_provider,
         llmModel=cfg.llm_model,
         llmConfigured=cfg.llm_configured,
+        voiceConfigured=cfg.voice_configured,
+        voiceAsrModel=cfg.voice_asr_model,
+        voiceTtsModel=cfg.voice_tts_model,
+        voiceTtsVoice=cfg.voice_tts_voice,
         version=cfg.app_version,
     )
 

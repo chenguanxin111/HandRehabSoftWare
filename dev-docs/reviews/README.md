@@ -11,7 +11,8 @@
 | **M1** | [M1-foundation-and-3d-twin.md](../plans/M1-foundation-and-3d-twin.md) | 见 [M1实现报告](../report/M1-implementation-report.md) | 已完成（用户确认暂免审阅） | - |
 | **M2** | [M2-mobile-offline-vision-twin.md](../plans/M2-mobile-offline-vision-twin.md) | `M2-review.md`（待生成） | 待审阅 | - |
 | **M3** | [M3-mobile-games-eval-archive.md](../plans/M3-mobile-games-eval-archive.md) | `M3-review.md`（待生成） | 待审阅 | - |
-| **M4** | [M4-backend-server-dual-sync-agent.md](../plans/M4-backend-server-dual-sync-agent.md) | `M4-review.md`（待生成） | 待审阅 | - |
+| **M4** | [M4-backend-server-dual-sync-agent.md](../plans/M4-backend-server-dual-sync-agent.md) | `M4-review.md`（待生成） | 已完成核心交付与云端部署 | - |
+| **M5** | [M5-voice-companion-and-cloud-binding.md](../plans/M5-voice-companion-and-cloud-binding.md) | `M5-review.md`（待生成） | 待审阅 | - |
 
 ---
 
@@ -49,6 +50,8 @@
 - [ ] （M2）是否使用 `worldLandmarks` 计算 3D 向量角？是否修复了 YUV->JPEG 压缩瓶颈与重复初始化？后置是否默认且仅前置做镜像？
 - [ ] （M3）端侧 TS 五维生物力学评估是否完全基于真实时序帧确定性计算并输出可解释 `evidence[]`？
 - [ ] （M4）LLM 调用是否采用可配置 OpenAI 标准接口（支持 `LongCat-2.5` / `DeepSeek` 切换）且具备安全护栏与离线规则兜底？
+- [ ] （M5）语音底座是否采用通用 `AudioRecord` + 云端 ASR/TTS + OPPO ColorOS `<queries>` TTS 兼容兜底，且 P02 语音互动具备严格半双工防回声与端侧瞬时安全指令？
+- [ ] （M5）云服务器更新是否严格隔离在 `/opt/handrehab` 与 `127.0.0.1:8090`（经 Nginx `/handrehab/` 转发），未影响同机其他既有服务与路由？
 
 ### 3.5 性能、延迟与资源安全
 - [ ] CameraX `ImageProxy`、WebSocket 连接、SQLite/IndexedDB 会话、Three.js 几何体与材质是否在组件卸载时正确释放？
