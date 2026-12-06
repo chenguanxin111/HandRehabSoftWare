@@ -60,6 +60,29 @@ class Settings:
             return candidate
         return (BACKEND_ROOT / candidate).resolve()
 
+    @property
+    def knowledge_dir(self) -> Path:
+        """Directory containing structured JSON rehabilitation knowledge files."""
+        return (BACKEND_ROOT / "knowledge").resolve()
+
+    @property
+    def llm_configured(self) -> bool:
+        """True when OpenAI-compatible mode is active with a non-placeholder key."""
+        if self.llm_mode.strip().lower() != "openai_compat":
+            return False
+        key = self.llm_api_key.strip()
+        if not key:
+            return False
+        lowered = key.lower()
+        if lowered.startswith("your_") or lowered in {
+            "changeme",
+            "placeholder",
+            "sk-placeholder",
+            "xxx",
+        }:
+            return False
+        return True
+
 
 def load_settings() -> Settings:
     """Construct Settings snapshot from current process environment."""

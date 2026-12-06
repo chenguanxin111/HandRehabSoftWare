@@ -18,9 +18,12 @@ HandSourceLiteral = Literal[
     "mock_glove",
 ]
 HandednessLiteral = Literal["left", "right", "unknown"]
+TrainingHandLiteral = Literal["left", "right"]
 FingerStatusLiteral = Literal["green", "yellow", "red"]
 TaskModeLiteral = Literal[
     "baseline_rom",
+    "twin_extension",
+    "twin_pinch",
     "game_orchard",
     "game_pinch",
     "free_twin",
@@ -177,13 +180,35 @@ class EvidenceItem(BaseModel):
 
 
 class UserFeedback(BaseModel):
-    """User-submitted post-session fatigue and mood calibration input."""
+    """User-submitted post-session fatigue and mood calibration input (0 = skipped)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    fatigue: int = Field(..., ge=1, le=5)
+    fatigue: int = Field(default=0, ge=0, le=5)
     mood: str = "calm"
     note: str = ""
+
+
+class ClinicalRef(BaseModel):
+    """Non-diagnostic kinematic heuristic mapping for home trend reference."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    brunnstromStage: str = Field(..., min_length=1, max_length=16)
+    fmaUeEstimate: int = Field(..., ge=0, le=66)
+    fmaUeMax: int = Field(default=66, ge=1, le=66)
+
+
+class PlanSummary(BaseModel):
+    """Compact plan overview rendered on P01 Home & P05b Plan Detail."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=1)
+    cycles: int = Field(..., ge=1, le=10)
+    gamesIncluded: list[str] = Field(default_factory=list)
+    durationMin: int = Field(..., ge=3, le=60)
+    intensityLabel: str = Field(..., min_length=1)
 
 
 class DataHonesty(BaseModel):
@@ -222,9 +247,12 @@ class FiveDimAssessment(BaseModel):
     fingerStatus: list[FingerStatusLiteral] = Field(
         ..., min_length=5, max_length=5
     )
+    weakestFinger: int | None = Field(default=None, ge=-1, le=4)
+    clinicalRef: ClinicalRef | None = None
     evidence: list[EvidenceItem]
     userFeedback: UserFeedback
     dataHonesty: DataHonesty
+    syncStatus: Literal["local_only", "synced"] | None = None
 
 
 class KnowledgeCitation(BaseModel):
@@ -243,18 +271,21 @@ class RehabPrescription(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     prescriptionId: str = Field(..., min_length=1, max_length=128)
+    handedness: TrainingHandLiteral | None = None
     targetMode: TaskModeLiteral
     focusFingers: list[int] = Field(..., min_length=1, max_length=5)
     targetFlexionDeg: float = Field(..., ge=15.0, le=95.0)
     holdMs: int = Field(..., ge=200, le=5000)
     difficulty: int = Field(..., ge=1, le=5)
-    durationSec: int = Field(..., ge=20, le=600)
+    durationSec: int = Field(..., ge=20, le=1800)
+    planSummary: PlanSummary | None = None
     rationale: str = Field(..., min_length=1)
     knowledgeCitations: list[KnowledgeCitation]
     encouragement: str = Field(..., min_length=1)
     safetyNotice: str = Field(..., min_length=1)
     generatedBy: str = Field(..., min_length=1)
     userConfirmed: bool = False
+    adoptedAt: int | None = None
 
     @field_validator("focusFingers")
     @classmethod
@@ -274,6 +305,9 @@ class HealthResponse(BaseModel):
 
     status: Literal["ok"] = "ok"
     llmMode: str
+    llmProvider: str = "longcat"
+    llmModel: str = "LongCat-2.5"
+    llmConfigured: bool = False
     version: str
 
 
@@ -291,6 +325,7 @@ class CreateSessionRequest(BaseModel):
 
     userId: str = Field(default="default_user", min_length=1, max_length=64)
     mode: TaskModeLiteral = "free_twin"
+    handedness: TrainingHandLiteral = "right"
     prescriptionId: str | None = None
     source: HandSourceLiteral = "vision_rear"
     roomId: str | None = None
@@ -308,11 +343,158 @@ class SessionSummary(BaseModel):
     sessionId: str
     userId: str
     mode: str
+    handedness: TrainingHandLiteral = "right"
     prescriptionId: str | None
     source: str
     status: str
     createdAt: int
     frameCount: int
+    completedReps: int = 0
+    targetReps: int = 0
+    overallScore: float | None = None
+    assessment: FiveDimAssessment | None = None
+
+
+class SyncSessionItem(BaseModel):
+    """One offline training/assessment session uploaded via POST /api/sessions/sync."""
+
+    sessionId: str = Field(..., min_length=1, max_length=128)
+    userId: str = Field(default="default_user", min_length=1, max_length=64)
+    mode: TaskModeLiteral
+    handedness: TrainingHandLiteral = "right"
+    createdAt: int = Field(..., ge=0)
+    completedReps: int = Field(default=0, ge=0)
+    targetReps: int = Field(default=0, ge=0)
+    assessment: FiveDimAssessment | None = None
+    frames: list[HandStateFrame] = Field(default_factory=list)
+
+
+class SyncSessionsRequest(BaseModel):
+    """Batch offline-to-cloud sync request payload."""
+
+    userId: str = Field(default="default_user", min_length=1, max_length=64)
+    sessions: list[SyncSessionItem] = Field(..., min_length=1, max_length=100)
+
+
+class SyncedSessionResult(BaseModel):
+    """Per-session outcome returned by POST /api/sessions/sync."""
+
+    sessionId: str
+    status: Literal["created", "updated", "already_synced"]
+    frameCount: int
+    reEvaluated: bool = False
+    overallScore: float | None = None
+
+
+class SyncSessionsResponse(BaseModel):
+    """Batch sync summary."""
+
+    syncedCount: int
+    results: list[SyncedSessionResult]
+
+
+class BaselineUpsertRequest(BaseModel):
+    """Request body for POST /api/baseline."""
+
+    userId: str = Field(default="default_user", min_length=1, max_length=64)
+    handedness: TrainingHandLiteral = "right"
+    fingerRom: list[float] = Field(..., min_length=5, max_length=5)
+    fingerMinExtension: list[float] = Field(
+        default_factory=lambda: [0.0, 0.0, 0.0, 0.0, 0.0],
+        min_length=5,
+        max_length=5,
+    )
+    source: HandSourceLiteral = "vision_rear"
+    capturedAt: int | None = None
+
+
+class BaselineRecord(BaseModel):
+    """Persisted per-hand baseline ROM record."""
+
+    userId: str
+    handedness: TrainingHandLiteral
+    fingerRom: list[float] = Field(..., min_length=5, max_length=5)
+    fingerMinExtension: list[float] = Field(..., min_length=5, max_length=5)
+    source: str
+    createdAt: int
+
+
+class AgentPrescribeRequest(BaseModel):
+    """Request body for POST /api/agent/prescribe."""
+
+    userId: str = Field(default="default_user", min_length=1, max_length=64)
+    handedness: TrainingHandLiteral = "right"
+    latestAssessment: FiveDimAssessment | None = None
+    fingerRom: list[float] | None = Field(default=None, min_length=5, max_length=5)
+    fatigue: int = Field(default=0, ge=0, le=5)
+    difficultyOverride: Literal[1, 2, 3] | None = None
+    userNote: str = Field(default="", max_length=500)
+
+
+class AgentConfirmRequest(BaseModel):
+    """Request body for POST /api/agent/confirm."""
+
+    userId: str = Field(default="default_user", min_length=1, max_length=64)
+    handedness: TrainingHandLiteral = "right"
+    prescription: RehabPrescription
+
+
+class AgentConfirmResponse(BaseModel):
+    """Response body for POST /api/agent/confirm."""
+
+    confirmed: bool = True
+    prescriptionId: str
+    handedness: TrainingHandLiteral
+    adoptedAt: int
+
+
+class AgentChatTurn(BaseModel):
+    """One prior conversation turn for multi-turn context."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=2000)
+
+
+class AgentChatRequest(BaseModel):
+    """Request body for POST /api/agent/chat."""
+
+    userId: str = Field(default="default_user", min_length=1, max_length=64)
+    handedness: TrainingHandLiteral = "right"
+    message: str = Field(..., min_length=1, max_length=1000)
+    history: list[AgentChatTurn] = Field(default_factory=list, max_length=12)
+    latestAssessment: FiveDimAssessment | None = None
+    fatigue: int = Field(default=0, ge=0, le=5)
+
+
+class AgentGuideCard(BaseModel):
+    """Structured knowledge guide card (e.g., morning stiffness warm soak)."""
+
+    title: str
+    subtitle: str
+    bullets: list[str]
+    docId: str
+
+
+class AgentChatResponse(BaseModel):
+    """Structured response for POST /api/agent/chat."""
+
+    reply: str
+    generatedBy: Literal["llm_rag", "offline_rules"]
+    model: str | None = None
+    citations: list[KnowledgeCitation] = Field(default_factory=list)
+    prescriptionCard: RehabPrescription | None = None
+    guideCard: AgentGuideCard | None = None
+    safetyTriggered: bool = False
+
+
+class AgentStatusResponse(BaseModel):
+    """Runtime status of the cloud agent (never leaks API keys)."""
+
+    llmMode: str
+    llmProvider: str
+    llmModel: str
+    llmConfigured: bool
+    knowledgeDocCount: int
 
 
 class ReplayEvent(BaseModel):

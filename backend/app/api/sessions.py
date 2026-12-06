@@ -1,10 +1,11 @@
-"""Training session creation, listing, and recorded frame replay endpoints."""
+"""Training session creation, offline batch sync, listing, deletion, and replay."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
 
 from app.db import db
+from app.evaluator.five_dim import evaluate_five_dim
 from app.models.schemas import (
     CreateSessionRequest,
     CreateSessionResponse,
@@ -12,6 +13,10 @@ from app.models.schemas import (
     ReplayEvent,
     ReplayResponse,
     SessionSummary,
+    SyncedSessionResult,
+    SyncSessionsRequest,
+    SyncSessionsResponse,
+    TrainingHandLiteral,
 )
 from app.ws.room_hub import room_hub
 
@@ -26,20 +31,110 @@ def create_session(payload: CreateSessionRequest) -> CreateSessionResponse:
         mode=payload.mode,
         source=payload.source,
         prescription_id=payload.prescriptionId,
+        handedness=payload.handedness,
     )
     if payload.roomId:
         room_hub.bind_session(payload.roomId, session_id)
     return CreateSessionResponse(sessionId=session_id)
 
 
+@router.post("/sync", response_model=SyncSessionsResponse)
+def sync_sessions(payload: SyncSessionsRequest) -> SyncSessionsResponse:
+    """Idempotently sync offline mobile training sessions & frames to cloud SQLite.
+
+    If a session arrives with frames but without an assessment (or needs server
+    verification), runs the deterministic Python 5-dimensional evaluator.
+    Baseline sessions (`mode == 'baseline_rom'`) also refresh the per-hand baseline.
+    """
+    results: list[SyncedSessionResult] = []
+    for item in payload.sessions:
+        uid = item.userId or payload.userId
+        assessment = item.assessment
+        re_evaluated = False
+
+        if assessment is None and item.frames:
+            baseline = db.get_latest_baseline(uid, item.handedness)
+            assessment = evaluate_five_dim(
+                session_id=item.sessionId,
+                mode=item.mode,
+                frames=item.frames,
+                completed_reps=item.completedReps,
+                target_reps=item.targetReps,
+                baseline_rom=baseline["fingerRom"] if baseline else None,
+            )
+            re_evaluated = True
+        elif assessment is not None:
+            assessment = assessment.model_copy(update={"syncStatus": "synced"})
+
+        source = (
+            item.frames[0].source
+            if item.frames
+            else (
+                assessment.dataHonesty.sourcesUsed[0]
+                if assessment and assessment.dataHonesty.sourcesUsed
+                else "vision_rear"
+            )
+        )
+        frames_dicts = [f.model_dump() for f in item.frames]
+        assessment_dict = assessment.model_dump() if assessment is not None else None
+
+        status, frame_count = db.upsert_synced_session(
+            session_id=item.sessionId,
+            user_id=uid,
+            mode=item.mode,
+            handedness=item.handedness,
+            source=source,
+            created_at=item.createdAt,
+            completed_reps=item.completedReps,
+            target_reps=item.targetReps,
+            assessment_dict=assessment_dict,
+            frames=frames_dicts,
+        )
+
+        # Keep per-hand baseline table in sync when a baseline_rom assessment lands
+        if item.mode == "baseline_rom" and assessment is not None:
+            db.save_baseline(
+                user_id=uid,
+                handedness=item.handedness,
+                finger_rom=list(assessment.fingerRom),
+                finger_min_extension=[0.0, 0.0, 0.0, 0.0, 0.0],
+                source=source,
+                created_at=item.createdAt,
+            )
+
+        results.append(
+            SyncedSessionResult(
+                sessionId=item.sessionId,
+                status=status,  # type: ignore[arg-type]
+                frameCount=frame_count,
+                reEvaluated=re_evaluated,
+                overallScore=assessment.overall if assessment else None,
+            )
+        )
+
+    return SyncSessionsResponse(syncedCount=len(results), results=results)
+
+
 @router.get("", response_model=list[SessionSummary])
 def list_sessions(
     userId: str | None = Query(default=None),
+    handedness: TrainingHandLiteral | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=200),
 ) -> list[SessionSummary]:
-    """List recent training sessions ordered newest first."""
-    rows = db.list_sessions(user_id=userId, limit=limit)
+    """List recent training sessions ordered newest first with optional hand filter."""
+    rows = db.list_sessions(user_id=userId, handedness=handedness, limit=limit)
     return [SessionSummary.model_validate(row) for row in rows]
+
+
+@router.delete("/{session_id}")
+def delete_session(session_id: str) -> dict[str, object]:
+    """Delete a persisted training session and its frames."""
+    deleted = db.delete_session(session_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=404, detail=f"Session '{session_id}' not found"
+        )
+    return {"deleted": True, "sessionId": session_id}
 
 
 @router.get("/{session_id}/replay", response_model=ReplayResponse)

@@ -1,4 +1,4 @@
-"""FastAPI entry point for HandRehab2027 central backend hub."""
+"""FastAPI entry point for HandRehab2027 central backend hub & cloud agent."""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ from typing import AsyncIterator
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.agent import router as agent_router
+from app.api.baseline import router as baseline_router
 from app.api.pairing import router as pairing_router
 from app.api.sessions import router as sessions_router
-from app.config import settings
+from app.config import load_settings, settings
 from app.db import db
 from app.models.schemas import HealthResponse
 from app.ws.room_hub import room_hub
@@ -25,7 +27,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="HandRehab2027 Backend Hub",
+    title="HandRehab2027 Backend Hub & Cloud Agent",
     version=settings.app_version,
     lifespan=lifespan,
 )
@@ -38,17 +40,31 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def add_private_network_header(request, call_next):
+    """Allow Android WebView HTTPS virtual origin to reach local USB/LAN HTTP backend (PNA)."""
+    response = await call_next(request)
+    response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
+
 app.include_router(pairing_router)
 app.include_router(sessions_router)
+app.include_router(baseline_router)
+app.include_router(agent_router)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 def health_check() -> HealthResponse:
-    """Service liveness and LLM mode status."""
+    """Service liveness and cloud LLM configuration status (never leaks API key)."""
+    cfg = load_settings()
     return HealthResponse(
         status="ok",
-        llmMode=settings.llm_mode,
-        version=settings.app_version,
+        llmMode=cfg.llm_mode,
+        llmProvider=cfg.llm_provider,
+        llmModel=cfg.llm_model,
+        llmConfigured=cfg.llm_configured,
+        version=cfg.app_version,
     )
 
 
