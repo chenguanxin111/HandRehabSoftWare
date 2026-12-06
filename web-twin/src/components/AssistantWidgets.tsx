@@ -82,9 +82,9 @@ const STATUS_PALETTE: Record<
 };
 
 const STATUS_LABEL: Record<FingerStatus | "none", string> = {
-  red: "偏弱",
-  yellow: "略弱",
-  green: "正常",
+  red: "明显受限",
+  yellow: "有待加强",
+  green: "状态良好",
   none: "待评估",
 };
 
@@ -108,6 +108,13 @@ export function InteractiveHandModel({
   const isRight = hand === "right";
   const handZh = handLabelZh(hand);
   const hasData = fingers.some((f) => f.status !== "none");
+  const withData = fingers.filter((f) => f.romDeg !== null);
+  const weakest = withData.length
+    ? withData.reduce((a, b) => ((b.romDeg ?? 0) < (a.romDeg ?? 0) ? b : a))
+    : null;
+  const best = withData.length
+    ? withData.reduce((a, b) => ((b.romDeg ?? 0) > (a.romDeg ?? 0) ? b : a))
+    : null;
 
   return (
     <section
@@ -118,7 +125,7 @@ export function InteractiveHandModel({
         <div className="p5a-hand-title">
           <strong>{handZh} · 手指活动度</strong>
           <span className="p5a-rom-sub">
-            数值 = 手指能伸展的角度，越大越灵活（健康参考约 80–90°）
+            数值 = 手指能伸展的角度，越大越灵活；条形上的虚线为健康参考线（80°）
           </span>
         </div>
         {!hasData && onGoAssess && (
@@ -206,11 +213,11 @@ export function InteractiveHandModel({
           </span>
           <span>
             <i className="p5a-dot is-yellow" />
-            略弱
+            有待加强
           </span>
           <span>
             <i className="p5a-dot is-red" />
-            偏弱
+            明显受限
           </span>
           <span className="p5a-hand-tip">点手指可直接提问</span>
         </div>
@@ -235,6 +242,7 @@ export function InteractiveHandModel({
               <span className="p5a-rom-name">{f.name}</span>
               <span className="p5a-rom-track">
                 <i className={`is-${f.status}`} style={{ width: `${pct}%` }} />
+                <span className="p5a-rom-ref" aria-hidden="true" />
               </span>
               <span className="p5a-rom-val">
                 {f.romDeg !== null ? `${Math.round(f.romDeg)}°` : "—"}
@@ -243,6 +251,23 @@ export function InteractiveHandModel({
           );
         })}
       </div>
+
+      {hasData && weakest && (
+        <div className="p5a-rom-insight">
+          <p>
+            <b>{weakest.name}</b>伸展能力偏低（{Math.round(weakest.romDeg ?? 0)}°），
+            建议优先做轻柔的{weakest.name}打开训练，循序渐进、以不痛为准。
+          </p>
+          {best && (best.romDeg ?? 0) >= 72 && best.index !== weakest.index && (
+            <p className="is-positive">
+              <b>{best.name}</b>已达到 {Math.round(best.romDeg ?? 0)}°，接近健康水平，很棒，继续保持！
+            </p>
+          )}
+        </div>
+      )}
+      <p className="p5a-rom-safety">
+        <span aria-hidden="true">⚠</span> 如出现刺痛或麻木，请立即停止，不要硬撑。
+      </p>
     </section>
   );
 }

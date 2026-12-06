@@ -285,3 +285,58 @@
   width: 100%;
   align-self: stretch;
 }
+
+/* 健康参考虚线 + 解读 + 安全提示 */
+.p5a-rom-track {
+  position: relative;
+}
+.p5a-rom-ref {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  left: 88.9%; /* 80° / 90° */
+  width: 0;
+  border-left: 2px dashed var(--ui-disabled);
+  opacity: 0.8;
+}
+.p5a-rom-name {
+  font-size: 14px;
+}
+.p5a-rom-val {
+  font-size: 14px;
+}
+.p5a-rom-insight {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--ui-r-md);
+  background: var(--ui-brand-50);
+  border: 1px solid #dbe6ff;
+}
+.p5a-rom-insight p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ui-ink-2);
+}
+.p5a-rom-insight b {
+  color: var(--ui-brand);
+  font-weight: 600;
+}
+.p5a-rom-insight p.is-positive {
+  color: #047857;
+}
+.p5a-rom-insight p.is-positive b {
+  color: #047857;
+}
+.p5a-rom-safety {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #b45309;
+}

@@ -1344,7 +1344,7 @@ export function AssistantPage({
                     : "点一下结束"
                   : voicePhase === "transcribing"
                     ? "正在识别…"
-                    : "点一下，或按住说话"}
+                    : "点一下开始说话"}
             </span>
           </button>
 
