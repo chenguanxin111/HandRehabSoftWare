@@ -340,3 +340,75 @@
   font-weight: 500;
   color: #b45309;
 }
+
+/* 本次感受 3 选项 */
+.p5a-feel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+.p5a-feel-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.p5a-feel-btn:active {
+  background: var(--ui-subtle);
+}
+.p5a-feel-emoji {
+  font-size: 22px;
+  width: 34px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.p5a-feel-btn strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+.p5a-feel-btn small {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ui-muted);
+  margin-top: 2px;
+}
+.p5a-feel-btn.is-pain {
+  border-color: #fecdd3;
+  background: var(--ui-danger-bg);
+}
+.p5a-feel-btn.is-pain strong {
+  color: #b91c1c;
+}
+
+/* 手指专属小训练弹层 */
+.p5a-finger-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.p5a-finger-meta {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ui-muted);
+}
+.p5a-finger-steps {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--ui-ink-2);
+  line-height: 1.5;
+}

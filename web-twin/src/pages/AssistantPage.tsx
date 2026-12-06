@@ -252,6 +252,9 @@ export function AssistantPage({
 
   // 弹窗：难度快捷调节 & 云端连接设置
   const [difficultySheetOpen, setDifficultySheetOpen] = useState(false);
+  const [feelSheetOpen, setFeelSheetOpen] = useState(false);
+  const [fingerSheet, setFingerSheet] = useState<FingerTileItem | null>(null);
+  const [feelToast, setFeelToast] = useState<string | null>(null);
   const [cloudSheetOpen, setCloudSheetOpen] = useState(false);
   const [serverUrlInput, setServerUrlInput] = useState(() => loadServerUrl());
   const [health, setHealth] = useState<BackendHealthStatus>({
@@ -713,16 +716,21 @@ export function AssistantPage({
     }
   };
 
-  // 点击手部模型上的某一根手指
+  // 点击手部模型上的某一根手指 → 打开"专属小训练"弹层
   const handleSelectFinger = (finger: FingerTileItem) => {
+    setFingerSheet(finger);
+  };
+
+  const askFingerViaAi = (finger: FingerTileItem) => {
+    setFingerSheet(null);
     const handZh = handLabelZh(hand);
     const degLabel =
       finger.romDeg !== null ? `（约 ${Math.round(finger.romDeg)}°）` : "";
     const statusHint =
       finger.status === "red"
-        ? "明显偏弱"
+        ? "明显受限"
         : finger.status === "yellow"
-          ? "略偏弱"
+          ? "有待加强"
           : "日常养护";
     const prompt = `我的${handZh}${finger.name}${degLabel}${statusHint}，怎么温和安全地练习？`;
     void appendAndQuery(prompt, {
@@ -744,6 +752,27 @@ export function AssistantPage({
       `今天${handZh}感觉有点累、微微发酸，帮我调整为最轻柔安全的方案`,
       { fatigue: 4 }
     );
+  };
+
+  // 本次训练感受 → 联动训练强度
+  const handleFeelOption = (level: "none" | "mild" | "pain") => {
+    setFeelSheetOpen(false);
+    const flash = (t: string) => {
+      setFeelToast(t);
+      window.setTimeout(() => setFeelToast(null), 2200);
+    };
+    if (level === "none") {
+      flash("已记录：无明显不适，保持当前强度");
+    } else if (level === "mild") {
+      flash("已记录轻微酸胀，自动调为【轻柔档】");
+      void handleChooseDifficulty(1);
+    } else {
+      flash("已停止加量，先休息，避免硬撑");
+      void appendAndQuery(
+        "我训练时感到疼痛，请立刻告诉我该怎么做，并把方案降到最轻柔、最安全",
+        { fatigue: 5, autoSpeak: true }
+      );
+    }
   };
 
   const handleChooseDifficulty = async (level: 1 | 2 | 3) => {
@@ -1053,7 +1082,7 @@ export function AssistantPage({
             type="button"
             className="p5a-quick-card is-rose"
             disabled={busy}
-            onClick={handleFatigueOrPain}
+            onClick={() => setFeelSheetOpen(true)}
           >
             <span className="p5a-quick-icon" aria-hidden="true">
               <HeartHandshake size={20} />
@@ -1573,6 +1602,101 @@ export function AssistantPage({
           ))}
         </div>
       </BottomSheet>
+
+      {/* 抽屉 1.5：本次训练感受 → 联动训练强度 */}
+      <BottomSheet
+        open={feelSheetOpen}
+        title="本次训练感受"
+        onClose={() => setFeelSheetOpen(false)}
+      >
+        <p className="sheet-lead">选一个最接近的感受，我会帮你调整训练强度</p>
+        <div className="p5a-feel-list">
+          <button
+            type="button"
+            className="p5a-feel-btn is-none"
+            onClick={() => handleFeelOption("none")}
+          >
+            <span className="p5a-feel-emoji">😊</span>
+            <span>
+              <strong>无明显不适</strong>
+              <small>保持当前强度，继续保持</small>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="p5a-feel-btn is-mild"
+            onClick={() => handleFeelOption("mild")}
+          >
+            <span className="p5a-feel-emoji">😮‍💨</span>
+            <span>
+              <strong>轻微酸胀</strong>
+              <small>自动调低一档，更轻松</small>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="p5a-feel-btn is-pain"
+            onClick={() => handleFeelOption("pain")}
+          >
+            <span className="p5a-feel-emoji">⚠️</span>
+            <span>
+              <strong>疼痛，立刻休息</strong>
+              <small>停止加量，先休息、避免硬撑</small>
+            </span>
+          </button>
+        </div>
+      </BottomSheet>
+
+      {/* 抽屉 1.6：手指专属小训练 */}
+      <BottomSheet
+        open={fingerSheet !== null}
+        title={fingerSheet ? `${fingerSheet.name} · 专属小训练` : "专属小训练"}
+        onClose={() => setFingerSheet(null)}
+      >
+        {fingerSheet && (
+          <div className="p5a-finger-sheet">
+            <p className="p5a-finger-meta">
+              {fingerSheet.romDeg !== null
+                ? `当前伸展约 ${Math.round(fingerSheet.romDeg)}°`
+                : "还未评估"}
+              {" · "}
+              {fingerSheet.status === "red"
+                ? "明显受限"
+                : fingerSheet.status === "yellow"
+                  ? "有待加强"
+                  : fingerSheet.status === "green"
+                    ? "状态良好"
+                    : "待评估"}
+            </p>
+            <ol className="p5a-finger-steps">
+              <li>轻柔打开：{fingerSheet.name}慢慢伸展到最大，停 2 秒，做 3 次。</li>
+              <li>指根放松：用另一只手轻揉指根约 20 秒。</li>
+              <li>对指轻触：{fingerSheet.name}指尖轻触拇指，做 3 次。</li>
+            </ol>
+            <p className="p5a-rom-safety">
+              <span aria-hidden="true">⚠</span> 全程以不痛为准，出现刺痛立即停止。
+            </p>
+            <div className="sheet-actions">
+              <button
+                type="button"
+                className="sheet-btn"
+                onClick={() => setFingerSheet(null)}
+              >
+                知道了
+              </button>
+              <button
+                type="button"
+                className="sheet-btn is-primary"
+                onClick={() => askFingerViaAi(fingerSheet)}
+              >
+                让 AI 定制这位手指
+              </button>
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+
+      {feelToast && <div className="p2-toast is-visible">{feelToast}</div>}
 
       {/* 抽屉 2：零打字常用口语问题 */}
       <BottomSheet
