@@ -460,8 +460,12 @@ class AgentChatRequest(BaseModel):
 
     userId: str = Field(default="default_user", min_length=1, max_length=64)
     handedness: TrainingHandLiteral = "right"
+    threadId: str | None = Field(default=None, max_length=128)
     message: str = Field(..., min_length=1, max_length=1000)
-    history: list[AgentChatTurn] = Field(default_factory=list, max_length=12)
+    history: list[AgentChatTurn] = Field(default_factory=list, max_length=20)
+    rollingSummary: str | None = Field(default=None, max_length=600)
+    activePlanSummary: str | None = Field(default=None, max_length=300)
+    recentScores: list[float] | None = Field(default=None, max_length=10)
     latestAssessment: FiveDimAssessment | None = None
     fatigue: int = Field(default=0, ge=0, le=5)
 
@@ -478,6 +482,7 @@ class AgentGuideCard(BaseModel):
 class AgentChatResponse(BaseModel):
     """Structured response for POST /api/agent/chat."""
 
+    threadId: str | None = None
     reply: str
     generatedBy: Literal["llm_rag", "offline_rules"]
     model: str | None = None
@@ -485,6 +490,34 @@ class AgentChatResponse(BaseModel):
     prescriptionCard: RehabPrescription | None = None
     guideCard: AgentGuideCard | None = None
     safetyTriggered: bool = False
+
+
+class ChatThreadSummary(BaseModel):
+    """Metadata row for GET /api/agent/threads."""
+
+    threadId: str
+    userId: str
+    handedness: TrainingHandLiteral
+    title: str
+    summary: str = ""
+    messageCount: int = 0
+    createdAt: int
+    updatedAt: int
+
+
+class ChatThreadMessage(BaseModel):
+    """One stored message inside a chat thread."""
+
+    role: Literal["user", "assistant"]
+    content: str
+    createdAt: int
+    meta: dict[str, Any] | None = None
+
+
+class ChatThreadDetail(ChatThreadSummary):
+    """Full persisted conversation thread with messages."""
+
+    messages: list[ChatThreadMessage] = Field(default_factory=list)
 
 
 class AgentStatusResponse(BaseModel):

@@ -24,7 +24,11 @@ class VoiceCoach(context: Context) {
         val tts = engine ?: return
         if (!ready) return
         val utteranceId = "coach-${utteranceCounter.incrementAndGet()}"
-        tts.speak(text, TextToSpeech.QUEUE_ADD, null, utteranceId)
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+    }
+
+    fun stop() {
+        engine?.stop()
     }
 
     fun release() {

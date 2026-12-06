@@ -8,6 +8,7 @@ import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.webkit.WebResourceErrorCompat
 import androidx.webkit.WebViewAssetLoader
@@ -63,6 +64,8 @@ object TwinWebViewFactory {
             settings.mediaPlaybackRequiresUserGesture = false
             settings.setSupportMultipleWindows(false)
             settings.javaScriptCanOpenWindowsAutomatically = false
+            // 允许虚拟 HTTPS 本地包请求局域网/USB(adb reverse) 的 HTTP 后端服务
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             settings.textZoom = 100
             // 响应式页面必须开启：否则 WebView 忽略 viewport 元数据，视口单位高度可能为 0
             settings.useWideViewPort = true

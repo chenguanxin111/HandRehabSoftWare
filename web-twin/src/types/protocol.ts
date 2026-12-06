@@ -218,6 +218,7 @@ export interface PlanSummary {
 /** 对齐 01-architecture-and-protocol.md §4.5 与 rehab_prescription.schema.json。 */
 export interface RehabPrescription {
   prescriptionId: string;
+  handedness?: TrainingHand;
   targetMode: TaskMode;
   focusFingers: number[];
   targetFlexionDeg: number;
@@ -229,7 +230,7 @@ export interface RehabPrescription {
   knowledgeCitations: KnowledgeCitation[];
   encouragement: string;
   safetyNotice: string;
-  generatedBy: "offline_rules" | "llm_rag";
+  generatedBy: "offline_rules" | "llm_rag" | (string & {});
   userConfirmed: boolean;
   adoptedAt?: number;
 }

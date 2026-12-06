@@ -89,6 +89,13 @@ class AndroidHostBridge(
         if (!text.isNullOrBlank()) voiceCoach.speak(text)
     }
 
+    /** 立即停止当前 Android 原生 TTS 朗读。 */
+    @JavascriptInterface
+    fun stopSpeak() {
+        TwinLog.i("bridge.stopSpeak()")
+        voiceCoach.stop()
+    }
+
     companion object {
         const val UNSUPPORTED = "unsupported_in_m2"
     }

@@ -195,3 +195,39 @@ def test_agent_http_endpoints_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
         assert pain_body["prescriptionCard"] is not None
         assert pain_body["prescriptionCard"]["difficulty"] == 1
         assert pain_body["prescriptionCard"]["targetFlexionDeg"] <= 50.0
+        assert pain_body["threadId"]
+
+        # 5. Multi-turn follow-up on the same thread + threads list/detail/delete
+        tid = pain_body["threadId"]
+        followup = client.post(
+            "/api/agent/chat",
+            json={
+                "userId": "user_agent",
+                "handedness": "left",
+                "threadId": tid,
+                "message": "那我明天热敷完再练可以吗？",
+                "rollingSummary": "用户反馈左手抽筋刺痛，已切换1级轻柔档。",
+                "activePlanSummary": "左手轻柔舒缓方案（目标48°，10分钟）",
+                "recentScores": [72.0, 68.0, 64.0],
+                "history": [
+                    {"role": "user", "content": "今天太累了而且有点抽筋刺痛"},
+                    {"role": "assistant", "content": pain_body["reply"]},
+                ],
+            },
+        )
+        assert followup.status_code == 200
+        assert followup.json()["threadId"] == tid
+
+        threads_res = client.get("/api/agent/threads", params={"userId": "user_agent"})
+        assert threads_res.status_code == 200
+        threads = threads_res.json()
+        assert any(t["threadId"] == tid and t["messageCount"] == 4 for t in threads)
+
+        detail_res = client.get(f"/api/agent/threads/{tid}")
+        assert detail_res.status_code == 200
+        assert len(detail_res.json()["messages"]) == 4
+
+        del_res = client.delete(f"/api/agent/threads/{tid}")
+        assert del_res.status_code == 200
+        assert del_res.json()["deleted"] is True
+        assert client.get(f"/api/agent/threads/{tid}").status_code == 404

@@ -1,12 +1,13 @@
 /**
- * P05b 个性化康复方案详情页（对齐 ai_raozhirou_p05b_plan_detail.svg）：
- * 展示 4 周周期/频次、可自主调节的强度档位、阶段目标、每日训练时间条，
- * 以及「采纳并同步至首页」主按钮（落盘并即时刷新 P01 首页方案卡片）。
+ * P05b 个性化康复方案详情页：
+ * - 完整保留云端 RAG 处方（若由云端生成）的理由与文献依据；
+ * - 支持自由切换轻柔/常规/进阶三档强度，并支持一键采纳落盘 + 异步回传云端确认。
  */
 
 import { useMemo, useState } from "react";
-import { Calendar, CheckCircle2, ChevronLeft, ShieldCheck } from "lucide-react";
+import { Calendar, CheckCircle2, ChevronLeft, ShieldCheck, Sparkles } from "lucide-react";
 
+import { confirmCloudPrescription } from "../adapters/backendClient";
 import { generateOfflinePrescription } from "../offlineAgent/ruleAssistant";
 import {
   loadAdoptedPrescription,
@@ -21,8 +22,8 @@ const DIFFICULTY_OPTIONS: readonly {
   label: string;
   desc: string;
 }[] = [
-  { level: 1, label: "轻柔", desc: "50° · 10分" },
-  { level: 2, label: "中等", desc: "60° · 15分" },
+  { level: 1, label: "轻柔", desc: "48° · 10分" },
+  { level: 2, label: "常规", desc: "60° · 15分" },
   { level: 3, label: "进阶", desc: "68° · 18分" },
 ];
 
@@ -45,11 +46,7 @@ export function PlanDetailPage({
 }) {
   const latestAssessment = useMemo(() => {
     const all = loadSessionRecords();
-    return (
-      all.find((r) => r.handedness === hand)?.assessment ??
-      all[0]?.assessment ??
-      null
-    );
+    return all.find((r) => r.handedness === hand)?.assessment ?? null;
   }, [hand]);
   const baseline = useMemo(() => loadBaseline(hand), [hand]);
 
@@ -57,29 +54,32 @@ export function PlanDetailPage({
     () =>
       draft ??
       loadAdoptedPrescription(hand) ??
-      generateOfflinePrescription({ latestAssessment, baseline }),
+      generateOfflinePrescription({ hand, latestAssessment, baseline }),
     [draft, hand, latestAssessment, baseline]
   );
 
   const [difficulty, setDifficulty] = useState<1 | 2 | 3>(initialPlan.difficulty);
 
-  const activePlan = useMemo(
-    () =>
-      generateOfflinePrescription({
-        latestAssessment,
-        baseline,
-        difficultyOverride: difficulty,
-      }),
-    [latestAssessment, baseline, difficulty]
-  );
+  // 未改动档位时原样保留云端 RAG 处方，改动档位后按新档位即时重算
+  const activePlan = useMemo(() => {
+    if (difficulty === initialPlan.difficulty) return initialPlan;
+    return generateOfflinePrescription({
+      hand,
+      latestAssessment,
+      baseline,
+      difficultyOverride: difficulty,
+    });
+  }, [hand, initialPlan, latestAssessment, baseline, difficulty]);
 
   const totalMin = activePlan.planSummary.durationMin;
   const extMin = Math.round(totalMin * 0.4);
   const gameMin = Math.round(totalMin * 0.35);
   const pinchMin = Math.max(2, totalMin - extMin - gameMin);
+  const isCloudPlan = activePlan.generatedBy !== "offline_rules";
 
   const handleAdopt = () => {
-    saveAdoptedPrescription(activePlan, hand);
+    const saved = saveAdoptedPrescription(activePlan, hand);
+    void confirmCloudPrescription(hand, saved);
     onAdopted();
   };
 
@@ -101,14 +101,20 @@ export function PlanDetailPage({
       <div className="p5b-scroll">
         {/* 方案总览卡 */}
         <section className="p5b-hero">
-          <span className="p5b-pill">
-            <Calendar size={13} />4 周周期 · 每周 5 天
-          </span>
+          <div className="p5b-pill-row">
+            <span className="p5b-pill">
+              <Calendar size={13} />4 周周期 · 每周 5 天
+            </span>
+            <span className="p5b-pill">
+              <Sparkles size={13} />
+              {isCloudPlan ? "云端智能体生成" : "端侧规则生成"}
+            </span>
+          </div>
           <h2>{activePlan.planSummary.title}</h2>
           <p>{activePlan.rationale}</p>
           <div className="p5b-kpis">
             <div>
-              <strong>≥ {activePlan.targetFlexionDeg}°</strong>
+              <strong>≥ {Math.round(activePlan.targetFlexionDeg)}°</strong>
               <span>目标弯曲角</span>
             </div>
             <div>
@@ -168,7 +174,7 @@ export function PlanDetailPage({
           </div>
         </section>
 
-        {/* 阶段目标 */}
+        {/* 阶段目标与知识库依据 */}
         <section className="p4-card" aria-label="四周阶段目标">
           <div className="p4-card-head">
             <h2>四周阶段目标</h2>
@@ -184,8 +190,17 @@ export function PlanDetailPage({
               </li>
             ))}
           </ol>
+          {activePlan.knowledgeCitations.length > 0 && (
+            <div className="p5a-cites" style={{ marginTop: 8 }}>
+              {activePlan.knowledgeCitations.map((c) => (
+                <span key={c.docId} className="p5a-cite-pill">
+                  依据 · {c.title}
+                </span>
+              ))}
+            </div>
+          )}
           <p className="p5b-safety">
-            <ShieldCheck size={14} />
+            <ShieldCheck size={15} />
             {activePlan.safetyNotice}
           </p>
         </section>

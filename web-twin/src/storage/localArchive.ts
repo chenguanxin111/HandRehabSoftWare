@@ -95,6 +95,25 @@ function writeSessionRecords(records: LocalSessionRecord[]): void {
   }
 }
 
+/** 将已成功上传到云端的本地档案标记为 synced。 */
+export function markSessionsSynced(sessionIds: readonly string[]): void {
+  if (sessionIds.length === 0) return;
+  const idSet = new Set(sessionIds);
+  const current = loadSessionRecords();
+  let changed = false;
+  const updated = current.map((rec) => {
+    if (idSet.has(rec.sessionId) && rec.assessment.syncStatus !== "synced") {
+      changed = true;
+      return {
+        ...rec,
+        assessment: { ...rec.assessment, syncStatus: "synced" as const },
+      };
+    }
+    return rec;
+  });
+  if (changed) writeSessionRecords(updated);
+}
+
 function prescriptionKeyFor(hand?: TrainingHand): string {
   return hand ? `${PRESCRIPTION_KEY}.${hand}` : PRESCRIPTION_KEY;
 }

@@ -138,10 +138,14 @@ function MobileShell({ route }: { route: ParsedRoute }) {
             {route.path === "/assistant" ? (
               <AssistantPage
                 hand={selectedHand}
+                onSelectHand={handleSelectHand}
                 onOpenPlanDetail={(draft) => {
                   setDraftPlan(draft ?? null);
                   navigate("/plan");
                 }}
+                onStartAssessment={() =>
+                  navigate(`/twin?entry=assess&hand=${selectedHand}`)
+                }
               />
             ) : route.path === "/archive" ? (
               <ArchivePage

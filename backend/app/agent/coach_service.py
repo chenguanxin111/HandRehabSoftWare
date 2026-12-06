@@ -228,12 +228,30 @@ class RehabCoachService:
             f"- [{d.doc_id}] {d.title}：{d.snippet}（提示：{d.guidance}）"
             for d in docs
         )
+        merged_scores = (
+            list(req.recentScores)
+            if req.recentScores
+            else list(recent_scores or [])
+        )[:6]
+        trend_label: str | None = None
+        if len(merged_scores) >= 2:
+            # merged_scores[0] is newest; merged_scores[-1] is oldest
+            delta = merged_scores[0] - merged_scores[-1]
+            trend_label = (
+                f"上升 (+{delta:.0f}分)"
+                if delta >= 3
+                else (f"略有回落 ({delta:.0f}分)" if delta <= -3 else "整体平稳")
+            )
+
         context_data = {
             "activeHand": hand_zh,
             "fatigue": req.fatigue,
             "safetyTriggered": safety_triggered,
             "baselineRom": list(baseline_rom) if baseline_rom else None,
-            "recentOverallScores": list(recent_scores or [])[:5],
+            "recentOverallScores": merged_scores,
+            "recentTrend": trend_label,
+            "activePlanSummary": req.activePlanSummary,
+            "earlierConversationSummary": req.rollingSummary,
             "latestAssessment": (
                 {
                     "mode": req.latestAssessment.mode,
@@ -255,9 +273,10 @@ class RehabCoachService:
             "你是「AI 绕指柔」手部康复助手，风格温和、清晰、鼓励式，适合居家及中老年用户阅读。\n"
             "严格遵守以下原则：\n"
             "1. 回复简洁通俗（120-260字），优先分点给出可执行的居家操作建议。\n"
-            "2. 严格依据参考知识库与用户运动学数据回答，严禁编造缺失的肌张力或 IMU 数据。\n"
-            "3. 若用户提到疼痛、刺痛、麻木、抽筋、红肿或疲劳度≥4，必须第一时间提醒停止训练并休息，不得鼓励硬撑。\n"
-            "4. 仅提供居家康复辅助建议，不替代医生诊断。"
+            "2. 充分参考【当前手部档案摘要】里的近期趋势、正在执行的方案与较早对话摘要，避免反复重复已说过的建议。\n"
+            "3. 严格依据参考知识库与用户运动学数据回答，严禁编造缺失的肌张力或 IMU 数据。\n"
+            "4. 若用户提到疼痛、刺痛、麻木、抽筋、红肿或疲劳度≥4，必须第一时间提醒停止训练并休息，不得鼓励硬撑。\n"
+            "5. 仅提供居家康复辅助建议，不替代医生诊断。"
         )
         messages: list[dict[str, str]] = [
             {
@@ -269,7 +288,7 @@ class RehabCoachService:
                 ),
             }
         ]
-        for turn in req.history[-6:]:
+        for turn in req.history[-10:]:
             messages.append({"role": turn.role, "content": turn.content})
         messages.append({"role": "user", "content": req.message})
         return messages

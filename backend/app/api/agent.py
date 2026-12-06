@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from app.agent.coach_service import coach_service
 from app.agent.prescription_engine import prescription_engine
@@ -18,6 +18,8 @@ from app.models.schemas import (
     AgentConfirmResponse,
     AgentPrescribeRequest,
     AgentStatusResponse,
+    ChatThreadDetail,
+    ChatThreadSummary,
     FiveDimAssessment,
     RehabPrescription,
     TrainingHandLiteral,
@@ -131,7 +133,7 @@ def get_latest_prescription(
 
 @router.post("/chat", response_model=AgentChatResponse)
 async def chat_with_coach(payload: AgentChatRequest) -> AgentChatResponse:
-    """Conversational AI rehabilitation assistant grounded in local RAG knowledge."""
+    """Conversational AI rehabilitation assistant with persistent thread & 3-layer context."""
     baseline_rom, recent_scores, stored_assessment = _load_hand_context(
         payload.userId, payload.handedness
     )
@@ -140,8 +142,57 @@ async def chat_with_coach(payload: AgentChatRequest) -> AgentChatResponse:
         if payload.latestAssessment is not None or stored_assessment is None
         else payload.model_copy(update={"latestAssessment": stored_assessment})
     )
-    return await coach_service.chat(
+    response = await coach_service.chat(
         enriched_req,
         baseline_rom=baseline_rom,
         recent_scores=recent_scores,
     )
+    thread_id = db.append_chat_exchange(
+        thread_id=payload.threadId,
+        user_id=payload.userId,
+        handedness=payload.handedness,
+        user_message=payload.message,
+        assistant_reply=response.reply,
+        rolling_summary=payload.rollingSummary,
+        assistant_meta={
+            "generatedBy": response.generatedBy,
+            "model": response.model,
+            "safetyTriggered": response.safetyTriggered,
+        },
+    )
+    return response.model_copy(update={"threadId": thread_id})
+
+
+@router.get("/threads", response_model=list[ChatThreadSummary])
+def list_chat_threads(
+    userId: str = Query(default="default_user"),
+    handedness: TrainingHandLiteral | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+) -> list[ChatThreadSummary]:
+    """List saved conversation threads newest-first."""
+    rows = db.list_chat_threads(
+        user_id=userId, handedness=handedness, limit=limit
+    )
+    return [ChatThreadSummary.model_validate(row) for row in rows]
+
+
+@router.get("/threads/{thread_id}", response_model=ChatThreadDetail)
+def get_chat_thread(thread_id: str) -> ChatThreadDetail:
+    """Return one conversation thread and all its messages."""
+    detail = db.get_chat_thread(thread_id)
+    if detail is None:
+        raise HTTPException(
+            status_code=404, detail=f"Chat thread '{thread_id}' not found"
+        )
+    return ChatThreadDetail.model_validate(detail)
+
+
+@router.delete("/threads/{thread_id}")
+def delete_chat_thread(thread_id: str) -> dict[str, object]:
+    """Delete a saved conversation thread."""
+    deleted = db.delete_chat_thread(thread_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=404, detail=f"Chat thread '{thread_id}' not found"
+        )
+    return {"deleted": True, "threadId": thread_id}

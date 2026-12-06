@@ -109,6 +109,33 @@ class DatabaseManager:
 
                 CREATE INDEX IF NOT EXISTS idx_prescriptions_user_hand
                     ON prescriptions(user_id, handedness, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS chat_threads (
+                    thread_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    handedness TEXT NOT NULL DEFAULT 'right',
+                    title TEXT NOT NULL,
+                    summary TEXT NOT NULL DEFAULT '',
+                    message_count INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_chat_threads_user_updated
+                    ON chat_threads(user_id, updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    thread_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    meta_json TEXT,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY (thread_id) REFERENCES chat_threads(thread_id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_chat_messages_thread
+                    ON chat_messages(thread_id, id ASC);
                 """
             )
             self._ensure_session_columns(conn)
@@ -568,6 +595,182 @@ class DatabaseManager:
         if row is None:
             return None
         return json.loads(row["prescription_json"])
+
+    # ---------- Chat Threads ----------
+
+    def append_chat_exchange(
+        self,
+        *,
+        thread_id: str | None,
+        user_id: str,
+        handedness: str,
+        user_message: str,
+        assistant_reply: str,
+        rolling_summary: str | None = None,
+        assistant_meta: dict[str, Any] | None = None,
+    ) -> str:
+        """Create or update a chat thread and append one user+assistant turn."""
+        safe_hand = "left" if handedness == "left" else "right"
+        now_ms = int(time.time() * 1000)
+        tid = (thread_id or "").strip() or (
+            f"thr_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+        )
+        auto_title = user_message.strip().replace("\n", " ")[:22] or "康复咨询"
+        meta_json = (
+            json.dumps(assistant_meta, ensure_ascii=False, separators=(",", ":"))
+            if assistant_meta
+            else None
+        )
+
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT thread_id, summary FROM chat_threads WHERE thread_id = ?",
+                (tid,),
+            ).fetchone()
+            if existing is None:
+                conn.execute(
+                    """
+                    INSERT INTO chat_threads (
+                        thread_id, user_id, handedness, title, summary,
+                        message_count, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+                    """,
+                    (
+                        tid,
+                        user_id,
+                        safe_hand,
+                        auto_title,
+                        (rolling_summary or "").strip(),
+                        now_ms,
+                        now_ms,
+                    ),
+                )
+            else:
+                new_summary = (
+                    rolling_summary.strip()
+                    if rolling_summary is not None
+                    else existing["summary"]
+                )
+                conn.execute(
+                    """
+                    UPDATE chat_threads
+                    SET handedness = ?, summary = ?, updated_at = ?
+                    WHERE thread_id = ?
+                    """,
+                    (safe_hand, new_summary, now_ms, tid),
+                )
+
+            conn.executemany(
+                """
+                INSERT INTO chat_messages (thread_id, role, content, meta_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                [
+                    (tid, "user", user_message, None, now_ms),
+                    (tid, "assistant", assistant_reply, meta_json, now_ms + 1),
+                ],
+            )
+            conn.execute(
+                """
+                UPDATE chat_threads
+                SET message_count = (SELECT COUNT(*) FROM chat_messages WHERE thread_id = ?),
+                    updated_at = ?
+                WHERE thread_id = ?
+                """,
+                (tid, now_ms + 1, tid),
+            )
+        return tid
+
+    def list_chat_threads(
+        self,
+        user_id: str = "default_user",
+        handedness: str | None = None,
+        limit: int = 30,
+    ) -> list[dict[str, Any]]:
+        """List saved conversation threads ordered most-recently-updated first."""
+        safe_limit = max(1, min(limit, 100))
+        clauses = ["user_id = ?"]
+        params: list[Any] = [user_id]
+        if handedness in ("left", "right"):
+            clauses.append("handedness = ?")
+            params.append(handedness)
+        params.append(safe_limit)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT thread_id, user_id, handedness, title, summary,
+                       message_count, created_at, updated_at
+                FROM chat_threads
+                WHERE {' AND '.join(clauses)}
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+        return [
+            {
+                "threadId": r["thread_id"],
+                "userId": r["user_id"],
+                "handedness": "left" if r["handedness"] == "left" else "right",
+                "title": r["title"],
+                "summary": r["summary"] or "",
+                "messageCount": int(r["message_count"] or 0),
+                "createdAt": r["created_at"],
+                "updatedAt": r["updated_at"],
+            }
+            for r in rows
+        ]
+
+    def get_chat_thread(self, thread_id: str) -> dict[str, Any] | None:
+        """Fetch a single conversation thread along with its chronological messages."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT thread_id, user_id, handedness, title, summary,
+                       message_count, created_at, updated_at
+                FROM chat_threads
+                WHERE thread_id = ?
+                """,
+                (thread_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            msgs = conn.execute(
+                """
+                SELECT role, content, meta_json, created_at
+                FROM chat_messages
+                WHERE thread_id = ?
+                ORDER BY id ASC
+                """,
+                (thread_id,),
+            ).fetchall()
+        return {
+            "threadId": row["thread_id"],
+            "userId": row["user_id"],
+            "handedness": "left" if row["handedness"] == "left" else "right",
+            "title": row["title"],
+            "summary": row["summary"] or "",
+            "messageCount": int(row["message_count"] or 0),
+            "createdAt": row["created_at"],
+            "updatedAt": row["updated_at"],
+            "messages": [
+                {
+                    "role": m["role"],
+                    "content": m["content"],
+                    "createdAt": m["created_at"],
+                    "meta": json.loads(m["meta_json"]) if m["meta_json"] else None,
+                }
+                for m in msgs
+            ],
+        }
+
+    def delete_chat_thread(self, thread_id: str) -> bool:
+        """Delete a conversation thread and cascade-delete its messages."""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM chat_threads WHERE thread_id = ?", (thread_id,)
+            )
+            return cur.rowcount > 0
 
 
 db = DatabaseManager()

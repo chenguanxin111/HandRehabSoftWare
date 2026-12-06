@@ -25,12 +25,22 @@ export interface AndroidHostApi {
   disconnectSync?: () => void;
   openQrScanner?: () => void;
   speak?: (text: string) => void;
+  stopSpeak?: () => void;
+  startListening?: () => void;
+  stopListening?: () => void;
+}
+
+export interface NativeVoiceEvent {
+  state: "listening" | "partial" | "result" | "error" | "ended";
+  text?: string;
+  error?: string;
 }
 
 export interface HandRehabBridgeApi {
   onHandFrame: (frameOrJson: HandStateFrame | string) => void;
   onConnectionState: (stateOrJson: BridgeConnectionState | string) => void;
   onCoachTip: (tipOrJson: CoachTip | string) => void;
+  onVoiceInput?: (eventOrJson: NativeVoiceEvent | string) => void;
 }
 
 declare global {
@@ -131,6 +141,15 @@ export const androidHostActions = {
   },
   speak(text: string): boolean {
     return callHost("speak", text);
+  },
+  stopSpeak(): boolean {
+    return callHost("stopSpeak");
+  },
+  startListening(): boolean {
+    return callHost("startListening");
+  },
+  stopListening(): boolean {
+    return callHost("stopListening");
   },
 };
 
