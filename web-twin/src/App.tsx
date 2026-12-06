@@ -7,7 +7,7 @@
  * - Hash routing keeps the bundle 100% offline under Android WebViewAssetLoader.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { androidHostActions } from "./adapters/androidBridge";
 import { loginWithBackend, logoutFromBackend } from "./adapters/backendClient";
@@ -31,6 +31,7 @@ import {
   verifyOfflineAccount,
   type AuthSession,
 } from "./storage/authStore";
+import { syncAllForCurrentUser } from "./storage/cloudSync";
 import { loadSelectedHand, saveSelectedHand } from "./training/baselineStore";
 import type { TwinMode } from "./training/twinTypes";
 import type { RehabPrescription, TrainingHand } from "./types/protocol";
@@ -42,6 +43,17 @@ export function App() {
     migrateLegacyDataToPatient01();
     return loadAuthSession();
   });
+
+  // 登录、切换账号或断网恢复联网时，静默执行双向档案同步（支撑换机秒恢复与离线补传）
+  useEffect(() => {
+    if (!auth) return;
+    void syncAllForCurrentUser();
+    const handleOnline = () => {
+      void syncAllForCurrentUser();
+    };
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [auth]);
 
   if (route.path === "/lab") {
     return <TwinLabPage onExit={() => navigate("/train", { replace: true })} />;

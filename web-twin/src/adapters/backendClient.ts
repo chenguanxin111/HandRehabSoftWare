@@ -11,6 +11,7 @@ import {
 } from "../storage/authStore";
 import type {
   FiveDimAssessment,
+  HandStateFrame,
   KnowledgeCitation,
   LocalSessionRecord,
   RehabPrescription,
@@ -559,9 +560,10 @@ export async function confirmCloudPrescription(
   return Boolean(data?.confirmed);
 }
 
-/** 批量同步本地未上传的训练档案摘要到云端（幂等，返回成功条数）。 */
+/** 批量同步本地未上传的训练档案（可选携带抽样 3D 关键帧）到云端（幂等）。 */
 export async function syncLocalSessionsToCloud(
-  records: readonly LocalSessionRecord[]
+  records: readonly LocalSessionRecord[],
+  framesBySessionId?: ReadonlyMap<string, readonly HandStateFrame[]>
 ): Promise<{ syncedIds: string[] } | null> {
   if (records.length === 0) return { syncedIds: [] };
   const serverUrl = loadServerUrl();
@@ -578,7 +580,7 @@ export async function syncLocalSessionsToCloud(
       completedReps: r.completedReps,
       targetReps: r.targetReps,
       assessment: r.assessment,
-      frames: [],
+      frames: framesBySessionId?.get(r.sessionId) ?? [],
     })),
   };
 
@@ -592,9 +594,121 @@ export async function syncLocalSessionsToCloud(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     },
-    10000
+    12000
   );
 
   if (!data) return null;
   return { syncedIds: data.results.map((item) => item.sessionId) };
+}
+
+export interface CloudSessionItem {
+  sessionId: string;
+  userId: string;
+  mode: string;
+  handedness: TrainingHand;
+  createdAt: number;
+  frameCount: number;
+  completedReps: number;
+  targetReps: number;
+  overallScore: number | null;
+  assessment: FiveDimAssessment | null;
+}
+
+/** 拉取当前用户在云端的全部训练会话摘要（供换机恢复与双向合并）。 */
+export async function fetchCloudSessions(
+  limit = 60
+): Promise<CloudSessionItem[] | null> {
+  const serverUrl = loadServerUrl();
+  const userId = encodeURIComponent(loadUserId());
+  return fetchJsonWithTimeout<CloudSessionItem[]>(
+    `${serverUrl}/api/sessions?userId=${userId}&limit=${limit}`,
+    { method: "GET" },
+    8000
+  );
+}
+
+/** 按需拉取某条云端训练记录的 3D 动作回放帧序列。 */
+export async function fetchCloudReplayFrames(
+  sessionId: string
+): Promise<HandStateFrame[] | null> {
+  const serverUrl = loadServerUrl();
+  const data = await fetchJsonWithTimeout<{ frames?: HandStateFrame[] }>(
+    `${serverUrl}/api/sessions/${encodeURIComponent(sessionId)}/replay`,
+    { method: "GET" },
+    10000
+  );
+  if (!data || !Array.isArray(data.frames)) return null;
+  return data.frames;
+}
+
+/** 删除云端训练记录；404 视为已删除返回 true，网络异常返回 false 保留墓碑重试。 */
+export async function deleteCloudSession(sessionId: string): Promise<boolean> {
+  const resp = await fetchRawWithTimeout(
+    `${loadServerUrl()}/api/sessions/${encodeURIComponent(sessionId)}`,
+    { method: "DELETE" },
+    5000
+  );
+  if (!resp) return false;
+  return resp.ok || resp.status === 404;
+}
+
+export interface CloudBaselinePayload {
+  userId: string;
+  handedness: TrainingHand;
+  fingerRom: [number, number, number, number, number];
+  fingerMinExtension: number[];
+  source: string;
+  createdAt: number;
+}
+
+/** 拉取指定手别的最新云端基线。 */
+export async function fetchCloudBaseline(
+  handedness: TrainingHand
+): Promise<CloudBaselinePayload | null> {
+  const serverUrl = loadServerUrl();
+  const userId = encodeURIComponent(loadUserId());
+  return fetchJsonWithTimeout<CloudBaselinePayload | null>(
+    `${serverUrl}/api/baseline?userId=${userId}&handedness=${handedness}`,
+    { method: "GET" },
+    6000
+  );
+}
+
+/** 上传指定手别的本地基线到云端。 */
+export async function pushCloudBaseline(
+  handedness: TrainingHand,
+  fingerRom: readonly [number, number, number, number, number],
+  capturedAt: number
+): Promise<boolean> {
+  const data = await fetchJsonWithTimeout<CloudBaselinePayload>(
+    `${loadServerUrl()}/api/baseline`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userId: loadUserId(),
+        handedness,
+        fingerRom: [...fingerRom],
+        fingerMinExtension: [0, 0, 0, 0, 0],
+        source: "vision_rear",
+        capturedAt,
+      }),
+    },
+    6000
+  );
+  return data !== null;
+}
+
+/** 拉取指定手别最新确认的云端处方。 */
+export async function fetchLatestCloudPrescription(
+  handedness: TrainingHand
+): Promise<RehabPrescription | null> {
+  const serverUrl = loadServerUrl();
+  const userId = encodeURIComponent(loadUserId());
+  const raw = await fetchJsonWithTimeout<RehabPrescription | null>(
+    `${serverUrl}/api/agent/prescription/latest?userId=${userId}&handedness=${handedness}`,
+    { method: "GET" },
+    6000
+  );
+  return raw ? normalizePrescription(raw) : null;
 }

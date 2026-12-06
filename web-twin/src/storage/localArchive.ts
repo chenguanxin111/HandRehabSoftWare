@@ -115,6 +115,43 @@ export function markSessionsSynced(sessionIds: readonly string[]): void {
   if (changed) writeSessionRecords(updated);
 }
 
+/** 将云端拉取的训练记录合并到本地（按 sessionId 去重，保留本地已有条目的回放标记，按时间倒序）。 */
+export function mergeCloudSessionRecords(
+  cloudRecords: readonly LocalSessionRecord[]
+): LocalSessionRecord[] {
+  const existing = loadSessionRecords();
+  if (cloudRecords.length === 0) return existing;
+
+  const byId = new Map<string, LocalSessionRecord>();
+  for (const rec of existing) {
+    byId.set(rec.sessionId, rec);
+  }
+  let changed = false;
+  for (const remote of cloudRecords) {
+    const local = byId.get(remote.sessionId);
+    if (!local) {
+      byId.set(remote.sessionId, {
+        ...remote,
+        assessment: { ...remote.assessment, syncStatus: "synced" },
+      });
+      changed = true;
+    } else if (local.assessment.syncStatus !== "synced") {
+      byId.set(remote.sessionId, {
+        ...local,
+        hasReplay: local.hasReplay || remote.hasReplay,
+        frameCount: Math.max(local.frameCount, remote.frameCount),
+        assessment: { ...local.assessment, syncStatus: "synced" },
+      });
+      changed = true;
+    }
+  }
+  const merged = Array.from(byId.values()).sort(
+    (a, b) => b.createdAt - a.createdAt
+  );
+  if (changed) writeSessionRecords(merged);
+  return merged;
+}
+
 function prescriptionKeyFor(hand?: TrainingHand): string {
   const base = hand ? `${PRESCRIPTION_KEY}.${hand}` : PRESCRIPTION_KEY;
   return scopedStorageKey(base);

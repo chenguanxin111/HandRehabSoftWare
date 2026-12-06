@@ -197,7 +197,6 @@ export function HomePage({
       >
         <div className="p1-card-head">
           <h2>今日{handText}方案</h2>
-          <span className="p1-tag">{prescription ? "已同步方案" : "离线方案"}</span>
         </div>
 
         <div className="p1-focus" aria-label={`${handText}方案概览`}>
@@ -322,7 +321,7 @@ export function HomePage({
               label: "指标说明",
               value: "角度、协同与流畅度均由端侧关节角确定性计算",
             },
-            { label: "方案来源", value: "离线默认方案，可由手部评估结果调整重点" },
+            { label: "方案来源", value: "支持 AI 康复管家个性化定制与云端同步" },
           ]}
         />
         <p className="sheet-note">仅供居家康复参考，不构成医疗诊断；如有疼痛请立即停止。</p>

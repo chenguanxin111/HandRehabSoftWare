@@ -4,13 +4,16 @@
  * 近期训练列表（点击即可打开 IndexedDB 驱动的 3D 动作回放弹窗）。
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   Check,
+  Cloud,
+  CloudOff,
   Info,
   LogOut,
   Play,
+  RefreshCw,
   Trash2,
   TrendingUp,
   UserRound,
@@ -26,11 +29,15 @@ import {
   type AuthUserProfile,
 } from "../storage/authStore";
 import {
+  hydrateReplayFrames,
+  queueCloudDeleteAndFlush,
+  syncAllForCurrentUser,
+} from "../storage/cloudSync";
+import {
   clearLocalArchive,
   computeArchiveSummary,
   deleteSessionRecord,
   formatShortDate,
-  loadReplayFrames,
   loadSessionRecords,
 } from "../storage/localArchive";
 import { clearPracticeRecords, handLabelZh } from "../training/baselineStore";
@@ -71,10 +78,32 @@ export function ArchivePage({
     null | { kind: "single"; record: LocalSessionRecord } | { kind: "all" }
   >(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [syncState, setSyncState] = useState<"syncing" | "synced" | "offline">(
+    "syncing"
+  );
+
+  const runSilentSync = useCallback(async (manual = false) => {
+    setSyncState("syncing");
+    const result = await syncAllForCurrentUser();
+    setRecords(result.records);
+    setSyncState(result.reachable ? "synced" : "offline");
+    if (manual) {
+      if (!result.reachable) {
+        setToast("暂未连接云端，本地档案已安全保存");
+      } else if (result.uploadedCount > 0 || result.pulledCount > 0) {
+        setToast(
+          `同步完成：上传 ${result.uploadedCount} 条，拉取 ${result.pulledCount} 条`
+        );
+      } else {
+        setToast("已是最新云端档案");
+      }
+    }
+  }, []);
 
   useEffect(() => {
     setRecords(loadSessionRecords());
-  }, []);
+    void runSilentSync(false);
+  }, [runSilentSync]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -98,7 +127,7 @@ export function ArchivePage({
   const openReplay = async (record: LocalSessionRecord) => {
     setLoadingReplayId(record.sessionId);
     try {
-      const frames = await loadReplayFrames(record.sessionId);
+      const frames = await hydrateReplayFrames(record.sessionId);
       if (frames.length === 0) {
         setToast("该条记录未包含可回放的动作帧");
         return;
@@ -114,14 +143,17 @@ export function ArchivePage({
     if (!target) return;
     setDeleteTarget(null);
     if (target.kind === "all") {
+      const allIds = records.map((r) => r.sessionId);
       await clearLocalArchive();
       clearPracticeRecords();
       setRecords([]);
-      setToast("已清空全部本地档案");
+      void queueCloudDeleteAndFlush(allIds);
+      setToast("已清空全部档案");
       return;
     }
     const deletedHand = target.record.handedness;
-    const remaining = await deleteSessionRecord(target.record.sessionId);
+    const deletedId = target.record.sessionId;
+    const remaining = await deleteSessionRecord(deletedId);
     if (
       !remaining.some(
         (r) => r.mode === "baseline_rom" && r.handedness === deletedHand
@@ -130,8 +162,14 @@ export function ArchivePage({
       clearPracticeRecords(deletedHand);
     }
     setRecords(remaining);
+    void queueCloudDeleteAndFlush([deletedId]);
     setToast("已删除该条记录");
   };
+
+  const pendingSyncCount = useMemo(
+    () => records.filter((r) => r.assessment.syncStatus !== "synced").length,
+    [records]
+  );
 
   const latestClinical = summary.latestRecord?.assessment.clinicalRef ?? null;
 
@@ -150,7 +188,29 @@ export function ArchivePage({
               清空
             </button>
           )}
-          <span className="p6-local-tag">离线档案</span>
+          <button
+            type="button"
+            className={`p6-sync-pill is-${syncState}`}
+            disabled={syncState === "syncing"}
+            onClick={() => void runSilentSync(true)}
+          >
+            {syncState === "syncing" ? (
+              <RefreshCw size={12} className="p5a-spin" />
+            ) : syncState === "synced" && pendingSyncCount === 0 ? (
+              <Cloud size={12} />
+            ) : (
+              <CloudOff size={12} />
+            )}
+            <span>
+              {syncState === "syncing"
+                ? "同步中…"
+                : pendingSyncCount > 0
+                  ? `待同步 ${pendingSyncCount}`
+                  : syncState === "synced"
+                    ? "已同步"
+                    : "点此同步"}
+            </span>
+          </button>
         </div>
       </header>
 
@@ -325,6 +385,7 @@ export function ArchivePage({
                         约 {durationMin} 分钟 · 达标 {rec.completedReps}/
                         {rec.targetReps}
                         {rec.hasReplay ? " · 含 3D 录像" : ""}
+                        {rec.assessment.syncStatus !== "synced" ? " · 待同步" : ""}
                       </span>
                     </div>
                     <div className="p6-row-right">
@@ -420,7 +481,7 @@ export function ArchivePage({
           rows={[
             { label: "映射依据", value: "基于端侧五维运动学指标启发式推算" },
             { label: "缺失维度", value: "肌张力（Ashworth）与抗阻肌力未测" },
-            { label: "存储方式", value: "全部报告与回放帧仅存储在手机本地" },
+            { label: "存储方式", value: "本机离线优先，联网自动静默同步云端备份" },
           ]}
         />
         <p className="sheet-note">

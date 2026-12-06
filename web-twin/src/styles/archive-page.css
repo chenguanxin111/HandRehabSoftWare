@@ -49,6 +49,38 @@
   font-weight: 700;
 }
 
+.p6-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid #dbeafe;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.p6-sync-pill.is-synced {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.p6-sync-pill.is-offline {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+}
+
+.p6-sync-pill:disabled {
+  opacity: 0.78;
+  cursor: default;
+}
+
 .p6-hand-filter {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

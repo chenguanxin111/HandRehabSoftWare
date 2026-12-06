@@ -22,6 +22,7 @@ import {
   buildEncouragementLine,
   buildShortRecommendations,
 } from "../evaluator/fiveDimEvaluator";
+import { syncSingleRecordInBackground } from "../storage/cloudSync";
 import {
   getPendingSettlement,
   loadSessionRecords,
@@ -184,16 +185,19 @@ export function SettlementReportPage({
     if (saving) return;
     setSaving(true);
     try {
-      await saveCompletedSession({
+      const frames = pending?.frames ?? [];
+      const saved = await saveCompletedSession({
         assessment: enrichedAssessment,
         handedness: sessionHand,
         completedReps: pending?.completedReps ?? fallbackRecord?.completedReps ?? 0,
         targetReps: pending?.targetReps ?? fallbackRecord?.targetReps ?? 10,
-        frames: pending?.frames ?? [],
+        frames,
         createdAt: pending?.createdAt ?? fallbackRecord?.createdAt ?? Date.now(),
       });
       markFirstPracticeCompleted();
       setPendingSettlement(null);
+      // 0ms 本地落盘后，静默在后台推送至云端（断网自动留待下次补传，不阻塞页面跳转）
+      void syncSingleRecordInBackground(saved, frames);
     } finally {
       setSaving(false);
     }
