@@ -1,29 +1,48 @@
 /**
- * P03 趣味游戏训练：《抓取苹果》（高刷 Canvas 2D 运动学小手 + 空间对准抓取）：
- * 动作机制：
- *   1. 苹果在舞台中心附近温和随机位置生成（幅度适中，不跑出视野）；
- *   2. 用户移动手掌将 2D 小手掌心对准苹果，握拳达到处方目标（默认 55°）保持 350ms 抓住苹果；
- *   3. 张开手掌（≤ 28°）-> 苹果落入果篮记 +1 分并刷新下一颗随机位置苹果；
- *   4. 摘满目标或点击「结束并结算」-> 调用端侧五维评估并跳转 P04 结算报告。
+ * P03 趣味游戏训练：《抓取苹果》（有机填充实时 21 点 2D 小手 + 顶部下移预留 AI 实时语音陪伴框）：
+ * - 顶栏：单态动态状态胶囊 + 原有 3 钮（切镜头 / 画中画 / 说明）；
+ * - 左上方（与右上角相机画中画并排）：「AI 实时陪伴框」，默认开启常开免提 VAD 监听与三级本地路由，
+ *   播报期间硬件半双工防回声门控，入场/抓住/落篮/错手均使用预制百炼暖声 0ms 反馈；
+ * - 中部果园舞台上沿下移，内部使用 60/120fps 高刷有机填充 2D 小手（100% 跟随实时 21 关节姿态）。
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Camera,
   CameraOff,
   ChevronLeft,
   Eye,
   Info,
+  Mic,
+  MicOff,
   Pause,
   Play,
-  Volume2,
-  VolumeX,
+  RotateCcw,
+  ShieldAlert,
 } from "lucide-react";
 
 import { androidHostActions } from "../adapters/androidBridge";
+import {
+  checkBackendHealth,
+  requestCloudChat,
+  requestCloudChatStream,
+} from "../adapters/backendClient";
+import {
+  createStreamingSpeaker,
+  isHandsFreeAvailable,
+  playCoachClip,
+  setCloudTtsAvailable,
+  setHandsFreeMuted,
+  speakText,
+  startHandsFreeListening,
+  stopHandsFreeListening,
+  stopSpeaking,
+  type StreamingSpeaker,
+} from "../adapters/voiceBridge";
 import { webLog } from "../adapters/webLog";
 import { useFrameSourceApi } from "../app/FrameSourceContext";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
+import { FlipCameraIcon } from "../components/TwinTrainingWidgets";
 import { evaluateFiveDim } from "../evaluator/fiveDimEvaluator";
 import {
   loadAdoptedPrescription,
@@ -31,6 +50,10 @@ import {
 } from "../storage/localArchive";
 import { handLabelZh, loadBaseline } from "../training/baselineStore";
 import { handFlexion, isFrameTrackable } from "../training/fingerMetrics";
+import {
+  routeVoiceUtterance,
+  type LocalVoiceCommand,
+} from "../training/voiceIntentRouter";
 import type { HandStateFrame, TrainingHand } from "../types/protocol";
 import {
   LiveHand2DCanvas,
@@ -39,39 +62,51 @@ import {
 } from "./LiveHand2D";
 import { OrchardAppleSvg, OrchardBasketSvg } from "./OrchardArtwork";
 
-const DEFAULT_TARGET_APPLES = 12;
+const DEFAULT_TARGET_APPLES = 8;
 const HOLD_TARGET_MS = 350;
 const OPEN_RELEASE_DEG = 28;
 const FRAME_STALE_MS = 900;
 const MAX_RECORDED_FRAMES = 900;
 const RECORD_INTERVAL_MS = 65;
-/** HUD 数字与进度环的节流刷新周期（手部 Canvas 自身以 60/120fps 零 React 渲染运行）。 */
 const HUD_REFRESH_MS = 90;
-/** 掌心对准苹果的判定半径（舞台百分比坐标系，宽松舒适便于康复训练）。 */
 const ALIGN_RADIUS_PCT = 21;
 const WRONG_HAND_DEBOUNCE_FRAMES = 4;
+const ECHO_TAIL_GUARD_MS = 450;
 
 type AppleStage = "hanging" | "held" | "falling";
 
-/** 在舞台中心柔和区域随机生成下一颗苹果的位置（避免紧贴上一颗）。 */
+type CompanionPhase =
+  | "paused"
+  | "opening"
+  | "listening"
+  | "speaking_user"
+  | "transcribing"
+  | "thinking"
+  | "speaking_ai"
+  | "emergency"
+  | "unavailable";
+
+function stripInlineMarkdown(raw: string): string {
+  return raw.replace(/\*\*(.*?)\*\*/g, "$1").replace(/[`#>*_~]/g, "");
+}
+
 function spawnNextApplePos(prev: StagePos | null): StagePos {
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const xPct = 28 + Math.random() * 44; // 28% ~ 72%
-    const yPct = 26 + Math.random() * 34; // 26% ~ 60%
+    const xPct = 28 + Math.random() * 44;
+    const yPct = 28 + Math.random() * 34;
     if (!prev || Math.hypot(xPct - prev.xPct, yPct - prev.yPct) >= 15) {
       return { xPct, yPct };
     }
   }
-  return { xPct: 50, yPct: 40 };
+  return { xPct: 50, yPct: 44 };
 }
 
-/** 将归一化 wristPos [-1, 1] 映射到舞台掌心百分比坐标。 */
 function mapWristToStagePos(wx: number, wy: number): StagePos {
   const cx = Math.max(-0.85, Math.min(0.85, wx));
   const cy = Math.max(-0.85, Math.min(0.85, wy));
   return {
     xPct: 50 + cx * 36,
-    yPct: 50 - cy * 30,
+    yPct: 52 - cy * 30,
   };
 }
 
@@ -104,12 +139,12 @@ export function OrchardHarvestGame({
   const targetApples = useMemo(() => {
     const cycles = prescription?.planSummary.cycles;
     if (!cycles) return DEFAULT_TARGET_APPLES;
-    return Math.max(6, Math.min(16, cycles * 4));
+    return Math.max(6, Math.min(12, cycles * 4));
   }, [prescription]);
 
   const [paused, setPaused] = useState(false);
+  const [emergencyPaused, setEmergencyPaused] = useState(false);
   const [pipVisible, setPipVisible] = useState(true);
-  const [voiceOn, setVoiceOn] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
 
   const [harvested, setHarvested] = useState(0);
@@ -124,7 +159,17 @@ export function OrchardHarvestGame({
   const [wrongHand, setWrongHand] = useState(false);
   const [plusOneKey, setPlusOneKey] = useState(0);
 
-  // 高频手部位置与状态仅保存在 ref，由 LiveHand2DCanvas 在 60/120fps RAF 中直接绘制
+  // 左上方 AI 实时陪伴状态（默认开启）
+  const [companionEnabled, setCompanionEnabled] = useState(true);
+  const [companionPhase, setCompanionPhase] = useState<CompanionPhase>(() =>
+    isHandsFreeAvailable() ? "opening" : "unavailable"
+  );
+  const [lastUserSpeech, setLastUserSpeech] = useState("");
+  const [aiReplyText, setAiReplyText] = useState("");
+  const [routeBadge, setRouteBadge] = useState<string | null>(null);
+  const [companionError, setCompanionError] = useState<string | null>(null);
+  const [voiceLevel, setVoiceLevel] = useState(0);
+
   const targetPosRef = useRef<StagePos>({ xPct: 50, yPct: 56 });
   const visualStateRef = useRef<LiveHand2DVisualState>({
     tracked: false,
@@ -134,9 +179,24 @@ export function OrchardHarvestGame({
     stage: "hanging",
   });
   const appleElRef = useRef<HTMLDivElement | null>(null);
+  const companionBodyRef = useRef<HTMLDivElement | null>(null);
+  const streamSpeakerRef = useRef<StreamingSpeaker | null>(null);
+  const echoTimerRef = useRef<number | null>(null);
+  const revealTimerRef = useRef<number | null>(null);
+  const releaseGuardRef = useRef<number | null>(null);
+  const cloudOnlineRef = useRef(false);
+  const lastProactiveVoiceMsRef = useRef(0);
+  const lastWrongVoiceMsRef = useRef(0);
 
   const pausedRef = useRef(false);
-  pausedRef.current = paused;
+  pausedRef.current = paused || emergencyPaused;
+  const emergencyPausedRef = useRef(false);
+  emergencyPausedRef.current = emergencyPaused;
+  const companionEnabledRef = useRef(true);
+  companionEnabledRef.current = companionEnabled;
+  const companionPhaseRef = useRef<CompanionPhase>(companionPhase);
+  companionPhaseRef.current = companionPhase;
+
   const stageRef = useRef<AppleStage>("hanging");
   const applePosRef = useRef<StagePos>(applePos);
   applePosRef.current = applePos;
@@ -154,60 +214,214 @@ export function OrchardHarvestGame({
   const recordedFramesRef = useRef<HandStateFrame[]>([]);
   const lastRecordTsRef = useRef(0);
   const lastFrameSeenMsRef = useRef(0);
-  const voiceOnRef = useRef(false);
-  voiceOnRef.current = voiceOn;
 
+  const liveCtxRef = useRef({
+    handText,
+    expectedHand,
+    otherHand,
+    targetFlexDeg,
+    targetApples,
+    harvested,
+    flexDeg,
+    facing: source.bridgeState?.cameraFacing ?? ("rear" as "rear" | "front"),
+  });
+  liveCtxRef.current = {
+    handText,
+    expectedHand,
+    otherHand,
+    targetFlexDeg,
+    targetApples,
+    harvested,
+    flexDeg,
+    facing: source.bridgeState?.cameraFacing ?? "rear",
+  };
+
+  const clearPlaybackTimers = useCallback(() => {
+    if (echoTimerRef.current !== null) {
+      window.clearTimeout(echoTimerRef.current);
+      echoTimerRef.current = null;
+    }
+    if (revealTimerRef.current !== null) {
+      window.clearInterval(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    if (releaseGuardRef.current !== null) {
+      window.clearTimeout(releaseGuardRef.current);
+      releaseGuardRef.current = null;
+    }
+  }, []);
+
+  const releaseEchoGate = useCallback(() => {
+    if (echoTimerRef.current !== null) {
+      window.clearTimeout(echoTimerRef.current);
+    }
+    echoTimerRef.current = window.setTimeout(() => {
+      echoTimerRef.current = null;
+      if (companionEnabledRef.current) {
+        setHandsFreeMuted(false);
+        setCompanionPhase(emergencyPausedRef.current ? "emergency" : "listening");
+      }
+    }, ECHO_TAIL_GUARD_MS);
+  }, []);
+
+  const speakShortWithEchoGate = useCallback(
+    (
+      text: string,
+      options?: { clipId?: string; nextPhaseAfter?: CompanionPhase }
+    ) => {
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
+      streamSpeakerRef.current = null;
+      setHandsFreeMuted(true);
+      setCompanionPhase(
+        options?.nextPhaseAfter === "emergency" ? "emergency" : "speaking_ai"
+      );
+
+      const onFinished = () => {
+        if (options?.nextPhaseAfter === "paused") {
+          setCompanionEnabled(false);
+          return;
+        }
+        releaseEchoGate();
+      };
+
+      const ok = options?.clipId
+        ? playCoachClip(options.clipId, text, onFinished)
+        : speakText(text, onFinished);
+      if (!ok) onFinished();
+    },
+    [clearPlaybackTimers, releaseEchoGate]
+  );
+
+  const deliverGameCue = useCallback(
+    (clipId: string, badge: string, text: string, bypassCooldown = false) => {
+      if (!companionEnabledRef.current || emergencyPausedRef.current) return;
+      if (companionPhaseRef.current !== "listening") return;
+      const now = Date.now();
+      if (!bypassCooldown && now - lastProactiveVoiceMsRef.current < 8500) {
+        return;
+      }
+      lastProactiveVoiceMsRef.current = now;
+      setLastUserSpeech("");
+      setRouteBadge(badge);
+      setAiReplyText(text);
+      speakShortWithEchoGate(text, { clipId });
+    },
+    [speakShortWithEchoGate]
+  );
+
+  const deliverGameCueRef = useRef(deliverGameCue);
+  deliverGameCueRef.current = deliverGameCue;
+
+  const restartGame = useCallback(() => {
+    finishedRef.current = false;
+    harvestedRef.current = 0;
+    holdSinceRef.current = null;
+    stageRef.current = "hanging";
+    visualStateRef.current.stage = "hanging";
+    visualStateRef.current.holdProgress = 0;
+    recordedFramesRef.current = [];
+    lastRecordTsRef.current = 0;
+    startedAtRef.current = Date.now();
+    const nextSpot = spawnNextApplePos(null);
+    applePosRef.current = nextSpot;
+    setApplePos(nextSpot);
+    setHarvested(0);
+    setStage("hanging");
+    setHoldProgress(0);
+    setPaused(false);
+    setEmergencyPaused(false);
+  }, []);
+
+  const finishAndEvaluate = useCallback(
+    (completedCount: number) => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
+      stopSpeaking();
+      stopHandsFreeListening();
+
+      const durationSec = Math.max(1, (Date.now() - startedAtRef.current) / 1000);
+      const sessionId = `orchard_${Date.now()}`;
+      const frames = recordedFramesRef.current;
+      const assessment = evaluateFiveDim({
+        sessionId,
+        mode: "game_orchard",
+        frames,
+        baseline,
+        durationSec,
+        taskMetrics: {
+          completedReps: completedCount,
+          targetReps: targetApples,
+        },
+      });
+
+      setPendingSettlement({
+        assessment,
+        handedness: expectedHand,
+        completedReps: completedCount,
+        targetReps: targetApples,
+        frames,
+        createdAt: Date.now(),
+      });
+      onCompleteToReport();
+    },
+    [
+      baseline,
+      clearPlaybackTimers,
+      expectedHand,
+      onCompleteToReport,
+      targetApples,
+    ]
+  );
+
+  const finishRef = useRef(finishAndEvaluate);
+  finishRef.current = finishAndEvaluate;
+
+  const { isAndroidHost, setLocalMockPattern } = source;
   useEffect(() => {
     webLog.info("P03 OrchardHarvestGame mount");
     androidHostActions.setCaptureActive(true);
     androidHostActions.setCameraPreviewVisible(true);
+
+    void checkBackendHealth().then((st) => {
+      cloudOnlineRef.current = st.reachable;
+      setCloudTtsAvailable(st.reachable && (st.voiceConfigured ?? true));
+    });
+
+    // 入场主动开场语音引导（预制百炼暖声 0ms 播报）
+    const introTimer = window.setTimeout(() => {
+      deliverGameCueRef.current(
+        "orchard_intro",
+        "游戏引导",
+        "欢迎来到果园丰收，请把掌心对准红苹果，握拳抓住再张开手放进果篮！",
+        true
+      );
+    }, 950);
+
     return () => {
-      webLog.info("P03 OrchardHarvestGame unmount -> setCaptureActive(false)");
+      window.clearTimeout(introTimer);
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
+      streamSpeakerRef.current = null;
+      stopSpeaking();
+      stopHandsFreeListening();
       androidHostActions.setCaptureActive(false);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     androidHostActions.setCameraPreviewVisible(pipVisible);
   }, [pipVisible]);
 
-  const { isAndroidHost, setLocalMockPattern } = source;
   useEffect(() => {
     if (isAndroidHost) return;
     setLocalMockPattern("fist");
   }, [isAndroidHost, setLocalMockPattern]);
 
-  const finishAndEvaluate = (completedCount: number) => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-
-    const durationSec = Math.max(1, (Date.now() - startedAtRef.current) / 1000);
-    const sessionId = `orchard_${Date.now()}`;
-    const frames = recordedFramesRef.current;
-    const assessment = evaluateFiveDim({
-      sessionId,
-      mode: "game_orchard",
-      frames,
-      baseline,
-      durationSec,
-      taskMetrics: {
-        completedReps: completedCount,
-        targetReps: targetApples,
-      },
-    });
-
-    setPendingSettlement({
-      assessment,
-      handedness: expectedHand,
-      completedReps: completedCount,
-      targetReps: targetApples,
-      frames,
-      createdAt: Date.now(),
-    });
-    onCompleteToReport();
-  };
-
-  // 切换目标手别时重置本局录制与错误手别提示
+  // 切换目标手别时重置录制
   useEffect(() => {
     wrongHandStreakRef.current = 0;
     wrongHandRef.current = false;
@@ -218,10 +432,249 @@ export function OrchardHarvestGame({
     startedAtRef.current = Date.now();
   }, [expectedHand]);
 
-  const finishRef = useRef(finishAndEvaluate);
-  finishRef.current = finishAndEvaluate;
+  // ---------- 三级本地语音路由与云端问答 ----------
 
-  // 事件驱动帧订阅：高频视觉态直接写 ref（零 React 重渲染），仅离散事件/节流 HUD 更新 React state
+  const executeLocalCommand = useCallback(
+    (cmd: LocalVoiceCommand, reply: string, clipId: string) => {
+      const ctx = liveCtxRef.current;
+      setRouteBadge("端侧指令");
+      setAiReplyText(reply);
+      switch (cmd) {
+        case "reset":
+          restartGame();
+          break;
+        case "resume_training":
+          setEmergencyPaused(false);
+          setPaused(false);
+          break;
+        case "switch_left":
+          if (ctx.expectedHand !== "left") onSwitchExpectedHand("left");
+          break;
+        case "switch_right":
+          if (ctx.expectedHand !== "right") onSwitchExpectedHand("right");
+          break;
+        case "flip_camera":
+          androidHostActions.switchCamera(ctx.facing === "rear" ? "front" : "rear");
+          break;
+        case "toggle_pip":
+          setPipVisible((v) => !v);
+          break;
+        case "finish_report":
+          finishRef.current(harvestedRef.current);
+          return;
+        case "pause_companion":
+          speakShortWithEchoGate(reply, { clipId, nextPhaseAfter: "paused" });
+          return;
+        default:
+          break;
+      }
+      speakShortWithEchoGate(reply, { clipId });
+    },
+    [onSwitchExpectedHand, restartGame, speakShortWithEchoGate]
+  );
+
+  const handleCloudQa = useCallback(
+    async (question: string) => {
+      const ctx = liveCtxRef.current;
+      setRouteBadge("云端解答");
+      setCompanionPhase("thinking");
+      setAiReplyText("好的，我结合您当前抓握状态看一下…");
+      setHandsFreeMuted(true);
+
+      playCoachClip("wait_moment", "好的，您稍等。");
+
+      const realtimeSummary = [
+        `正在进行${ctx.handText}《抓取苹果》趣味抓握训练（已摘 ${ctx.harvested}/${ctx.targetApples} 颗）`,
+        ctx.flexDeg !== null ? `实时握拳弯曲角 ${ctx.flexDeg}°` : null,
+        `目标握拳角 ${ctx.targetFlexDeg}°`,
+      ]
+        .filter(Boolean)
+        .join("，");
+
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
+
+      let fullStreamed = "";
+      let revealedLen = 0;
+      let revealStarted = false;
+      let streamDone = false;
+
+      const startSyncedReveal = () => {
+        if (revealStarted) return;
+        revealStarted = true;
+        if (releaseGuardRef.current !== null) {
+          window.clearTimeout(releaseGuardRef.current);
+          releaseGuardRef.current = null;
+        }
+        setCompanionPhase("speaking_ai");
+        revealedLen = Math.min(fullStreamed.length, 4);
+        if (revealedLen > 0) {
+          setAiReplyText(stripInlineMarkdown(fullStreamed.slice(0, revealedLen)));
+        }
+        revealTimerRef.current = window.setInterval(() => {
+          if (revealedLen < fullStreamed.length) {
+            revealedLen = Math.min(fullStreamed.length, revealedLen + 1);
+            setAiReplyText(stripInlineMarkdown(fullStreamed.slice(0, revealedLen)));
+          } else if (streamDone && revealTimerRef.current !== null) {
+            window.clearInterval(revealTimerRef.current);
+            revealTimerRef.current = null;
+          }
+        }, 135);
+      };
+
+      const speaker = createStreamingSpeaker({
+        onAudioStart: startSyncedReveal,
+        onAllDone: () => {
+          if (revealTimerRef.current !== null) {
+            window.clearInterval(revealTimerRef.current);
+            revealTimerRef.current = null;
+          }
+          if (fullStreamed) setAiReplyText(stripInlineMarkdown(fullStreamed));
+          releaseEchoGate();
+        },
+      });
+      streamSpeakerRef.current = speaker;
+
+      let usedStream = false;
+      let cloud = await requestCloudChatStream(
+        {
+          handedness: ctx.expectedHand,
+          message: question,
+          activePlanSummary: realtimeSummary,
+          voiceMode: true,
+        },
+        {
+          onDelta: (delta) => {
+            fullStreamed += delta;
+            if (!usedStream) {
+              usedStream = true;
+              releaseGuardRef.current = window.setTimeout(startSyncedReveal, 4000);
+            }
+            speaker.pushDelta(delta);
+          },
+        }
+      );
+
+      if (cloud && usedStream) {
+        fullStreamed = cloud.reply;
+        streamDone = true;
+        speaker.finish();
+        streamSpeakerRef.current = null;
+        return;
+      }
+
+      speaker.cancel();
+      streamSpeakerRef.current = null;
+      clearPlaybackTimers();
+
+      if (!cloud && cloudOnlineRef.current) {
+        cloud = await requestCloudChat({
+          handedness: ctx.expectedHand,
+          message: question,
+          activePlanSummary: realtimeSummary,
+          voiceMode: true,
+        });
+      }
+
+      if (cloud?.reply) {
+        const clean = stripInlineMarkdown(cloud.reply);
+        setAiReplyText(clean);
+        speakShortWithEchoGate(clean);
+      } else {
+        const fallback = "请先将掌心慢慢移到红苹果上方，握拳稳住半秒再自然张开即可。";
+        setAiReplyText(fallback);
+        speakShortWithEchoGate(fallback);
+      }
+    },
+    [clearPlaybackTimers, releaseEchoGate, speakShortWithEchoGate]
+  );
+
+  const handleRecognizedSentence = useCallback(
+    (text: string) => {
+      setLastUserSpeech(text);
+      setCompanionError(null);
+      const decision = routeVoiceUtterance(text);
+      if (decision.level === 0) {
+        setEmergencyPaused(true);
+        setRouteBadge("紧急保护");
+        setAiReplyText(decision.reply);
+        speakShortWithEchoGate(decision.reply, {
+          clipId: decision.clipId,
+          nextPhaseAfter: "emergency",
+        });
+        return;
+      }
+      if (decision.level === 1) {
+        executeLocalCommand(decision.command, decision.reply, decision.clipId);
+        return;
+      }
+      void handleCloudQa(decision.cleanedText);
+    },
+    [executeLocalCommand, handleCloudQa, speakShortWithEchoGate]
+  );
+
+  const sentenceHandlerRef = useRef(handleRecognizedSentence);
+  sentenceHandlerRef.current = handleRecognizedSentence;
+
+  // 常开免提 VAD 监听生命周期（仅依赖开关状态，避免高频帧打断麦克风）
+  useEffect(() => {
+    if (!companionEnabled) {
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
+      streamSpeakerRef.current = null;
+      stopSpeaking();
+      stopHandsFreeListening();
+      setVoiceLevel(0);
+      setCompanionPhase("paused");
+      return;
+    }
+    if (!isHandsFreeAvailable()) {
+      setCompanionPhase("unavailable");
+      return;
+    }
+    setCompanionError(null);
+    setCompanionPhase("opening");
+    const ok = startHandsFreeListening({
+      onReady: () => {
+        setCompanionError(null);
+        setCompanionPhase(emergencyPausedRef.current ? "emergency" : "listening");
+      },
+      onLevel: (rms) => setVoiceLevel(Math.min(1, rms * 5.5)),
+      onSpeechStart: () => {
+        setCompanionError(null);
+        setCompanionPhase("speaking_user");
+      },
+      onTranscribing: () => setCompanionPhase("transcribing"),
+      onSentence: (text) => sentenceHandlerRef.current(text),
+      onIgnored: () =>
+        setCompanionPhase(emergencyPausedRef.current ? "emergency" : "listening"),
+      onError: (reason) => {
+        setCompanionError(reason);
+        setCompanionPhase((cur) => (cur === "transcribing" ? "listening" : cur));
+      },
+      onStopped: () => {
+        setVoiceLevel(0);
+        setCompanionPhase("paused");
+        setCompanionEnabled(false);
+      },
+    });
+    if (!ok) {
+      setCompanionPhase("paused");
+      setCompanionEnabled(false);
+      setCompanionError("麦克风忙碌，请点「开启」重试");
+    }
+    return () => {
+      stopHandsFreeListening();
+    };
+  }, [companionEnabled, clearPlaybackTimers]);
+
+  useEffect(() => {
+    const el = companionBodyRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [aiReplyText]);
+
+  // ---------- 30Hz 手部帧订阅（零逐帧 React 渲染） ----------
+
   useEffect(() => {
     const unsub = source.subscribe((frame) => {
       if (pausedRef.current || finishedRef.current) return;
@@ -244,7 +697,6 @@ export function OrchardHarvestGame({
         : mapWristToStagePos(frame.wristPos[0], frame.wristPos[1]);
       targetPosRef.current = nextHandPos;
 
-      // 校验当前手别是否为目标手（仿真流跳过校验）
       const mismatch =
         !isMockStream &&
         (frame.handedness === "left" || frame.handedness === "right") &&
@@ -272,6 +724,15 @@ export function OrchardHarvestGame({
           if (lastHudHoldRef.current !== 0) {
             lastHudHoldRef.current = 0;
             setHoldProgress(0);
+          }
+          if (nowMs - lastWrongVoiceMsRef.current >= 12_000) {
+            lastWrongVoiceMsRef.current = nowMs;
+            deliverGameCueRef.current(
+              "warn_wrong_hand",
+              "手别提醒",
+              "当前检测到另一只手，请换回目标手继续练习哦。",
+              true
+            );
           }
           return;
         }
@@ -317,7 +778,11 @@ export function OrchardHarvestGame({
             setStage("held");
             lastHudHoldRef.current = 1;
             setHoldProgress(1);
-            if (voiceOnRef.current) androidHostActions.speak("抓住了，张开手放进果篮");
+            deliverGameCueRef.current(
+              "orchard_grab",
+              "抓住苹果",
+              "抓住啦！现在慢慢张开手掌放进果篮。"
+            );
           }
         } else {
           holdSinceRef.current = null;
@@ -326,7 +791,6 @@ export function OrchardHarvestGame({
       } else if (curStage === "held") {
         nextHold = 1;
         if (flex <= OPEN_RELEASE_DEG) {
-          // 从当前松手掌心位置无缝交回 CSS 过渡，让苹果自然飞向右下角果篮
           const appleEl = appleElRef.current;
           if (appleEl) {
             appleEl.style.left = `${targetPosRef.current.xPct.toFixed(1)}%`;
@@ -345,7 +809,14 @@ export function OrchardHarvestGame({
           harvestedRef.current = nextCount;
           setHarvested(nextCount);
           setPlusOneKey((k) => k + 1);
-          if (voiceOnRef.current) androidHostActions.speak(`太棒了，第${nextCount}个`);
+
+          if (nextCount === 1 || nextCount % 3 === 0) {
+            deliverGameCueRef.current(
+              "orchard_drop",
+              "丰收鼓励",
+              "太棒了，稳稳落进果篮，继续摘下一颗吧！"
+            );
+          }
 
           window.setTimeout(() => {
             if (finishedRef.current) return;
@@ -368,7 +839,6 @@ export function OrchardHarvestGame({
         stageRef.current === "held" || (inRange && flex >= targetFlexDeg);
       visualStateRef.current.holdProgress = nextHold;
 
-      // 仅离散状态变化立即触发 React 更新；连续数字/进度环按 ~11Hz 节流，彻底释放主线程
       if (!trackedRef.current) {
         trackedRef.current = true;
         setTracked(true);
@@ -434,32 +904,50 @@ export function OrchardHarvestGame({
   const facing = source.bridgeState?.cameraFacing ?? "rear";
   const isMock = source.latestFrame?.source === "mock_glove";
 
-  const cueText = paused
-    ? "游戏已暂停，点击继续"
-    : !tracked
-      ? `请将${handText}置于镜头前`
-      : wrongHand
-        ? `检测到${otherHandText}，请换用${handText}`
-        : stage === "held"
-          ? "抓住啦！张开手掌放进果篮"
-          : stage === "falling"
-            ? "太棒了！苹果落入果篮"
-            : !aligned
-              ? "移动掌心对准苹果"
-              : flexDeg !== null && flexDeg >= targetFlexDeg
-                ? "对准了，保持握紧..."
-                : `已对准！握拳至 ${targetFlexDeg}° 摘下`;
-
-  const cueTone = wrongHand
-    ? "warn"
+  const topChipClass = wrongHand
+    ? "is-warn"
     : stage === "held" || stage === "falling" || aligned
-      ? "ok"
-      : "info";
+      ? "is-tracking"
+      : tracked
+        ? "is-tracking"
+        : "is-idle";
+
+  const topChipText = paused || emergencyPaused
+    ? "已暂停"
+    : !tracked
+      ? `请伸出${handText}`
+      : wrongHand
+        ? `请换${handText}`
+        : stage === "held"
+          ? "抓住啦 · 张开放入果篮"
+          : aligned
+            ? `已对准 · 握拳至 ${targetFlexDeg}°`
+            : "移动掌心对准苹果";
+
+  const companionStatusLabel =
+    companionPhase === "emergency"
+      ? "安全暂停"
+      : companionPhase === "speaking_user"
+        ? "正在听您说…"
+        : companionPhase === "transcribing"
+          ? "识别中…"
+          : companionPhase === "thinking"
+            ? "思考中…"
+            : companionPhase === "speaking_ai"
+              ? "AI 陪伴中"
+              : companionPhase === "listening"
+                ? "聆听中"
+                : companionPhase === "opening"
+                  ? "开启中…"
+                  : companionPhase === "unavailable"
+                    ? "需真机麦克风"
+                    : "已暂停";
 
   const reachedNow =
     stage === "held" || (aligned && flexDeg !== null && flexDeg >= targetFlexDeg);
+  const reserveRightForPip = isAndroidHost && pipVisible;
+  const barMultipliers = [0.55, 0.9, 1.0, 0.85, 0.5];
 
-  // 苹果坐标：枝头在随机点；抓住时由 Canvas RAF 同步 translate3d；落篮飞向右下角果篮
   const activeAppleStyle =
     stage === "falling"
       ? { left: "84%", top: "84%" }
@@ -469,6 +957,7 @@ export function OrchardHarvestGame({
 
   return (
     <div className="p3">
+      {/* 顶栏：与 P02 一致的单态状态胶囊 + 3 个工具钮 */}
       <header className="p2-topbar">
         <button
           type="button"
@@ -478,7 +967,13 @@ export function OrchardHarvestGame({
         >
           <ChevronLeft size={22} />
         </button>
-        <h1 className="p2-title">抓取苹果 · {handText}</h1>
+        <div className="p2-title-group">
+          <h1 className="p2-title">3/3 抓取苹果 · {handText}</h1>
+          <span className={`p2-top-chip ${topChipClass}`} role="status">
+            <i className="p2-dot" />
+            {topChipText}
+          </span>
+        </div>
         <div className="p2-actions">
           {isAndroidHost ? (
             <>
@@ -492,7 +987,7 @@ export function OrchardHarvestGame({
                   )
                 }
               >
-                <Camera size={18} />
+                <FlipCameraIcon facing={facing} />
               </button>
               <button
                 type="button"
@@ -500,7 +995,7 @@ export function OrchardHarvestGame({
                 aria-label={pipVisible ? "折叠相机小窗" : "展开相机小窗"}
                 onClick={() => setPipVisible((v) => !v)}
               >
-                {pipVisible ? <Eye size={18} /> : <CameraOff size={18} />}
+                {pipVisible ? <Camera size={19} /> : <CameraOff size={19} />}
               </button>
             </>
           ) : (
@@ -510,44 +1005,108 @@ export function OrchardHarvestGame({
               aria-label="仿真预览"
               onClick={() => source.setLocalMockEnabled(!source.localMockEnabled)}
             >
-              <Eye size={18} />
+              <Eye size={19} />
             </button>
           )}
-          <button
-            type="button"
-            className={`p2-iconbtn ${voiceOn ? "is-on" : ""}`}
-            aria-label="语音鼓励"
-            onClick={() => setVoiceOn((v) => !v)}
-          >
-            {voiceOn ? <Volume2 size={18} /> : <VolumeX size={18} />}
-          </button>
           <button
             type="button"
             className="p2-iconbtn"
             aria-label="游戏说明"
             onClick={() => setInfoOpen(true)}
           >
-            <Info size={18} />
+            <Info size={19} />
           </button>
         </div>
       </header>
 
-      <div className="p3-cue-wrap">
-        <span className={`p3-cue tone-${cueTone}`} aria-live="polite">
-          {cueText}
-        </span>
-        {wrongHand && (
+      {/* 左上方 AI 实时陪伴框（游戏舞台上沿下移留出此区域，与右上 PiP 并排） */}
+      <section
+        className={`p2-companion p3-companion is-${companionPhase} ${emergencyPaused ? "is-emergency" : ""} ${reserveRightForPip ? "with-pip" : ""}`}
+        aria-label="果园游戏 AI 实时陪伴区"
+      >
+        <div className="p2-companion-head">
+          <div className="p2-companion-status">
+            {emergencyPaused ? (
+              <ShieldAlert size={14} className="p2-emg-icon" />
+            ) : (
+              <span className="p2-companion-dot" aria-hidden="true" />
+            )}
+            <span>{companionStatusLabel}</span>
+            {routeBadge && !emergencyPaused && (
+              <span className="p2-route-tag">{routeBadge}</span>
+            )}
+            {(companionPhase === "listening" || companionPhase === "speaking_user") && (
+              <span className="p2-mini-wave" aria-hidden="true">
+                {barMultipliers.map((m, idx) => {
+                  const h =
+                    companionPhase === "speaking_user"
+                      ? 5 + Math.round(voiceLevel * 12 * m)
+                      : 4 + Math.round(voiceLevel * 5 * m);
+                  return <i key={idx} style={{ height: `${h}px` }} />;
+                })}
+              </span>
+            )}
+          </div>
+
           <button
             type="button"
-            className="p3-switch-hand-btn"
-            onClick={() => onSwitchExpectedHand(otherHand)}
+            className={`p2-companion-toggle ${companionEnabled ? "is-on" : ""}`}
+            onClick={() => setCompanionEnabled((v) => !v)}
           >
+            {companionEnabled ? <Mic size={13} /> : <MicOff size={13} />}
+            <span>{companionEnabled ? "暂停" : "开启"}</span>
+          </button>
+        </div>
+
+        {lastUserSpeech && (
+          <div className="p2-user-echo">您：{lastUserSpeech}</div>
+        )}
+
+        <div ref={companionBodyRef} className="p2-companion-body">
+          {companionError && (
+            <p className="p2-companion-err">{companionError}</p>
+          )}
+          {aiReplyText ? (
+            <p className="p2-ai-reply">{aiReplyText}</p>
+          ) : (
+            <p className="p2-companion-placeholder">
+              {companionEnabled
+                ? "免提陪伴已开启，对准红苹果握拳摘取；累了直接说“手痛”或“换左手”"
+                : "实时陪伴已暂停，点右上角「开启」恢复"}
+            </p>
+          )}
+
+          {emergencyPaused && (
+            <div className="p2-emg-actions">
+              <button
+                type="button"
+                className="p2-emg-btn is-resume"
+                onClick={() => {
+                  setEmergencyPaused(false);
+                  setRouteBadge(null);
+                  setCompanionPhase(companionEnabled ? "listening" : "paused");
+                }}
+              >
+                恢复游戏
+              </button>
+              <button type="button" className="p2-emg-btn" onClick={onBack}>
+                返回首页
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {wrongHand && (
+        <div className="p2-banner" role="alert">
+          <span>检测到{otherHandText}，已暂停抓握；请换用{handText}</span>
+          <button type="button" onClick={() => onSwitchExpectedHand(otherHand)}>
             改练{otherHandText}
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* 夜色果园舞台：中心柔和随机苹果 + 高刷 Canvas 2D 运动学小手 + 果篮 */}
+      {/* 下移后的夜色果园舞台：红苹果 + 60/120fps 有机填充实时 21 点 2D 小手 + 果篮 */}
       <div className="p3-stage">
         <div className="p3-sky-glow" aria-hidden="true" />
 
@@ -565,7 +1124,6 @@ export function OrchardHarvestGame({
           <path d="M296 20 C310 4, 330 10, 322 26 C314 36, 302 32, 296 20 Z" fill="#22C55E" opacity="0.85" />
         </svg>
 
-        {/* 目标红苹果（对准时外圈高亮提示） */}
         <div
           ref={appleElRef}
           className={`p3-apple-actor is-${stage} ${aligned && stage === "hanging" ? "is-aligned" : ""}`}
@@ -607,7 +1165,6 @@ export function OrchardHarvestGame({
           </div>
         )}
 
-        {/* 60/120fps 高刷 Canvas 2D 实时运动学小手（零 React 逐帧重渲染） */}
         <LiveHand2DCanvas
           frameRef={source.liveFrameRef}
           targetPosRef={targetPosRef}
@@ -616,11 +1173,12 @@ export function OrchardHarvestGame({
         />
 
         <div className="p3-basket-wrap" aria-hidden="true">
-          <OrchardBasketSvg count={Math.min(harvested, 8)} bounceKey={plusOneKey} />
+          <OrchardBasketSvg count={harvested} bounceKey={harvested} />
         </div>
       </div>
 
-      <section className="p3-hud" aria-label="采摘进度">
+      {/* 紧凑底部 HUD 与控制条 */}
+      <div className="p3-hud">
         <div className="p3-hud-card">
           <span className="p3-hud-label">已摘苹果</span>
           <strong className="p3-hud-val is-green">
@@ -629,17 +1187,17 @@ export function OrchardHarvestGame({
           </strong>
         </div>
         <div className="p3-hud-card">
-          <span className="p3-hud-label">当前弯曲角</span>
+          <span className="p3-hud-label">当前握拳角</span>
           <div className="p3-hud-angle-row">
             <strong className="p3-hud-val is-cyan">
               {flexDeg === null ? "--" : `${flexDeg}°`}
             </strong>
             <span className={`p3-chip ${reachedNow ? "is-ok" : ""}`}>
-              {reachedNow ? "已达标" : aligned ? "握紧摘果" : "移向苹果"}
+              目标 {targetFlexDeg}°
             </span>
           </div>
         </div>
-      </section>
+      </div>
 
       <div className="p3-footer">
         <button
@@ -647,13 +1205,21 @@ export function OrchardHarvestGame({
           className="p3-btn is-secondary"
           onClick={() => setPaused((v) => !v)}
         >
-          {paused ? <Play size={18} /> : <Pause size={18} />}
+          {paused ? <Play size={17} /> : <Pause size={17} />}
           {paused ? "继续" : "暂停"}
         </button>
         <button
           type="button"
+          className="p3-btn is-icon-reset"
+          aria-label="重新开始"
+          onClick={restartGame}
+        >
+          <RotateCcw size={17} />
+        </button>
+        <button
+          type="button"
           className="p3-btn is-primary"
-          onClick={() => finishAndEvaluate(harvestedRef.current)}
+          onClick={() => finishAndEvaluate(harvested)}
         >
           结束并结算
         </button>
@@ -668,12 +1234,15 @@ export function OrchardHarvestGame({
         <InfoList
           rows={[
             { label: "数据来源", value: isMock ? "仿真测试源" : `视觉 · ${facing === "front" ? "前置" : "后置"}摄像头` },
-            { label: "空间对准", value: "将掌心移至苹果光环内即可触发抓握" },
-            { label: "抓握得分", value: `握拳 ≥ ${targetFlexDeg}° 保持 0.35s 抓住，张手 ≤ ${OPEN_RELEASE_DEG}° 落篮` },
-            { label: "未接入通道", value: "张力、IMU（纯视觉端侧解算）" },
+            { label: "手部渲染", value: "实时 MediaPipe 21 关节有机填充渲染" },
+            { label: "抓握目标", value: `掌心对准苹果，握拳 ≥ ${targetFlexDeg}° 保持 0.35 秒` },
+            { label: "释放得分", value: `手掌张开至 ≤ ${OPEN_RELEASE_DEG}° 放入果篮` },
+            { label: "未接入通道", value: "张力、IMU（纯视觉模式）" },
           ]}
         />
-        <p className="sheet-note">结束后自动生成端侧五维生物力学报告，支持本地档案保存与 3D 动作回放。</p>
+        <p className="sheet-note">
+          游戏旨在训练主动抓握与完全放松能力，如感手部不适请直接说“手痛”或点击暂停休息。
+        </p>
       </BottomSheet>
     </div>
   );

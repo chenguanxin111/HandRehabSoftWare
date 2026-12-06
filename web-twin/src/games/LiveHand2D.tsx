@@ -1,12 +1,12 @@
 /**
- * 实时 2D 运动学小手（P03 抓取苹果专用，沿用首页 HandIllustration 的轮廓+骨架连线+传感节点风格）：
+ * 实时 2D 有机解剖小手（P03 抓取苹果专用，60/120fps 高刷 Canvas 2D）：
  *
- * - 真实关键点优先：当帧携带 MediaPipe 21 点 `landmarks21`（相机系 x 向右、y 向下，与 Canvas 2D 完全一致）时，
- *   直接以 21 个真实关节坐标绘制手掌轮廓、五指胶囊、骨架连线与白芯传感节点，
- *   实现与 `HandRehab_version2026` 同等的 1:1 真实张开度、手指外展与手腕倾角，彻底杜绝指尖粘连/未张开；
- * - 仿真回退：在 `mock_glove` 无 `landmarks21` 时，自动回退至 15-DOF 2D 运动学骨架；
- * - 性能设计：高 DPI `<canvas>` + `requestAnimationFrame` 直接读取 `frameRef.current`，
- *   零 React 逐帧重渲染、零布局回流，60/120fps 轻量帧间插值（tau ≈ 18ms）。
+ * - 精准外公切线锥形指骨（`acos((rA - rB)/d)`）：任意透视缩短下绝不产生领结/凹槽畸变；
+ * - 真实 3D 深度分层（利用 MediaPipe `landmarks21` 真实 Z 深度）：
+ *   1) 伸展态：五指平滑连续衔接在手掌后层，与 P05b 方案动图风格一致；
+ *   2) 握拳卷曲态：按真实 Z 深度从后到前逐节独立绘制并叠加柔和立体明暗与外轮廓，
+ *      指节之间边界分明、拇指自然叠在食指前方，彻底杜绝握拳时糊成一团；
+ * - 100% 遵循实时手部姿态，零 React 逐帧重渲染。
  */
 
 import { useEffect, useRef, type MutableRefObject } from "react";
@@ -32,33 +32,24 @@ export interface LiveHand2DVisualState {
   stage: "hanging" | "held" | "falling";
 }
 
-const WRIST: Vec2 = { x: 100, y: 186 };
-
-/** 30Hz -> 60/120fps 轻量补帧系数（1/s，tau ≈ 18ms，顺滑且不拖泥带水）。 */
 const INTERP_LAMBDA = 56;
 
-/** MediaPipe 21 点五指链（每条链 4 段骨骼：腕/根部 -> 指尖）。 */
-const LM_FINGER_CHAINS: readonly (readonly [number, number, number, number, number])[] = [
-  [0, 1, 2, 3, 4], // 拇指
-  [0, 5, 6, 7, 8], // 食指
-  [0, 9, 10, 11, 12], // 中指
-  [0, 13, 14, 15, 16], // 无名指
-  [0, 17, 18, 19, 20], // 小指
+const LM_FINGER_CHAINS: readonly (readonly [number, number, number, number])[] = [
+  [1, 2, 3, 4], // 拇指
+  [5, 6, 7, 8], // 食指
+  [9, 10, 11, 12], // 中指
+  [13, 14, 15, 16], // 无名指
+  [17, 18, 19, 20], // 小指
 ];
 
-/** 掌心轮廓顶点（用于绘制半透明医疗手掌底座）。 */
-const PALM_HULL_INDICES = [0, 1, 2, 5, 9, 13, 17] as const;
-
-/** 掌心几何中心采样点（与 Android PalmPositionTracker 一致）。 */
 const PALM_CENTER_INDICES = [0, 5, 9, 13, 17] as const;
 
-/** 各指近/中/远三节指骨的胶囊视觉宽度比例（基于 200px 标准手宽）。 */
-const FINGER_CAPSULE_WIDTHS: readonly (readonly [number, number, number])[] = [
-  [16, 14, 12], // 拇指
-  [14.5, 12.5, 10.5], // 食指
-  [15, 13, 11], // 中指
-  [14, 12, 10], // 无名指
-  [12.5, 10.5, 9], // 小指
+const FINGER_RADII_RATIO: readonly (readonly [number, number, number, number])[] = [
+  [0.122, 0.112, 0.100, 0.088], // 拇指
+  [0.106, 0.095, 0.084, 0.074], // 食指
+  [0.110, 0.098, 0.086, 0.076], // 中指
+  [0.104, 0.094, 0.083, 0.072], // 无名指
+  [0.092, 0.082, 0.073, 0.064], // 小指
 ];
 
 interface FingerRig2D {
@@ -67,60 +58,59 @@ interface FingerRig2D {
   dir: Vec2;
   curlTarget: Vec2;
   lengths: readonly [number, number, number];
-  widths: readonly [number, number, number];
+  radii: readonly [number, number, number, number];
   openOffsetDeg: number;
   fullSpanDeg: number;
 }
 
-/** 无 `landmarks21` 时的回退运动学骨架（如桌面仿真流）。 */
 const FINGERS_2D: readonly FingerRig2D[] = [
   {
     index: 0,
-    mcp: { x: 56, y: 146 },
+    mcp: { x: 58, y: 146 },
     dir: { x: -0.74, y: -0.67 },
     curlTarget: { x: 102, y: 124 },
-    lengths: [24, 21, 16],
-    widths: [17, 15, 13],
+    lengths: [24, 20, 15],
+    radii: [9.0, 8.2, 7.4, 6.5],
     openOffsetDeg: 18,
     fullSpanDeg: 52,
   },
   {
     index: 1,
-    mcp: { x: 68, y: 104 },
+    mcp: { x: 70, y: 104 },
     dir: { x: -0.22, y: -0.975 },
-    curlTarget: { x: 76, y: 128 },
-    lengths: [30, 22, 16],
-    widths: [15.5, 13.5, 11.5],
+    curlTarget: { x: 78, y: 128 },
+    lengths: [29, 21, 15],
+    radii: [7.8, 7.0, 6.2, 5.4],
     openOffsetDeg: 10,
     fullSpanDeg: 68,
   },
   {
     index: 2,
-    mcp: { x: 93, y: 97 },
+    mcp: { x: 94, y: 97 },
     dir: { x: 0.0, y: -1 },
-    curlTarget: { x: 95, y: 127 },
-    lengths: [34, 24, 17],
-    widths: [16, 14, 12],
+    curlTarget: { x: 96, y: 127 },
+    lengths: [33, 23, 16],
+    radii: [8.1, 7.3, 6.4, 5.6],
     openOffsetDeg: 10,
     fullSpanDeg: 68,
   },
   {
     index: 3,
-    mcp: { x: 118, y: 102 },
+    mcp: { x: 117, y: 102 },
     dir: { x: 0.19, y: -0.982 },
-    curlTarget: { x: 113, y: 129 },
-    lengths: [31, 22, 16],
-    widths: [15, 13, 11],
+    curlTarget: { x: 112, y: 129 },
+    lengths: [30, 21, 15],
+    radii: [7.7, 6.9, 6.1, 5.3],
     openOffsetDeg: 10,
     fullSpanDeg: 68,
   },
   {
     index: 4,
-    mcp: { x: 139, y: 116 },
+    mcp: { x: 136, y: 115 },
     dir: { x: 0.38, y: -0.925 },
-    curlTarget: { x: 128, y: 136 },
-    lengths: [25, 18, 13],
-    widths: [13.5, 11.5, 10],
+    curlTarget: { x: 126, y: 136 },
+    lengths: [24, 17, 12],
+    radii: [6.8, 6.1, 5.4, 4.7],
     openOffsetDeg: 10,
     fullSpanDeg: 66,
   },
@@ -134,7 +124,495 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
-/** 回退骨架：按余弦透视缩短 + 二次卷曲，避免轻度弯曲（如 15°）时指尖回缩压在 DIP 上。 */
+function dist2(a: Vec2, b: Vec2): number {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+/**
+ * 精确欧氏外公切线锥形胶囊路径：
+ * 当两圆包含（指节正对镜头强烈缩短）时平滑退化为单圆，彻底消除领结/凹槽畸变。
+ */
+function traceTaperedCapsule(
+  ctx: CanvasRenderingContext2D,
+  a: Vec2,
+  b: Vec2,
+  rA: number,
+  rB: number
+): void {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const d = Math.hypot(dx, dy);
+  ctx.beginPath();
+  if (d <= Math.abs(rA - rB) + 0.6) {
+    const cx = rA >= rB ? a.x : b.x;
+    const cy = rA >= rB ? a.y : b.y;
+    ctx.arc(cx, cy, Math.max(rA, rB), 0, Math.PI * 2);
+    ctx.closePath();
+    return;
+  }
+  const base = Math.atan2(dy, dx);
+  const ratio = Math.max(-1, Math.min(1, (rA - rB) / d));
+  const alpha = Math.acos(ratio);
+  ctx.arc(a.x, a.y, rA, base + alpha, base - alpha, false);
+  ctx.arc(b.x, b.y, rB, base - alpha, base + alpha, false);
+  ctx.closePath();
+}
+
+interface HandPalette {
+  outline: string;
+  fingerTop: string;
+  fingerMid: string;
+  fingerBot: string;
+  curledShade: string;
+  palmTop: string;
+  palmMid: string;
+  palmBot: string;
+  crease: string;
+  auraRgb: string;
+  ringColor: string;
+}
+
+function getHandPalette(grasping: boolean, wrongHand: boolean): HandPalette {
+  if (wrongHand) {
+    return {
+      outline: "#D97706",
+      fingerTop: "#FFFBEB",
+      fingerMid: "#FEF3C7",
+      fingerBot: "#FCD34D",
+      curledShade: "#FDE68A",
+      palmTop: "#FFFFFF",
+      palmMid: "#FEF3C7",
+      palmBot: "#FCD34D",
+      crease: "rgba(217, 119, 6, 0.36)",
+      auraRgb: "245, 158, 11",
+      ringColor: "rgba(251, 191, 36, 0.35)",
+    };
+  }
+  if (grasping) {
+    return {
+      outline: "#059669",
+      fingerTop: "#ECFDF5",
+      fingerMid: "#D1FAE5",
+      fingerBot: "#6EE7B7",
+      curledShade: "#A7F3D0",
+      palmTop: "#FFFFFF",
+      palmMid: "#D1FAE5",
+      palmBot: "#A7F3D0",
+      crease: "rgba(5, 150, 105, 0.34)",
+      auraRgb: "16, 185, 129",
+      ringColor: "rgba(52, 211, 153, 0.42)",
+    };
+  }
+  return {
+    outline: "#2563EB",
+    fingerTop: "#F8FBFF",
+    fingerMid: "#DBEAFE",
+    fingerBot: "#93C5FD",
+    curledShade: "#BFDBFE",
+    palmTop: "#FFFFFF",
+    palmMid: "#E0F2FE",
+    palmBot: "#BFDBFE",
+    crease: "rgba(37, 99, 235, 0.32)",
+    auraRgb: "56, 189, 248",
+    ringColor: "rgba(96, 165, 250, 0.32)",
+  };
+}
+
+function drawAuraAndRing(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  palette: HandPalette,
+  holdProgress: number
+): void {
+  const glow = ctx.createRadialGradient(cx, cy, radius * 0.08, cx, cy, radius * 1.15);
+  glow.addColorStop(0, `rgba(${palette.auraRgb}, ${0.20 + holdProgress * 0.22})`);
+  glow.addColorStop(1, "rgba(7, 20, 38, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius * 1.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.strokeStyle = palette.ringColor;
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([4, 5]);
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawJointCrease(
+  ctx: CanvasRenderingContext2D,
+  prev: Vec2,
+  at: Vec2,
+  halfWidth: number,
+  color: string
+): void {
+  const dx = at.x - prev.x;
+  const dy = at.y - prev.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 3) return;
+  const nx = (-dy / len) * halfWidth;
+  const ny = (dx / len) * halfWidth;
+  ctx.beginPath();
+  ctx.moveTo(at.x - nx, at.y - ny);
+  ctx.lineTo(at.x + nx, at.y + ny);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.05;
+  ctx.lineCap = "round";
+  ctx.stroke();
+}
+
+/** 伸展态手指：联合外轮廓 + 无缝柔和渐变填充（与 P05b 动图伸展态一致）。 */
+function drawExtendedOrganicFinger(
+  ctx: CanvasRenderingContext2D,
+  chainPts: readonly [Vec2, Vec2, Vec2, Vec2],
+  radii: readonly [number, number, number, number],
+  palette: HandPalette,
+  strokeWidth: number
+): void {
+  const grad = ctx.createLinearGradient(
+    chainPts[3].x,
+    chainPts[3].y,
+    chainPts[0].x,
+    chainPts[0].y
+  );
+  grad.addColorStop(0, palette.fingerTop);
+  grad.addColorStop(0.55, palette.fingerMid);
+  grad.addColorStop(1, palette.fingerBot);
+
+  ctx.save();
+  ctx.strokeStyle = palette.outline;
+  ctx.fillStyle = palette.outline;
+  ctx.lineWidth = strokeWidth;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  for (let s = 0; s < 3; s += 1) {
+    traceTaperedCapsule(ctx, chainPts[s], chainPts[s + 1], radii[s], radii[s + 1]);
+    ctx.stroke();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.fillStyle = grad;
+  for (let s = 0; s < 3; s += 1) {
+    traceTaperedCapsule(ctx, chainPts[s], chainPts[s + 1], radii[s], radii[s + 1]);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  drawJointCrease(ctx, chainPts[0], chainPts[1], radii[1] * 0.56, palette.crease);
+  drawJointCrease(ctx, chainPts[1], chainPts[2], radii[2] * 0.52, palette.crease);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(
+    chainPts[3].x - radii[3] * 0.2,
+    chainPts[3].y - radii[3] * 0.2,
+    radii[3] * 0.36,
+    0,
+    Math.PI * 2
+  );
+  ctx.fillStyle = "rgba(255, 255, 255, 0.62)";
+  ctx.fill();
+  ctx.restore();
+}
+
+/** 独立渲染一节带立体明暗与清晰边缘线的指骨（用于握拳/卷曲态按 Z 深度分层，绝不糊成一团）。 */
+function drawSculptedPhalanx(
+  ctx: CanvasRenderingContext2D,
+  a: Vec2,
+  b: Vec2,
+  rA: number,
+  rB: number,
+  palette: HandPalette,
+  lineWidth: number,
+  isTipSegment: boolean,
+  depthBright01: number
+): void {
+  // 1. 柔和底影，让前层指节和后层指节/掌面自然拉开层次
+  ctx.save();
+  ctx.shadowColor = "rgba(15, 23, 42, 0.22)";
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 2;
+
+  const grad = ctx.createLinearGradient(
+    a.x - rA * 0.6,
+    a.y - rA * 0.8,
+    b.x + rB * 0.6,
+    b.y + rB * 0.8
+  );
+  // 离镜头更近（depthBright01 更高）的指节更亮白，靠后的略深蓝，模拟 3D 立体光照
+  grad.addColorStop(0, depthBright01 > 0.5 ? "#FFFFFF" : palette.fingerTop);
+  grad.addColorStop(0.58, depthBright01 > 0.5 ? palette.fingerMid : palette.curledShade);
+  grad.addColorStop(1, palette.fingerBot);
+
+  traceTaperedCapsule(ctx, a, b, rA, rB);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.restore();
+
+  // 2. 清晰利落的外轮廓描边（每节保留独立边缘线，握拳时四指并排粒粒分明）
+  ctx.save();
+  traceTaperedCapsule(ctx, a, b, rA, rB);
+  ctx.strokeStyle = palette.outline;
+  ctx.lineWidth = lineWidth;
+  ctx.lineJoin = "round";
+  ctx.stroke();
+
+  if (isTipSegment) {
+    ctx.beginPath();
+    ctx.arc(b.x - rB * 0.2, b.y - rB * 0.2, rB * 0.34, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.68)";
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function traceAnatomicalPalmLocal(ctx: CanvasRenderingContext2D): void {
+  ctx.beginPath();
+  ctx.moveTo(36, 56.5);
+  ctx.bezierCurveTo(46, 49.5, 68, 49.5, 81, 57.5);
+  ctx.bezierCurveTo(86, 61, 88, 67.5, 87, 76.5);
+  ctx.bezierCurveTo(86, 86, 81, 94.5, 75, 100);
+  ctx.bezierCurveTo(73, 102, 72, 104.5, 72, 108.5);
+  ctx.bezierCurveTo(72, 110.5, 70.5, 112, 68.5, 112);
+  ctx.lineTo(49.5, 112);
+  ctx.bezierCurveTo(47.5, 112, 46, 110.5, 46, 108.5);
+  ctx.bezierCurveTo(46, 104.5, 45, 102, 43, 99.6);
+  ctx.bezierCurveTo(35.5, 92, 32.5, 82.5, 33, 71.5);
+  ctx.bezierCurveTo(33.4, 64, 34, 59, 36, 56.5);
+  ctx.closePath();
+}
+
+function drawAnatomicalPalmInFrame(
+  ctx: CanvasRenderingContext2D,
+  origin: Vec2,
+  rotRad: number,
+  scaleX: number,
+  scaleY: number,
+  flipX: boolean,
+  palette: HandPalette,
+  lineWidth: number
+): void {
+  ctx.save();
+  ctx.translate(origin.x, origin.y);
+  ctx.rotate(rotRad);
+  ctx.scale(flipX ? -scaleX : scaleX, scaleY);
+  ctx.translate(-59, -77);
+
+  const grad = ctx.createLinearGradient(33, 50, 88, 112);
+  grad.addColorStop(0, palette.palmTop);
+  grad.addColorStop(0.5, palette.palmMid);
+  grad.addColorStop(1, palette.palmBot);
+
+  traceAnatomicalPalmLocal(ctx);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.strokeStyle = palette.outline;
+  ctx.lineWidth = lineWidth / Math.max(0.4, (scaleX + scaleY) * 0.5);
+  ctx.lineJoin = "round";
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(41, 75);
+  ctx.bezierCurveTo(51, 70, 67, 70, 78, 76);
+  ctx.strokeStyle = palette.crease;
+  ctx.lineWidth = 1.25;
+  ctx.lineCap = "round";
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(39, 83.5);
+  ctx.bezierCurveTo(47, 84, 52, 90.5, 51, 98.5);
+  ctx.strokeStyle = palette.crease;
+  ctx.lineWidth = 1.1;
+  ctx.lineCap = "round";
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+interface PhalanxDrawJob {
+  fingerIdx: number;
+  segIdx: number;
+  a: Vec2;
+  b: Vec2;
+  rA: number;
+  rB: number;
+  zDepth: number;
+}
+
+/**
+ * 基于真实 MediaPipe 21 点 (x, y, z) 绘制 3D 感清晰分层的有机解剖小手：
+ * - 伸直手指走无缝平滑有机指（在手掌后层）；
+ * - 卷曲手指（握拳）拆解为独立立体指节，按真实 3D Z 深度从后到前依次绘制，
+ *   配合柔和投影与独立轮廓线，握拳时四指指节与搭在最前的拇指层次分明、绝不糊成一团。
+ */
+function drawLandmarksHand2D(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  pos: StagePos,
+  lm: readonly [number, number, number][],
+  grasping: boolean,
+  wrongHand: boolean,
+  holdProgress: number
+): void {
+  ctx.clearRect(0, 0, width, height);
+
+  const handSize = Math.min(188, width * 0.52);
+  const pxPerMeter = handSize / 0.185;
+  const scaleRatio = handSize / 200;
+  const cx = (pos.xPct / 100) * width;
+  const cy = (pos.yPct / 100) * height;
+
+  let palmX = 0;
+  let palmY = 0;
+  let palmZ = 0;
+  for (let i = 0; i < PALM_CENTER_INDICES.length; i += 1) {
+    const idx = PALM_CENTER_INDICES[i];
+    palmX += lm[idx][0];
+    palmY += lm[idx][1];
+    palmZ += lm[idx][2];
+  }
+  palmX /= PALM_CENTER_INDICES.length;
+  palmY /= PALM_CENTER_INDICES.length;
+  palmZ /= PALM_CENTER_INDICES.length;
+
+  const pts: Vec2[] = new Array(21);
+  for (let i = 0; i < 21; i += 1) {
+    pts[i] = {
+      x: cx + (lm[i][0] - palmX) * pxPerMeter,
+      y: cy + (lm[i][1] - palmY) * pxPerMeter,
+    };
+  }
+
+  const palette = getHandPalette(grasping, wrongHand);
+  const wrist = pts[0];
+  const indexMcp = pts[5];
+  const midMcp = pts[9];
+  const pinkyMcp = pts[17];
+
+  const palmW = Math.max(42 * scaleRatio, dist2(indexMcp, pinkyMcp));
+  const palmH = Math.max(46 * scaleRatio, dist2(midMcp, wrist));
+
+  const upX = midMcp.x - wrist.x;
+  const upY = midMcp.y - wrist.y;
+  const rotRad = Math.atan2(upY, upX) + Math.PI / 2;
+
+  const cross =
+    (indexMcp.x - wrist.x) * (pinkyMcp.y - wrist.y) -
+    (indexMcp.y - wrist.y) * (pinkyMcp.x - wrist.x);
+  const flipX = cross < 0;
+
+  const palmOrigin: Vec2 = {
+    x: lerp(midMcp.x, wrist.x, 0.52),
+    y: lerp(midMcp.y, wrist.y, 0.52),
+  };
+  const palmScaleX = (palmW * 1.24) / 54;
+  const palmScaleY = (palmH * 1.06) / 55;
+  const extendedStrokeW = Math.max(2.6, 3.1 * scaleRatio);
+  const sculptedStrokeW = Math.max(1.35, 1.65 * scaleRatio);
+  const palmStrokeW = Math.max(1.5, 1.85 * scaleRatio);
+
+  // 1. 背景柔光环
+  drawAuraAndRing(ctx, cx, cy, 74 * scaleRatio, palette, holdProgress);
+
+  // 2. 区分伸展指与卷曲指：伸展指在掌后平滑渲染，卷曲指拆成独立 Z 深度立体指节
+  const extendedFingers: number[] = [];
+  const curledPhalanges: PhalanxDrawJob[] = [];
+
+  for (let f = 0; f < LM_FINGER_CHAINS.length; f += 1) {
+    const c = LM_FINGER_CHAINS[f];
+    const r = FINGER_RADII_RATIO[f];
+    const mcp = pts[c[0]];
+    const pip = pts[c[1]];
+    const dip = pts[c[2]];
+    const tip = pts[c[3]];
+    const fullLen = dist2(mcp, pip) + dist2(pip, dip) + dist2(dip, tip);
+    const straightLen = dist2(mcp, tip);
+    const foldRatio = fullLen > 1 ? straightLen / fullLen : 1;
+    const closeToPalm =
+      dist2(tip, palmOrigin) < dist2(mcp, palmOrigin) * (f === 0 ? 1.05 : 1.18);
+    const isCurled = foldRatio < 0.78 || closeToPalm;
+
+    if (!isCurled) {
+      extendedFingers.push(f);
+    } else {
+      for (let s = 0; s < 3; s += 1) {
+        const idxA = c[s];
+        const idxB = c[s + 1];
+        // MediaPipe Z 越小越靠近镜头；同深度下远端指节与拇指优先在最前
+        const rawZ = (lm[idxA][2] + lm[idxB][2]) * 0.5 - palmZ;
+        const bias = (f === 0 ? -0.012 : 0) - s * 0.004;
+        curledPhalanges.push({
+          fingerIdx: f,
+          segIdx: s,
+          a: pts[idxA],
+          b: pts[idxB],
+          rA: palmW * r[s],
+          rB: palmW * r[s + 1],
+          zDepth: rawZ + bias,
+        });
+      }
+    }
+  }
+
+  // 后层：伸展手指（无缝平滑）
+  for (const f of extendedFingers) {
+    const c = LM_FINGER_CHAINS[f];
+    const r = FINGER_RADII_RATIO[f];
+    drawExtendedOrganicFinger(
+      ctx,
+      [pts[c[0]], pts[c[1]], pts[c[2]], pts[c[3]]],
+      [palmW * r[0], palmW * r[1], palmW * r[2], palmW * r[3]],
+      palette,
+      extendedStrokeW
+    );
+  }
+
+  // 中层：圆润解剖手掌 + 平底腕托
+  drawAnatomicalPalmInFrame(
+    ctx,
+    palmOrigin,
+    rotRad,
+    palmScaleX,
+    palmScaleY,
+    flipX,
+    palette,
+    palmStrokeW
+  );
+
+  // 前层：按 3D 深度从远到近（zDepth 从大到小）独立绘制每个卷曲指节，粒粒分明不粘连
+  if (curledPhalanges.length > 0) {
+    curledPhalanges.sort((p, q) => q.zDepth - p.zDepth);
+    const zMax = curledPhalanges[0].zDepth;
+    const zMin = curledPhalanges[curledPhalanges.length - 1].zDepth;
+    const zSpan = Math.max(0.001, zMax - zMin);
+
+    for (const job of curledPhalanges) {
+      // 越靠前 depthBright01 越接近 1（更亮白）
+      const depthBright01 = (zMax - job.zDepth) / zSpan;
+      drawSculptedPhalanx(
+        ctx,
+        job.a,
+        job.b,
+        job.rA,
+        job.rB,
+        palette,
+        sculptedStrokeW,
+        job.segIdx === 2,
+        depthBright01
+      );
+    }
+  }
+}
+
 function solveFinger2D(
   spec: FingerRig2D,
   jointsDeg: readonly [number, number, number]
@@ -147,7 +625,6 @@ function solveFinger2D(
   const f3 = norm(jointsDeg[2]);
 
   const p0 = spec.mcp;
-
   const s1 = Math.cos(f1 * Math.PI * 0.44);
   const p1: Vec2 = {
     x: lerp(p0.x + spec.dir.x * spec.lengths[0] * s1, spec.curlTarget.x, f1 * f1 * 0.28),
@@ -171,231 +648,6 @@ function solveFinger2D(
   return [p0, p1, p2, p3];
 }
 
-function drawAuraAndRing(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  radius: number,
-  grasping: boolean,
-  holdProgress: number
-): void {
-  const glow = ctx.createRadialGradient(cx, cy, radius * 0.08, cx, cy, radius * 1.16);
-  glow.addColorStop(
-    0,
-    grasping
-      ? `rgba(16, 185, 129, ${0.24 + holdProgress * 0.22})`
-      : `rgba(0, 229, 255, ${0.22 + holdProgress * 0.18})`
-  );
-  glow.addColorStop(1, "rgba(7, 20, 38, 0)");
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius * 1.16, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.save();
-  ctx.strokeStyle = grasping ? "rgba(52, 211, 153, 0.34)" : "rgba(56, 189, 248, 0.28)";
-  ctx.lineWidth = 1.25;
-  ctx.setLineDash([4, 5]);
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-}
-
-/**
- * 基于真实 MediaPipe 21 关键点绘制 2D 科技小手：
- * 1:1 还原五指张开度、外展扇形与指尖间距，同时保留首页医疗科技手掌光效与节点风格。
- */
-function drawLandmarksHand2D(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  pos: StagePos,
-  lm: readonly [number, number, number][],
-  grasping: boolean,
-  wrongHand: boolean,
-  holdProgress: number
-): void {
-  ctx.clearRect(0, 0, width, height);
-
-  const handSize = Math.min(188, width * 0.52);
-  // worldLandmarks 以米计，成人自然伸掌高度（腕到中指尖）约 0.185m
-  const pxPerMeter = handSize / 0.185;
-  const scaleRatio = handSize / 200;
-  const cx = (pos.xPct / 100) * width;
-  const cy = (pos.yPct / 100) * height;
-
-  // 计算掌心质心，使掌心与舞台目标点 (cx, cy) 精确重合
-  let palmX = 0;
-  let palmY = 0;
-  for (let i = 0; i < PALM_CENTER_INDICES.length; i += 1) {
-    const idx = PALM_CENTER_INDICES[i];
-    palmX += lm[idx][0];
-    palmY += lm[idx][1];
-  }
-  palmX /= PALM_CENTER_INDICES.length;
-  palmY /= PALM_CENTER_INDICES.length;
-
-  const pts: Vec2[] = new Array(21);
-  for (let i = 0; i < 21; i += 1) {
-    pts[i] = {
-      x: cx + (lm[i][0] - palmX) * pxPerMeter,
-      y: cy + (lm[i][1] - palmY) * pxPerMeter,
-    };
-  }
-
-  const primaryStroke = wrongHand
-    ? "#F59E0B"
-    : grasping
-      ? "#34D399"
-      : "#38BDF8";
-  const accentStroke = wrongHand
-    ? "#FBBF24"
-    : grasping
-      ? "#10B981"
-      : "#00E5FF";
-  const fingerFill = wrongHand
-    ? "rgba(245, 158, 11, 0.22)"
-    : grasping
-      ? "rgba(16, 185, 129, 0.24)"
-      : "rgba(56, 189, 248, 0.18)";
-
-  // 1. 柔和扫描光晕与刻度虚线环
-  drawAuraAndRing(ctx, cx, cy, 74 * scaleRatio, grasping && !wrongHand, holdProgress);
-
-  // 2. 半透明渐变手掌多边形（0 -> 1 -> 2 -> 5 -> 9 -> 13 -> 17 -> 0）
-  const palmGrad = ctx.createLinearGradient(
-    cx - 50 * scaleRatio,
-    cy - 50 * scaleRatio,
-    cx + 50 * scaleRatio,
-    cy + 65 * scaleRatio
-  );
-  palmGrad.addColorStop(
-    0,
-    wrongHand
-      ? "rgba(245, 158, 11, 0.30)"
-      : grasping
-        ? "rgba(52, 211, 153, 0.34)"
-        : "rgba(56, 189, 248, 0.28)"
-  );
-  palmGrad.addColorStop(
-    1,
-    wrongHand
-      ? "rgba(217, 119, 6, 0.14)"
-      : grasping
-        ? "rgba(16, 185, 129, 0.15)"
-        : "rgba(30, 107, 255, 0.18)"
-  );
-
-  ctx.save();
-  ctx.beginPath();
-  const pStart = pts[PALM_HULL_INDICES[0]];
-  ctx.moveTo(pStart.x, pStart.y);
-  for (let i = 1; i < PALM_HULL_INDICES.length; i += 1) {
-    const p = pts[PALM_HULL_INDICES[i]];
-    ctx.lineTo(p.x, p.y);
-  }
-  ctx.closePath();
-  ctx.fillStyle = palmGrad;
-  ctx.fill();
-  ctx.strokeStyle = primaryStroke;
-  ctx.lineWidth = 2.1 * scaleRatio;
-  ctx.lineJoin = "round";
-  ctx.stroke();
-
-  // 3. 五指半透明胶囊轮廓 + 骨架连线
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-
-  for (let f = 0; f < LM_FINGER_CHAINS.length; f += 1) {
-    const chain = LM_FINGER_CHAINS[f];
-    const widths = FINGER_CAPSULE_WIDTHS[f];
-
-    // 粗胶囊轮廓（逐段按真实指骨端点绘制）
-    ctx.strokeStyle = fingerFill;
-    for (let seg = 0; seg < 3; seg += 1) {
-      const a = pts[chain[seg + 1]];
-      const b = pts[chain[seg + 2]];
-      ctx.lineWidth = widths[seg] * scaleRatio;
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-    }
-
-    // 骨架连线（腕部 -> MCP -> PIP -> DIP -> TIP）
-    ctx.strokeStyle = accentStroke;
-    ctx.globalAlpha = 0.88;
-    ctx.lineWidth = 1.9 * scaleRatio;
-    ctx.beginPath();
-    ctx.moveTo(pts[chain[0]].x, pts[chain[0]].y);
-    for (let k = 1; k < chain.length; k += 1) {
-      ctx.lineTo(pts[chain[k]].x, pts[chain[k]].y);
-    }
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-
-  // 掌指横弓连线（5 -> 9 -> 13 -> 17）
-  ctx.strokeStyle = primaryStroke;
-  ctx.globalAlpha = 0.55;
-  ctx.lineWidth = 1.5 * scaleRatio;
-  ctx.beginPath();
-  ctx.moveTo(pts[5].x, pts[5].y);
-  ctx.lineTo(pts[9].x, pts[9].y);
-  ctx.lineTo(pts[13].x, pts[13].y);
-  ctx.lineTo(pts[17].x, pts[17].y);
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-
-  // 4. 21 个白芯传感关节节点
-  for (let i = 1; i < 21; i += 1) {
-    const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
-    const p = pts[i];
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, (isTip ? 4.0 : 3.2) * scaleRatio, 0, Math.PI * 2);
-    ctx.fillStyle = "#FFFFFF";
-    ctx.fill();
-    ctx.strokeStyle = accentStroke;
-    ctx.lineWidth = 2.0 * scaleRatio;
-    ctx.stroke();
-  }
-
-  // 5. 腕部基准传感点（0）
-  const wrist = pts[0];
-  ctx.beginPath();
-  ctx.arc(wrist.x, wrist.y, 9.2 * scaleRatio, 0, Math.PI * 2);
-  ctx.fillStyle = grasping ? "rgba(16, 185, 129, 0.24)" : "rgba(0, 229, 255, 0.22)";
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(wrist.x, wrist.y, 4.9 * scaleRatio, 0, Math.PI * 2);
-  ctx.fillStyle = "#FFFFFF";
-  ctx.fill();
-  ctx.strokeStyle = accentStroke;
-  ctx.lineWidth = 2.3 * scaleRatio;
-  ctx.stroke();
-
-  ctx.restore();
-}
-
-function tracePalmPath(ctx: CanvasRenderingContext2D): void {
-  ctx.beginPath();
-  ctx.moveTo(62, 106);
-  ctx.bezierCurveTo(78, 96, 114, 96, 134, 108);
-  ctx.bezierCurveTo(146, 115, 152, 128, 150, 146);
-  ctx.bezierCurveTo(148, 164, 140, 182, 129, 194);
-  ctx.bezierCurveTo(126, 198, 124, 202, 124, 208);
-  ctx.bezierCurveTo(124, 211, 121, 213, 118, 213);
-  ctx.lineTo(82, 213);
-  ctx.bezierCurveTo(79, 213, 76, 211, 76, 208);
-  ctx.bezierCurveTo(76, 202, 74, 198, 70, 193);
-  ctx.bezierCurveTo(58, 179, 52, 162, 54, 142);
-  ctx.bezierCurveTo(55, 125, 57, 112, 62, 106);
-  ctx.closePath();
-}
-
-/** 无 `landmarks21` 时的回退绘制（未检测到手或桌面仿真流）。 */
 function drawFallbackAnglesHand2D(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -412,108 +664,61 @@ function drawFallbackAnglesHand2D(
   const scale = handWidth / 200;
   const cx = (pos.xPct / 100) * width;
   const cy = (pos.yPct / 100) * height;
-
-  const primaryStroke = grasping ? "#34D399" : "#38BDF8";
-  const accentStroke = grasping ? "#10B981" : "#00E5FF";
-  const fingerFill = grasping
-    ? "rgba(16, 185, 129, 0.24)"
-    : "rgba(56, 189, 248, 0.18)";
+  const palette = getHandPalette(grasping, false);
 
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(mirror ? -scale : scale, scale);
   ctx.translate(-100, -132);
 
-  drawAuraAndRing(ctx, 100, 122, 76, grasping, holdProgress);
+  drawAuraAndRing(ctx, 100, 122, 76, palette, holdProgress);
 
-  const palmGrad = ctx.createLinearGradient(54, 96, 150, 213);
-  palmGrad.addColorStop(
-    0,
-    grasping ? "rgba(52, 211, 153, 0.34)" : "rgba(56, 189, 248, 0.28)"
-  );
-  palmGrad.addColorStop(
-    1,
-    grasping ? "rgba(16, 185, 129, 0.16)" : "rgba(30, 107, 255, 0.18)"
-  );
-  tracePalmPath(ctx);
-  ctx.fillStyle = palmGrad;
-  ctx.fill();
-  ctx.strokeStyle = primaryStroke;
-  ctx.lineWidth = 2.1;
-  ctx.lineJoin = "round";
-  ctx.stroke();
+  const solved = FINGERS_2D.map((spec) => {
+    const avg =
+      (angles15[spec.index][0] + angles15[spec.index][1] + angles15[spec.index][2]) / 3;
+    return {
+      spec,
+      pts: solveFinger2D(spec, angles15[spec.index]),
+      curled: avg > 45,
+    };
+  });
 
-  ctx.beginPath();
-  ctx.moveTo(68, 148);
-  ctx.bezierCurveTo(86, 139, 114, 139, 134, 150);
-  ctx.strokeStyle = grasping ? "rgba(52, 211, 153, 0.38)" : "rgba(56, 189, 248, 0.35)";
-  ctx.lineWidth = 1.5;
-  ctx.lineCap = "round";
-  ctx.stroke();
-
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-
-  for (let i = 0; i < FINGERS_2D.length; i += 1) {
-    const spec = FINGERS_2D[i];
-    const [p0, p1, p2, p3] = solveFinger2D(spec, angles15[spec.index]);
-
-    ctx.strokeStyle = fingerFill;
-    ctx.lineWidth = spec.widths[0];
-    ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
-    ctx.stroke();
-
-    ctx.lineWidth = spec.widths[1];
-    ctx.beginPath();
-    ctx.moveTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.stroke();
-
-    ctx.lineWidth = spec.widths[2];
-    ctx.beginPath();
-    ctx.moveTo(p2.x, p2.y);
-    ctx.lineTo(p3.x, p3.y);
-    ctx.stroke();
-
-    ctx.strokeStyle = accentStroke;
-    ctx.globalAlpha = 0.85;
-    ctx.lineWidth = 1.85;
-    ctx.beginPath();
-    ctx.moveTo(WRIST.x, WRIST.y);
-    ctx.lineTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.lineTo(p3.x, p3.y);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    const pts = [p0, p1, p2, p3];
-    for (let j = 0; j < pts.length; j += 1) {
-      const pt = pts[j];
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, j === 3 ? 3.8 : 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = "#FFFFFF";
-      ctx.fill();
-      ctx.strokeStyle = accentStroke;
-      ctx.lineWidth = 2;
-      ctx.stroke();
+  for (const item of solved) {
+    if (!item.curled) {
+      drawExtendedOrganicFinger(ctx, item.pts, item.spec.radii, palette, 3.0);
     }
   }
 
-  ctx.beginPath();
-  ctx.arc(WRIST.x, WRIST.y, 9, 0, Math.PI * 2);
-  ctx.fillStyle = grasping ? "rgba(16, 185, 129, 0.22)" : "rgba(0, 229, 255, 0.2)";
-  ctx.fill();
+  drawAnatomicalPalmInFrame(
+    ctx,
+    { x: 100, y: 150 },
+    0,
+    1.78,
+    1.85,
+    false,
+    palette,
+    2.2
+  );
 
-  ctx.beginPath();
-  ctx.arc(WRIST.x, WRIST.y, 4.8, 0, Math.PI * 2);
-  ctx.fillStyle = "#FFFFFF";
-  ctx.fill();
-  ctx.strokeStyle = accentStroke;
-  ctx.lineWidth = 2.4;
-  ctx.stroke();
+  // 卷曲指：先四指再拇指，逐节清晰绘制
+  const curledItems = solved
+    .filter((i) => i.curled)
+    .sort((a, b) => (a.spec.index === 0 ? 1 : b.spec.index === 0 ? -1 : a.spec.index - b.spec.index));
+  for (const item of curledItems) {
+    for (let s = 0; s < 3; s += 1) {
+      drawSculptedPhalanx(
+        ctx,
+        item.pts[s],
+        item.pts[s + 1],
+        item.spec.radii[s],
+        item.spec.radii[s + 1],
+        palette,
+        1.7,
+        s === 2,
+        s / 2
+      );
+    }
+  }
 
   ctx.restore();
 }
@@ -527,7 +732,6 @@ export function LiveHand2DCanvas({
   frameRef: MutableRefObject<HandStateFrame>;
   targetPosRef: MutableRefObject<StagePos>;
   visualStateRef: MutableRefObject<LiveHand2DVisualState>;
-  /** 苹果 DOM 引用：抓取中由 RAF 直接同步其 transform，避免 React 重渲染与卡顿。 */
   appleElRef: MutableRefObject<HTMLDivElement | null>;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -581,7 +785,6 @@ export function LiveHand2DCanvas({
       smoothPos.xPct += (targetPos.xPct - smoothPos.xPct) * alpha;
       smoothPos.yPct += (targetPos.yPct - smoothPos.yPct) * alpha;
 
-      // 抓住苹果时，苹果直接用 GPU translate3d 紧贴掌心跟随
       const appleEl = appleElRef.current;
       if (appleEl && visual.stage === "held") {
         const ax = (smoothPos.xPct / 100) * cssW;
