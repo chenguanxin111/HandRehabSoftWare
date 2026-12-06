@@ -1364,13 +1364,37 @@
   color: #dc2626;
 }
 
-/* ---------- P05b 方案详情 ---------- */
+/* ---------- P05b 方案详情（图形化 + 精细矢量动图 + 竖排四周目标） ---------- */
+
+.p5b-scroll > * {
+  flex-shrink: 0;
+}
+
+.p5b-cloud-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border: 1px solid #bfdbfe;
+  border-radius: 14px;
+  background: #eff6ff;
+  color: #1e6bff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.p5b-cloud-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
 
 .p5b-hero {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 18px;
+  gap: 12px;
+  padding: 16px;
   border-radius: 22px;
   background: linear-gradient(135deg, #1e6bff 0%, #2563eb 100%);
   color: #ffffff;
@@ -1394,43 +1418,248 @@
   font-weight: 700;
 }
 
+.p5b-hero-main {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.p5b-hero-hand {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 82px;
+  height: 92px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14);
+}
+
+.p5b-hero-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .p5b-hero h2 {
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.p5b-hero-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.p5b-hero-chips span {
+  padding: 3px 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.18);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.p5b-goal-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.18);
+}
+
+.p5b-goal-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.p5b-goal-labels strong {
+  font-size: 14px;
   font-weight: 800;
 }
 
-.p5b-hero p {
+.p5b-goal-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.26);
+  overflow: hidden;
+}
+
+.p5b-goal-track i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #93c5fd, #ffffff);
+  transition: width 0.25s ease;
+}
+
+.p5b-cloud-tip {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.18);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* 今日训练清单：矢量动图卡片 */
+.p5b-sub-hint {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1e6bff;
+}
+
+.p5b-drill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.p5b-drill-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 10px;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 18px;
+  background: #ffffff;
+  color: #0f172a;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.16s ease;
+}
+
+.p5b-drill-card:active {
+  transform: scale(0.985);
+}
+
+.p5b-drill-card.is-blue {
+  border-color: #dbeafe;
+  background: linear-gradient(135deg, #f8fbff 0%, #ffffff 70%);
+}
+
+.p5b-drill-card.is-rose {
+  border-color: #fde68a;
+  background: linear-gradient(135deg, #fffdf4 0%, #ffffff 70%);
+}
+
+.p5b-drill-card.is-emerald {
+  border-color: #d1fae5;
+  background: linear-gradient(135deg, #f5fdf9 0%, #ffffff 70%);
+}
+
+.p5b-drill-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.p5b-drill-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.p5b-drill-step {
+  padding: 2px 7px;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1e6bff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.p5b-drill-card.is-rose .p5b-drill-step {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.p5b-drill-card.is-emerald .p5b-drill-step {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.p5b-drill-min {
+  font-size: 13px;
+  font-weight: 800;
+  color: #475569;
+}
+
+.p5b-drill-body strong {
+  font-size: 17px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.2;
+}
+
+.p5b-drill-body p {
   margin: 0;
-  font-size: 14px;
-  line-height: 1.6;
-  opacity: 0.94;
+  font-size: 13px;
+  color: #475569;
+  line-height: 1.4;
 }
 
-.p5b-kpis {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  padding-top: 4px;
+.p5b-drill-arrow {
+  flex-shrink: 0;
+  color: #94a3b8;
 }
 
-.p5b-kpis div {
+/* 矢量动图容器与阶段字幕 */
+.rmd-wrap {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 10px 6px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.14);
+  gap: 8px;
+  flex-shrink: 0;
 }
 
-.p5b-kpis strong {
-  font-size: 17px;
+.rmd-svg {
+  display: block;
+}
+
+.rmd-phase-pill {
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 14px;
   font-weight: 800;
 }
 
-.p5b-kpis span {
-  font-size: 12px;
-  opacity: 0.88;
+/* 大号动作慢放示范弹窗 */
+.p5b-demo-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.p5b-demo-stage {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0;
+}
+
+.p5b-demo-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: #1e293b;
 }
 
 .p5b-diff-row {

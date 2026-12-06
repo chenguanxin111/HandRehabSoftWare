@@ -130,6 +130,13 @@ function MobileShell({ route }: { route: ParsedRoute }) {
               setDraftPlan(null);
               navigate("/train", { replace: true });
             }}
+            onStartActivity={(kind) => {
+              if (kind === "orchard") {
+                navigate(`/game?hand=${selectedHand}`);
+              } else {
+                navigate(`/twin?mode=${kind}&entry=train&hand=${selectedHand}`);
+              }
+            }}
           />
         )
       ) : (

@@ -120,7 +120,24 @@ export function generateOfflinePrescription(params: {
     difficultyOverride ?? (overall >= 84 ? 3 : overall >= 65 ? 2 : 1);
   if (fatigue >= 4) difficulty = 1;
 
-  const targetFlexionDeg = difficulty === 1 ? 48 : difficulty === 2 ? 60 : 68;
+  // 若存在明确偏弱手指，基于其真实活动度渐进设定目标角（避免总分高却给 19° 拇指硬塞 68°）
+  const fingerRomArr = latestAssessment?.fingerRom ?? baseline?.fingerRom ?? null;
+  const weakRomDeg =
+    focusFinger >= 0 && fingerRomArr && typeof fingerRomArr[focusFinger] === "number"
+      ? fingerRomArr[focusFinger]
+      : null;
+
+  let targetFlexionDeg: number;
+  if (weakRomDeg !== null && weakRomDeg > 0) {
+    const stepAdd = difficulty === 1 ? 8 : difficulty === 2 ? 12 : 16;
+    const maxSafe = focusFinger === 0 ? 45 : 78;
+    const rawTarget = Math.round(weakRomDeg + stepAdd);
+    targetFlexionDeg = Math.max(25, Math.min(maxSafe, rawTarget));
+    if (difficulty === 1) targetFlexionDeg = Math.min(50, targetFlexionDeg);
+  } else {
+    targetFlexionDeg = difficulty === 1 ? 48 : difficulty === 2 ? 60 : 68;
+  }
+
   const durationSec = difficulty === 1 ? 600 : difficulty === 2 ? 900 : 1080;
   const cycles = difficulty === 1 ? 1 : difficulty === 2 ? 2 : 3;
   const intensityLabel =
