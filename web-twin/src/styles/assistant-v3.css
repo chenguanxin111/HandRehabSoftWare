@@ -1,0 +1,157 @@
+/* Assistant (P05a) v3 —— 关键容器套用医疗级 token */
+.m-shell.theme-light {
+  background: var(--ui-bg);
+  color: var(--ui-ink);
+}
+
+/* 顶栏 */
+.p5a-header {
+  background: var(--ui-bg);
+}
+.p5a-title-row h1 {
+  font-size: var(--ui-fs-h1);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ui-ink);
+}
+.p5a-mode-pill {
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-subtle);
+  color: var(--ui-muted);
+  font-weight: 500;
+}
+.p5a-mode-pill.is-online {
+  background: var(--ui-success-bg);
+  color: #047857;
+}
+.p5a-autospeak-btn {
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  color: var(--ui-ink-2);
+  font-weight: 500;
+}
+.p5a-autospeak-btn.is-on {
+  background: var(--ui-brand-50);
+  color: var(--ui-brand);
+  border-color: #dbe6ff;
+}
+
+/* 手别切换 */
+.p5a-hand-switch {
+  background: var(--ui-subtle);
+  border-radius: var(--ui-r-sm);
+  padding: 3px;
+}
+.p5a-hand-switch button {
+  border-radius: 6px;
+  color: var(--ui-muted);
+  font-weight: 500;
+}
+.p5a-hand-switch button.is-active {
+  background: var(--ui-surface);
+  color: var(--ui-brand);
+  font-weight: 600;
+  box-shadow: var(--ui-sh-1);
+}
+
+/* 手指状态卡 */
+.p5a-hand-stage {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-xl);
+  box-shadow: var(--ui-sh-1);
+}
+.p5a-hand-stage-head strong {
+  font-size: var(--ui-fs-h3);
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+.p5a-finger-assess-link {
+  color: var(--ui-brand);
+  font-weight: 500;
+}
+
+/* 快捷卡 */
+.p5a-quick-card {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-lg);
+  box-shadow: var(--ui-sh-1);
+}
+.p5a-quick-card strong {
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+.p5a-quick-icon {
+  border-radius: var(--ui-r-md);
+}
+.p5a-quick-card.is-rose {
+  border-color: #fde4e8;
+}
+.p5a-quick-card.is-blue {
+  border-color: #dbe6ff;
+}
+.p5a-quick-card.is-emerald {
+  border-color: #d3f3e3;
+}
+
+/* 对话气泡 */
+.p5a-bubble {
+  border-radius: var(--ui-r-lg);
+  font-size: 15px;
+}
+.p5a-msg.is-bot .p5a-bubble {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  color: var(--ui-ink-2);
+}
+.p5a-msg.is-user .p5a-bubble {
+  background: var(--ui-brand);
+  color: #fff;
+}
+.p5a-source-tag {
+  border-radius: var(--ui-r-pill);
+  font-weight: 500;
+}
+.p5a-safety-banner {
+  border-radius: var(--ui-r-md);
+  background: var(--ui-warning-bg);
+  border: 1px solid #fde9c2;
+  color: #b45309;
+}
+
+/* 输入区 / 语音 */
+.p5a-composer {
+  background: var(--ui-surface);
+  border-top: 1px solid var(--ui-line);
+}
+.p5a-composer input {
+  background: var(--ui-subtle);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-md);
+  color: var(--ui-ink);
+  font-size: 15px;
+}
+.p5a-mode-toggle {
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  color: var(--ui-muted);
+}
+.p5a-voice-main {
+  background: var(--ui-brand);
+  border-radius: var(--ui-r-md);
+  font-weight: 600;
+  box-shadow: var(--ui-sh-brand);
+}
+.p5a-send {
+  background: var(--ui-brand);
+  border-radius: var(--ui-r-md);
+}
+.p5a-phrase-trigger {
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  color: var(--ui-ink-2);
+}
