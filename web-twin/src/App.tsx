@@ -14,6 +14,7 @@ import { loginWithBackend, logoutFromBackend } from "./adapters/backendClient";
 import { FrameSourceProvider, useFrameSourceApi } from "./app/FrameSourceContext";
 import { goBack, navigate, useHashRoute, type ParsedRoute } from "./app/routes";
 import { BottomTabBar } from "./components/BottomTabBar";
+import { SideNavRail } from "./components/SideNavRail";
 import { OrchardHarvestGame } from "./games/OrchardHarvestGame";
 import { ArchivePage } from "./pages/ArchivePage";
 import { AssistantPage } from "./pages/AssistantPage";
@@ -245,6 +246,14 @@ function MobileShell({
         )
       ) : (
         <>
+          <SideNavRail
+            active={
+              route.path === "/assistant" || route.path === "/archive"
+                ? route.path
+                : "/train"
+            }
+            onSelect={(path) => navigate(path, { replace: true })}
+          />
           <main className="m-page">
             {route.path === "/assistant" ? (
               <AssistantPage

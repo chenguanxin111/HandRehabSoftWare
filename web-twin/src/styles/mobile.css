@@ -1,6 +1,7 @@
 /*
  * M2-M3 手机端样式总入口（按页面职责拆分为独立模块）。
  */
+@import "./tokens.css";
 @import "./mobile-shell.css";
 @import "./home-page.css";
 @import "./twin-page.css";
@@ -8,3 +9,4 @@
 @import "./report-page.css";
 @import "./assistant-plan.css";
 @import "./archive-page.css";
+@import "./home-v2.css";
