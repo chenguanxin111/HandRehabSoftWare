@@ -1,0 +1,63 @@
+/*
+ * 设计 Token 系统（UI v3）—— 医疗级"信任蓝 + 中性灰 + 语义色"
+ * 依据 healthcare-ui-design 规范：大字轻字重、4px 栅格、线性图标、圆角 12–16。
+ * 各页面 CSS 通过 var(--ui-*) 引用。
+ */
+:root {
+  /* 品牌（信任蓝） */
+  --ui-brand: #2563eb;
+  --ui-brand-600: #1d4ed8;
+  --ui-brand-50: #eff4ff;
+
+  /* 中性面 */
+  --ui-bg: #f9fafb;
+  --ui-surface: #ffffff;
+  --ui-surface-soft: #f9fafb;
+  --ui-subtle: #f3f4f6;
+  --ui-ink: #111827;
+  --ui-ink-2: #374151;
+  --ui-muted: #6b7280;
+  --ui-disabled: #9ca3af;
+  --ui-line: #e5e7eb;
+  --ui-line-2: #eef1f5;
+
+  /* 语义色（配图标+文字，绝不单靠颜色） */
+  --ui-success: #10b981;
+  --ui-success-bg: #ecfdf3;
+  --ui-warning: #f59e0b;
+  --ui-warning-bg: #fffaeb;
+  --ui-danger: #ef4444;
+  --ui-danger-bg: #fef2f2;
+  --ui-info: #3b82f6;
+
+  /* 圆角：卡片 12–16，弃用全胶囊 */
+  --ui-r-xs: 6px;
+  --ui-r-sm: 8px;
+  --ui-r-md: 12px;
+  --ui-r-lg: 14px;
+  --ui-r-xl: 16px;
+  --ui-r-2xl: 20px;
+  --ui-r-pill: 999px;
+
+  /* 阴影：更轻 */
+  --ui-sh-1: 0 1px 2px rgba(17, 24, 39, 0.05);
+  --ui-sh-2: 0 6px 20px rgba(17, 24, 39, 0.06);
+  --ui-sh-brand: 0 8px 20px rgba(37, 99, 235, 0.24);
+
+  /* 字体：低视力/适老友好栈（弃用 Inter 主字） */
+  --ui-font: "Lexend", "Public Sans", "HarmonyOS Sans SC", "PingFang SC",
+    "Microsoft YaHei", system-ui, sans-serif;
+  --ui-font-num: "Lexend", "SF Pro Display", system-ui, sans-serif;
+
+  /* 字号刻度（患者端，≥16 正文） */
+  --ui-fs-display: 30px;
+  --ui-fs-h1: 22px;
+  --ui-fs-h2: 18px;
+  --ui-fs-h3: 16px;
+  --ui-fs-body: 15px;
+  --ui-fs-sm: 13px;
+  --ui-fs-label: 12px;
+
+  /* 渐变仅用于主 CTA（克制） */
+  --ui-grad-brand: linear-gradient(135deg, #2563eb, #1d4ed8);
+}
