@@ -13,6 +13,7 @@ import remarkGfm from "remark-gfm";
 import { speakText } from "../adapters/voiceBridge";
 import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import { handLabelZh } from "../training/baselineStore";
+import { FINGER_REFERENCE_ROM_DEG } from "../training/fingerMetrics";
 import type { FingerStatus, TrainingHand } from "../types/protocol";
 
 export interface FingerTileItem {
@@ -109,11 +110,13 @@ export function InteractiveHandModel({
   const handZh = handLabelZh(hand);
   const hasData = fingers.some((f) => f.status !== "none");
   const withData = fingers.filter((f) => f.romDeg !== null);
+  const ratioOf = (f: FingerTileItem) =>
+    (f.romDeg ?? 0) / (FINGER_REFERENCE_ROM_DEG[f.index] ?? 75);
   const weakest = withData.length
-    ? withData.reduce((a, b) => ((b.romDeg ?? 0) < (a.romDeg ?? 0) ? b : a))
+    ? withData.reduce((a, b) => (ratioOf(b) < ratioOf(a) ? b : a))
     : null;
   const best = withData.length
-    ? withData.reduce((a, b) => ((b.romDeg ?? 0) > (a.romDeg ?? 0) ? b : a))
+    ? withData.reduce((a, b) => (ratioOf(b) > ratioOf(a) ? b : a))
     : null;
 
   return (
@@ -125,7 +128,7 @@ export function InteractiveHandModel({
         <div className="p5a-hand-title">
           <strong>{handZh} · 手指活动度</strong>
           <span className="p5a-rom-sub">
-            数值 = 手指能伸展的角度，越大越灵活；条形上的虚线为健康参考线（80°）
+            数值 = 手指伸展角度，越大越灵活；虚线为各指健康参考（拇指 65° / 四指 70°–75°）
           </span>
         </div>
         {!hasData && onGoAssess && (
@@ -226,6 +229,8 @@ export function InteractiveHandModel({
       {/* 手指活动度条形面板：让"多少度"一眼看懂 */}
       <div className="p5a-rom-list">
         {fingers.map((f) => {
+          const refDeg = FINGER_REFERENCE_ROM_DEG[f.index] ?? 75;
+          const refPct = Math.min(96, (refDeg / ROM_MAX) * 100);
           const pct =
             f.romDeg !== null
               ? Math.max(4, Math.min(100, (f.romDeg / ROM_MAX) * 100))
@@ -237,12 +242,16 @@ export function InteractiveHandModel({
               className="p5a-rom-row"
               disabled={disabled}
               onClick={() => onSelectFinger(f)}
-              aria-label={`${f.name}${f.romDeg !== null ? Math.round(f.romDeg) + "度" : "待评估"}，${STATUS_LABEL[f.status]}`}
+              aria-label={`${f.name}${f.romDeg !== null ? Math.round(f.romDeg) + "度" : "待评估"}，参考${refDeg}度，${STATUS_LABEL[f.status]}`}
             >
               <span className="p5a-rom-name">{f.name}</span>
               <span className="p5a-rom-track">
                 <i className={`is-${f.status}`} style={{ width: `${pct}%` }} />
-                <span className="p5a-rom-ref" aria-hidden="true" />
+                <span
+                  className="p5a-rom-ref"
+                  style={{ left: `${refPct.toFixed(1)}%` }}
+                  aria-hidden="true"
+                />
               </span>
               <span className="p5a-rom-val">
                 {f.romDeg !== null ? `${Math.round(f.romDeg)}°` : "—"}
@@ -258,11 +267,13 @@ export function InteractiveHandModel({
             <b>{weakest.name}</b>伸展能力偏低（{Math.round(weakest.romDeg ?? 0)}°），
             建议优先做轻柔的{weakest.name}打开训练，循序渐进、以不痛为准。
           </p>
-          {best && (best.romDeg ?? 0) >= 72 && best.index !== weakest.index && (
-            <p className="is-positive">
-              <b>{best.name}</b>已达到 {Math.round(best.romDeg ?? 0)}°，接近健康水平，很棒，继续保持！
-            </p>
-          )}
+          {best &&
+            ratioOf(best) >= 0.85 &&
+            best.index !== weakest.index && (
+              <p className="is-positive">
+                <b>{best.name}</b>已达到 {Math.round(best.romDeg ?? 0)}°，接近健康水平，很棒，继续保持！
+              </p>
+            )}
         </div>
       )}
       <p className="p5a-rom-safety">

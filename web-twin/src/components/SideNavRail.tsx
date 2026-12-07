@@ -63,7 +63,7 @@ export function SideNavRail({
 
       <div className="app-rail-foot">
         <span className="app-rail-dot" />
-        <span>本地演示环境</span>
+        <span>AI 居家康复系统</span>
       </div>
     </aside>
   );

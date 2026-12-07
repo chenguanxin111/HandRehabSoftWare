@@ -1365,7 +1365,7 @@ export function AssistantPage({
                     : "点一下结束"
                   : voicePhase === "transcribing"
                     ? "正在识别…"
-                    : "点一下开始说话"}
+                    : "点一下，或按住说话"}
             </span>
           </button>
 
@@ -1663,7 +1663,11 @@ export function AssistantPage({
             <ol className="p5a-finger-steps">
               <li>轻柔打开：{fingerSheet.name}慢慢伸展到最大，停 2 秒，做 3 次。</li>
               <li>指根放松：用另一只手轻揉指根约 20 秒。</li>
-              <li>对指轻触：{fingerSheet.name}指尖轻触拇指，做 3 次。</li>
+              <li>
+                {fingerSheet.index === 0
+                  ? "对指轻触：拇指指尖依次轻触其余四指，做 3 次。"
+                  : `对指轻触：${fingerSheet.name}指尖轻触拇指，做 3 次。`}
+              </li>
             </ol>
             <p className="p5a-rom-safety">
               <span aria-hidden="true">⚠</span> 全程以不痛为准，出现刺痛立即停止。
@@ -1681,7 +1685,7 @@ export function AssistantPage({
                 className="sheet-btn is-primary"
                 onClick={() => askFingerViaAi(fingerSheet)}
               >
-                让 AI 定制这位手指
+                让 AI 定制这根手指
               </button>
             </div>
           </div>

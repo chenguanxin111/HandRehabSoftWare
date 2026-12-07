@@ -153,3 +153,88 @@
   display: block;
   margin: 4px 0 8px;
 }
+
+/* 按天分类折叠记录 */
+.p6-collapse-all-btn {
+  padding: 5px 11px;
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-subtle);
+  color: var(--ui-brand);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.p6-day-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.p6-day-group {
+  border-radius: var(--ui-r-lg);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-subtle);
+  overflow: hidden;
+}
+.p6-day-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 13px;
+  border: none;
+  background: transparent;
+  color: var(--ui-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.p6-day-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+.p6-day-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ui-ink);
+  white-space: nowrap;
+}
+.p6-day-date {
+  font-size: 12.5px;
+  color: var(--ui-muted);
+  white-space: nowrap;
+}
+.p6-day-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.p6-day-stat {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-brand);
+  background: var(--ui-brand-50);
+  padding: 3px 9px;
+  border-radius: var(--ui-r-pill);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.p6-day-chevron {
+  color: var(--ui-muted);
+  transition: transform 0.18s ease;
+  flex-shrink: 0;
+}
+.p6-day-chevron.is-open {
+  transform: rotate(180deg);
+}
+.p6-day-list {
+  padding: 0 10px 10px;
+  gap: 8px;
+}
+

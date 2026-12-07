@@ -4,18 +4,16 @@
  * 数据：连续天数 / 今日关卡完成 / 本周进步 均来自本地档案（loadSessionRecords + computeArchiveSummary）。
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
-  Activity,
   Check,
   ChevronRight,
   Flame,
   Hand,
-  Lock,
+  Info,
   Play,
   Sparkles,
   Star,
-  Trophy,
 } from "lucide-react";
 
 import { navigate } from "../app/routes";
@@ -26,6 +24,7 @@ import {
   computeArchiveSummary,
   loadAdoptedPrescription,
   loadSessionRecords,
+  type TrendPoint,
 } from "../storage/localArchive";
 import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import {
@@ -43,6 +42,14 @@ import type {
 
 export const PLAN_TARGET_DEG = 65;
 
+function timeGreeting(now = new Date()): string {
+  const h = now.getHours();
+  if (h >= 5 && h < 11) return "早上好";
+  if (h >= 11 && h < 14) return "中午好";
+  if (h >= 14 && h < 18) return "下午好";
+  return "晚上好";
+}
+
 function startOfToday(now = Date.now()): number {
   const d = new Date(now);
   d.setHours(0, 0, 0, 0);
@@ -52,6 +59,223 @@ function dayKey(ts: number): string {
   const d = new Date(ts);
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
+function pickVariant(seed: number, variants: readonly string[]): string {
+  return variants[Math.abs(seed) % variants.length];
+}
+
+function buildDailyCoachAdvice(params: {
+  handText: string;
+  handRecords: LocalSessionRecord[];
+  todayRecords: LocalSessionRecord[];
+  completedCount: number;
+  currentKey: "ext" | "pinch" | "game" | "done";
+  focusFinger: number | null;
+  focusLabel: string;
+  baseline: HandBaseline | null;
+  prescription: RehabPrescription | null;
+  improvement: number | null;
+  streak: number;
+  targetDeg: number;
+  now?: Date;
+}): { tag: string; text: string } {
+  const {
+    handText,
+    handRecords,
+    todayRecords,
+    completedCount,
+    currentKey,
+    focusFinger,
+    focusLabel,
+    baseline,
+    prescription,
+    improvement,
+    streak,
+    targetDeg,
+    now = new Date(),
+  } = params;
+
+  const hour = now.getHours();
+  const daySeed =
+    now.getFullYear() * 400 +
+    now.getMonth() * 31 +
+    now.getDate() +
+    completedCount * 7 +
+    (handText === "左手" ? 3 : 1);
+
+  const avgOf = (list: LocalSessionRecord[]) =>
+    list.length
+      ? Math.round(
+          list.reduce((sum, r) => sum + r.assessment.overall, 0) / list.length
+        )
+      : null;
+
+  const todayAvg = avgOf(todayRecords);
+  const latest = handRecords[0] ?? null;
+  const daysSinceLast = latest
+    ? Math.floor((startOfToday(now.getTime()) - startOfToday(latest.createdAt)) / 86400000)
+    : null;
+
+  const yesterdayStart = startOfToday(now.getTime()) - 86400000;
+  const yesterdayRecords = handRecords.filter(
+    (r) => r.createdAt >= yesterdayStart && r.createdAt < startOfToday(now.getTime())
+  );
+  const yesterdayAvg = avgOf(yesterdayRecords);
+
+  const weakIdx =
+    baseline && baseline.weakestFinger >= 0
+      ? baseline.weakestFinger
+      : latest && latest.assessment.weakestFinger >= 0
+        ? latest.assessment.weakestFinger
+        : focusFinger;
+  const weakName = weakIdx !== null ? FINGER_NAMES_ZH[weakIdx] : null;
+  const weakRom =
+    weakIdx !== null
+      ? Math.round(
+          baseline?.fingerRom[weakIdx] ??
+            latest?.assessment.fingerRom[weakIdx] ??
+            0
+        )
+      : 0;
+
+  // 1. 今日 3 关全部达标
+  if (completedCount >= 3) {
+    const scorePart = todayAvg !== null ? `今日均分 ${todayAvg} 分，` : "";
+    const streakPart = streak >= 2 ? `已经连续坚持 ${streak} 天啦！` : "完成得非常漂亮！";
+    return {
+      tag: "今日已达标",
+      text: pickVariant(daySeed, [
+        `${scorePart}${streakPart}练完记得轻轻甩甩手或用温水敷 5 分钟，让手指好好放松休息。`,
+        `${scorePart}${handText}三关都顺利拿下了，${streakPart}康复贵在细水长流，今天不用勉强加量哦。`,
+      ]),
+    };
+  }
+
+  // 2. 今日进行中：只差第 3 关（抓取苹果）
+  if (completedCount === 2 && currentKey === "game") {
+    const scorePart = todayAvg !== null ? `前两关均分 ${todayAvg} 分，状态很稳！` : "前两关已经顺利完成！";
+    return {
+      tag: "差最后一关",
+      text: pickVariant(daySeed, [
+        `${scorePart}最后来玩一局「抓取苹果」放松收尾，掌心对准苹果再慢慢张开手掌放进果篮。`,
+        `${scorePart}就差第 3 关趣味抓握啦，跟着节奏自然握拳再完全舒展，顺便巩固刚才的手感。`,
+      ]),
+    };
+  }
+
+  // 3. 今日已完成第 1 关，准备第 2 关（拇指对指）
+  if (completedCount === 1 && currentKey === "pinch") {
+    const lastScore = todayRecords[0] ? Math.round(todayRecords[0].assessment.overall) : null;
+    const prefix = lastScore !== null ? `第 1 关拿到 ${lastScore} 分，热身很充分！` : "五指伸展热身完成！";
+    return {
+      tag: "下一关提示",
+      text: pickVariant(daySeed, [
+        `${prefix}接下来做「拇指对指」时，其余三指尽量保持放松，指尖轻触停留 1 秒更精准。`,
+        `${prefix}趁手指已经活动开了，接着练第 2 关对指，动作慢一点、每根手指依次对准就很好。`,
+      ]),
+    };
+  }
+
+  // 4. 今日尚未开练：完全新用户（该手尚无记录）
+  if (handRecords.length === 0) {
+    return {
+      tag: "新手引导",
+      text: pickVariant(daySeed, [
+        `欢迎开始${handText}康复！先从第 1 关「五指伸展」轻松试 3 次，全程不痛优先，小绕会实时语音陪你。`,
+        `第一次练${handText}不用紧张，把前臂稳稳靠在桌面上，慢慢握拳再尽力张开，跟着语音节奏来就行。`,
+      ]),
+    };
+  }
+
+  // 5. 间断 3 天以上回归
+  if (daysSinceLast !== null && daysSinceLast >= 3) {
+    return {
+      tag: "欢迎回来",
+      text: pickVariant(daySeed, [
+        `距离上次练${handText}过了 ${daysSinceLast} 天，偶尔歇几天很正常。今天先活动下手腕，从第 1 关轻柔找回手感吧。`,
+        `好久不见！重新开练不用急着追高分，先用 40℃ 温水泡手 5 分钟，再慢慢做完第 1 关就很棒。`,
+      ]),
+    };
+  }
+
+  // 6. 晨间防僵提醒（早上 5:00 - 10:00）
+  if (hour >= 5 && hour < 10) {
+    const focusPart = weakName ? `，尤其帮${weakName}热热身` : "";
+    return {
+      tag: "晨间热身",
+      text: pickVariant(daySeed, [
+        `早上手指容易发紧，建议先用温水泡手 5 分钟再练第 1 关${focusPart}，伸展起来会顺畅很多。`,
+        `早安！${yesterdayAvg !== null ? `昨天${handText}均分 ${yesterdayAvg} 分很稳，` : ""}今早开练前先轻揉指根放松一下，动作慢一点更舒服。`,
+      ]),
+    };
+  }
+
+  // 7. 已采纳 AI 个性化处方
+  if (prescription) {
+    const focusNote = weakName && weakRom > 0 ? `（当前${weakName}约 ${weakRom}°）` : "";
+    return {
+      tag: "专属方案提醒",
+      text: pickVariant(daySeed, [
+        `当前正在执行「${prescription.planSummary.title}」，目标伸展 ≥ ${targetDeg}°${focusNote}，今天稳稳完成 3 关就行。`,
+        `按你的 AI 方案，今天重点照顾「${focusLabel}」${focusNote}，练到微微有牵拉感、不痛就是最佳幅度。`,
+      ]),
+    };
+  }
+
+  // 8. 近期进步明显
+  if (improvement !== null && improvement >= 5) {
+    const bestHint = weakName && weakRom > 0 ? `，今天可以多留意让${weakName}再多舒展一点` : "";
+    return {
+      tag: "进步显著",
+      text: pickVariant(daySeed, [
+        `最近${handText}综合表现提升了 ${improvement}%，进步特别明显！保持这个节奏${bestHint}。`,
+        `${yesterdayAvg !== null ? `昨天均分 ${yesterdayAvg} 分，` : ""}近期稳步涨了 ${improvement}%！今天伸展时可以试着冲击 ${Math.min(85, targetDeg + 5)}°。`,
+      ]),
+    };
+  }
+
+  // 9. 近期分数略有回落 -> 温和安抚
+  if (improvement !== null && improvement <= -5) {
+    return {
+      tag: "轻松减压",
+      text: pickVariant(daySeed, [
+        `手部状态偶有起伏很正常，别太在意单次分数。今天放慢节奏、把每次张开停稳 2 秒，不痛就是胜利。`,
+        `感觉累的话可以少做几组或点我去聊一聊，小绕随时帮你把目标调轻柔一点哦。`,
+      ]),
+    };
+  }
+
+  // 10. 存在明确弱指
+  if (weakName && weakRom > 0) {
+    const yestPart = yesterdayAvg !== null ? `昨天${handText}均分 ${yesterdayAvg} 分，` : "";
+    return {
+      tag: `重点 · ${weakName}`,
+      text: pickVariant(daySeed, [
+        `${yestPart}目前${weakName}伸展约 ${weakRom}° 相对偏弱，今天第 1 关张开手掌时可以刻意把${weakName}多撑开 2 秒。`,
+        `数据显示${handText}${weakName}还有提升空间（约 ${weakRom}°），先从第 1 关慢慢拉伸，再做对指效果更好。`,
+      ]),
+    };
+  }
+
+  // 11. 昨日表现兜底 / 日常鼓励
+  if (yesterdayAvg !== null) {
+    return {
+      tag: "今日节奏",
+      text: pickVariant(daySeed, [
+        `昨天${handText}练了 ${yesterdayRecords.length} 次、均分 ${yesterdayAvg} 分，手感正热！今天继续按 3 关稳步推进吧。`,
+        `昨天表现很稳（均分 ${yesterdayAvg} 分），今天花几分钟把${handText} 3 关打个卡，进步会越来越明显。`,
+      ]),
+    };
+  }
+
+  return {
+    tag: "每日陪伴",
+    text: pickVariant(daySeed, [
+      `今天花几分钟完成${handText} 3 关训练吧，动作不用快，每次尽量把五指完全张开，不痛优先。`,
+      `康复重在每天一点点坚持，点上方按钮就能开始第 1 关，有任何不适随时喊小绕停下来。`,
+    ]),
+  };
+}
+
 function computeStreak(records: LocalSessionRecord[]): number {
   const days = new Set(records.map((r) => dayKey(r.createdAt)));
   if (days.size === 0) return 0;
@@ -130,9 +354,8 @@ export function HomePage({
   // 真实档案派生数据
   const handRecords = records.filter((r) => r.handedness === selectedHand);
   const todayStart = startOfToday();
-  const todayModes = new Set(
-    handRecords.filter((r) => r.createdAt >= todayStart).map((r) => r.mode)
-  );
+  const todayRecords = handRecords.filter((r) => r.createdAt >= todayStart);
+  const todayModes = new Set(todayRecords.map((r) => r.mode));
   const doneExt = todayModes.has("twin_extension");
   const donePinch = todayModes.has("twin_pinch");
   const doneGame = todayModes.has("game_orchard");
@@ -142,7 +365,18 @@ export function HomePage({
   const dayCount = new Set(handRecords.map((r) => dayKey(r.createdAt))).size;
   const summary = computeArchiveSummary(handRecords, "4w");
   const improvement = summary.improvementPct;
-  const latestScore = summary.latestScore;
+
+  const sevenDaysAgo = todayStart - 6 * 86400000;
+  const recent7Records = handRecords.filter((r) => r.createdAt >= sevenDaysAgo);
+  const recent7Avg = recent7Records.length
+    ? Math.round(
+        recent7Records.reduce((s, r) => s + r.assessment.overall, 0) /
+          recent7Records.length
+      )
+    : null;
+  const recent7Best = recent7Records.length
+    ? Math.round(Math.max(...recent7Records.map((r) => r.assessment.overall)))
+    : null;
 
   const currentKey: "ext" | "pinch" | "game" | "done" = !doneExt
     ? "ext"
@@ -169,12 +403,20 @@ export function HomePage({
     else onStartTraining("extension");
   };
 
-  const tipText =
-    completedCount === 0
-      ? "小绕陪你从第 1 关开始，慢慢来，不痛优先。"
-      : improvement && improvement > 0
-        ? `拇指对指进步明显，今天试试把幅度加到 ${targetDeg + 5}°？`
-        : "保持节奏，完成今天 3 关就达标啦。";
+  const coachAdvice = buildDailyCoachAdvice({
+    handText,
+    handRecords,
+    todayRecords,
+    completedCount,
+    currentKey,
+    focusFinger,
+    focusLabel,
+    baseline,
+    prescription,
+    improvement,
+    streak,
+    targetDeg,
+  });
 
   const sourceLabel = isMock
     ? "仿真测试源"
@@ -195,14 +437,12 @@ export function HomePage({
   })();
 
   const spark = summary.trendPoints.slice(-7);
-  const sparkMax = Math.max(1, ...spark.map((p) => p.score));
-  const sparkMin = Math.min(...spark.map((p) => p.score), 0);
 
   return (
     <div className="p1">
       <header className="p1-top">
         <div className="p1-hi">
-          <h1>下午好 👋</h1>
+          <h1>{timeGreeting()} 👋</h1>
           <p>
             {handText}康复第 {Math.max(1, dayCount)} 天 · 已完成{" "}
             {handRecords.length} 次训练
@@ -231,7 +471,7 @@ export function HomePage({
             aria-label="数据来源与说明"
             onClick={() => setInfoOpen(true)}
           >
-            王
+            <Info size={18} />
           </button>
         </div>
       </header>
@@ -365,8 +605,8 @@ export function HomePage({
             <LevelRow
               no={3}
               title="抓取苹果"
-              sub="游戏训练 · 完成前两关解锁"
-              state={doneGame ? "done" : currentKey === "game" ? "now" : "lock"}
+              sub="趣味抓握游戏 · 随时可练"
+              state={doneGame ? "done" : currentKey === "game" ? "now" : "todo"}
               icon={<AppleGlyph />}
               badge={doneGame ? 3 : undefined}
               onClick={onStartGame}
@@ -378,7 +618,10 @@ export function HomePage({
           {/* 本周成长 */}
           <div className="p1-progress">
             <div className="p1-progress-head">
-              <strong>本周进步</strong>
+              <div className="p1-progress-title">
+                <strong>本周进步</strong>
+                <span className="p1-progress-sub">近 {Math.max(spark.length, 0)} 次综合评分</span>
+              </div>
               {improvement !== null && improvement !== 0 ? (
                 <span className={`p1-up ${improvement < 0 ? "is-down" : ""}`}>
                   {improvement > 0 ? "↑" : "↓"} {Math.abs(improvement)}%
@@ -388,47 +631,65 @@ export function HomePage({
               )}
             </div>
             {spark.length >= 2 ? (
-              <svg
-                className="p1-spark"
-                width="100%"
-                height="70"
-                viewBox="0 0 280 70"
-                preserveAspectRatio="none"
-                aria-hidden="true"
-              >
-                <polyline
-                  points={spark
-                    .map((p, i) => {
-                      const x = 6 + (i * 268) / (spark.length - 1);
-                      const y = 62 - ((p.score - sparkMin) / Math.max(1, sparkMax - sparkMin)) * 50;
-                      return `${x.toFixed(1)},${y.toFixed(1)}`;
-                    })
-                    .join(" ")}
-                  fill="none"
-                  stroke="var(--ui-brand)"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              <WeeklyProgressChart points={spark} />
             ) : (
-              <div className="p1-spark-empty">还没有足够数据，完成几次训练就能看到成长曲线</div>
+              <div className="p1-spark-empty">还没有足够数据，完成 2 次以上训练就能看到成长曲线</div>
             )}
-            <div className="p1-badges">
-              <Badge on={streak >= 7} label="持之以恒" icon={<Flame size={15} />} tone="warn" />
-              <Badge on={handRecords.length >= 10} label="坚持达标" icon={<Activity size={15} />} tone="brand" />
-              <Badge on={(latestScore ?? 0) >= 80} label="精准达人" icon={<Trophy size={15} />} tone="rose" />
+            <div className="p1-kpis" aria-label="近 7 天核心指标">
+              <div className="p1-kpi">
+                <strong className="p1-kpi-val">
+                  {recent7Records.length}
+                  <small>次</small>
+                </strong>
+                <span className="p1-kpi-label">近 7 天训练</span>
+              </div>
+              <div className="p1-kpi">
+                <strong className="p1-kpi-val is-brand">
+                  {recent7Avg !== null ? (
+                    <>
+                      {recent7Avg}
+                      <small>分</small>
+                    </>
+                  ) : (
+                    "—"
+                  )}
+                </strong>
+                <span className="p1-kpi-label">近 7 天均分</span>
+              </div>
+              <div className="p1-kpi">
+                <strong className="p1-kpi-val is-success">
+                  {recent7Best !== null ? (
+                    <>
+                      {recent7Best}
+                      <small>分</small>
+                    </>
+                  ) : (
+                    "—"
+                  )}
+                </strong>
+                <span className="p1-kpi-label">近 7 天最高</span>
+              </div>
             </div>
           </div>
 
-          {/* 小绕建议 */}
-          <div className="p1-tip">
-            <Mascot />
-            <p>
-              <b>小绕建议：</b>
-              {tipText}
-            </p>
-          </div>
+          {/* 小绕今日建议（适老化大字 + 点击直达 AI 助手） */}
+          <button
+            type="button"
+            className="p1-tip"
+            onClick={() => navigate("/assistant")}
+          >
+            <div className="p1-tip-head">
+              <div className="p1-tip-title">
+                <Mascot />
+                <strong>小绕今日建议</strong>
+                <span className="p1-tip-tag">{coachAdvice.tag}</span>
+              </div>
+              <span className="p1-tip-go">
+                去聊聊 <ChevronRight size={15} />
+              </span>
+            </div>
+            <p className="p1-tip-body">{coachAdvice.text}</p>
+          </button>
         </div>
       </div>
 
@@ -508,18 +769,16 @@ function LevelRow({
   no: number;
   title: string;
   sub: string;
-  state: "done" | "now" | "todo" | "lock";
+  state: "done" | "now" | "todo";
   icon: React.ReactNode;
   badge?: number;
   onClick: () => void;
 }) {
-  const locked = state === "lock";
   return (
     <button
       type="button"
-      className={`p1-node ${locked ? "is-lock" : ""} ${state === "now" ? "is-now" : ""}`}
-      onClick={locked ? undefined : onClick}
-      disabled={locked}
+      className={`p1-node ${state === "now" ? "is-now" : ""}`}
+      onClick={onClick}
     >
       <span className={`p1-thumb is-${state}`}>{icon}</span>
       <span className="p1-node-main">
@@ -543,33 +802,159 @@ function LevelRow({
         <span className="p1-state is-now">
           进行中 <ChevronRight size={13} />
         </span>
-      ) : locked ? (
-        <span className="p1-state is-lock">
-          <Lock size={12} /> 未解锁
-        </span>
       ) : (
-        <span className="p1-state is-todo">待训练</span>
+        <span className="p1-state is-todo">
+          去训练 <ChevronRight size={13} />
+        </span>
       )}
       {typeof badge === "number" && <span className="p1-badge-dot">{badge}</span>}
     </button>
   );
 }
 
-function Badge({
-  on,
-  label,
-  icon,
-  tone,
-}: {
-  on: boolean;
-  label: string;
-  icon: React.ReactNode;
-  tone: "warn" | "brand" | "rose";
-}) {
+function WeeklyProgressChart({ points }: { points: TrendPoint[] }) {
+  const uid = useId().replace(/:/g, "");
+  const W = 300;
+  const H = 112;
+  const padL = 30;
+  const padR = 16;
+  const padT = 22;
+  const padB = 14;
+
+  const scores = points.map((p) => p.score);
+  const rawMin = Math.min(...scores);
+  const rawMax = Math.max(...scores);
+  const span = Math.max(20, rawMax - rawMin + 14);
+  const mid = (rawMin + rawMax) / 2;
+  let yMin = Math.max(0, Math.floor((mid - span / 2) / 5) * 5);
+  let yMax = Math.min(100, Math.ceil((mid + span / 2) / 5) * 5);
+  if (yMax - yMin < 20) {
+    yMin = Math.max(0, yMax - 20);
+    yMax = Math.min(100, yMin + 20);
+  }
+  const yMid = Math.round((yMin + yMax) / 2);
+
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const xAt = (i: number) =>
+    padL + (i * plotW) / Math.max(1, points.length - 1);
+  const yAt = (v: number) =>
+    padT + plotH - ((v - yMin) / Math.max(1, yMax - yMin)) * plotH;
+
+  const coords = points.map((p, i) => ({
+    x: xAt(i),
+    y: yAt(p.score),
+    score: p.score,
+  }));
+  const linePts = coords
+    .map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+    .join(" ");
+  const areaPath =
+    `M ${coords[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} ` +
+    coords.map((c) => `L ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ") +
+    ` L ${coords[coords.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+
+  const last = coords[coords.length - 1];
+  const firstPt = points[0];
+  const lastPt = points[points.length - 1];
+
   return (
-    <div className={`p1-badge ${on ? "is-on" : ""} tone-${tone}`}>
-      <span className="p1-badge-ico">{icon}</span>
-      <span className="p1-badge-label">{label}</span>
+    <div className="p1-spark-wrap">
+      <svg
+        className="p1-spark"
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={`近 ${points.length} 次康复综合分曲线，最新 ${last.score} 分`}
+      >
+        <defs>
+          <linearGradient id={`p1-area-${uid}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#2563eb" stopOpacity="0.20" />
+            <stop offset="100%" stopColor="#2563eb" stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+
+        {[yMax, yMid, yMin].map((tick) => {
+          const ty = yAt(tick);
+          return (
+            <g key={tick}>
+              <line
+                x1={padL}
+                y1={ty}
+                x2={W - padR}
+                y2={ty}
+                stroke="#e5e7eb"
+                strokeWidth="1"
+                strokeDasharray={tick === yMin ? undefined : "3 3"}
+              />
+              <text
+                x={padL - 6}
+                y={ty + 3.5}
+                textAnchor="end"
+                fontSize="10"
+                fill="#94a3b8"
+              >
+                {tick}
+              </text>
+            </g>
+          );
+        })}
+
+        <path d={areaPath} fill={`url(#p1-area-${uid})`} />
+
+        <polyline
+          points={linePts}
+          fill="none"
+          stroke="var(--ui-brand)"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+
+        {coords.map((c, i) => {
+          const isLast = i === coords.length - 1;
+          return (
+            <g key={i}>
+              {isLast && (
+                <circle
+                  cx={c.x}
+                  cy={c.y}
+                  r="8"
+                  fill="rgba(37, 99, 235, 0.16)"
+                />
+              )}
+              <circle
+                cx={c.x}
+                cy={c.y}
+                r={isLast ? 4.2 : 3.2}
+                fill={isLast ? "#2563eb" : "#ffffff"}
+                stroke="#2563eb"
+                strokeWidth={isLast ? 2 : 2.2}
+              />
+            </g>
+          );
+        })}
+
+        <text
+          x={Math.min(W - padR, last.x)}
+          y={Math.max(12, last.y - 10)}
+          textAnchor="end"
+          fontSize="11"
+          fontWeight="700"
+          fill="#2563eb"
+        >
+          最新 {last.score}分
+        </text>
+      </svg>
+
+      <div className="p1-spark-axis">
+        <span>{firstPt.dateLabel}</span>
+        <span>
+          {firstPt.score}分 → {lastPt.score}分
+        </span>
+        <span>
+          {lastPt.dateLabel} {lastPt.timeLabel}
+        </span>
+      </div>
     </div>
   );
 }

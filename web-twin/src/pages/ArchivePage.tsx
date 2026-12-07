@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   Check,
+  ChevronDown,
   Cloud,
   CloudOff,
   Info,
@@ -41,6 +42,7 @@ import {
   loadSessionRecords,
 } from "../storage/localArchive";
 import { clearPracticeRecords, handLabelZh } from "../training/baselineStore";
+import { FINGER_REFERENCE_ROM_DEG } from "../training/fingerMetrics";
 import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import type {
   HandStateFrame,
@@ -113,6 +115,8 @@ export function ArchivePage({
     return () => window.clearTimeout(t);
   }, [toast]);
 
+  const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
+
   const filteredRecords = useMemo(
     () =>
       handFilter === "all"
@@ -120,6 +124,31 @@ export function ArchivePage({
         : records.filter((r) => r.handedness === handFilter),
     [records, handFilter]
   );
+
+  const dayGroups = useMemo(() => groupRecordsByDay(filteredRecords.slice(0, 60)), [filteredRecords]);
+
+  const isDayExpanded = (key: string, index: number) =>
+    expandedDays[key] ?? index === 0;
+
+  const allDaysExpanded =
+    dayGroups.length > 0 &&
+    dayGroups.every((g, idx) => isDayExpanded(g.key, idx));
+
+  const toggleDay = (key: string, index: number) => {
+    setExpandedDays((prev) => ({
+      ...prev,
+      [key]: !(prev[key] ?? index === 0),
+    }));
+  };
+
+  const toggleAllDays = () => {
+    const nextState = !allDaysExpanded;
+    const next: Record<string, boolean> = {};
+    for (const g of dayGroups) {
+      next[g.key] = nextState;
+    }
+    setExpandedDays(next);
+  };
 
   const summary = useMemo(
     () => computeArchiveSummary(filteredRecords, range),
@@ -341,14 +370,18 @@ export function ArchivePage({
           ))}
         </div>
         {romSeries.length >= 2 ? (
-          <RomChart series={romSeries} />
+          <RomChart
+            series={romSeries}
+            refDeg={FINGER_REFERENCE_ROM_DEG[romFinger] ?? 75}
+          />
         ) : (
           <div className="p6-trend-empty">
             完成几次训练后，这里会显示「{FINGER_NAMES_ZH[romFinger]}」角度随时间的进步曲线。
           </div>
         )}
         <p className="p6-sub-hint">
-          数值为每次训练该手指的最大伸展角度（°），虚线为健康参考 80°。坚持练习能看到它一点点变大。
+          数值为每次训练该手指的最大伸展角度（°），虚线为「{FINGER_NAMES_ZH[romFinger]}」健康参考{" "}
+          {FINGER_REFERENCE_ROM_DEG[romFinger] ?? 75}°。坚持练习能看到它一点点变大。
         </p>
       </section>
 
@@ -393,8 +426,19 @@ export function ArchivePage({
 
       <section className="p6-card" aria-label="近期训练记录">
         <div className="p6-card-head">
-          <h2>近期训练记录</h2>
-          <span className="p6-sub-hint">点击可 3D 回放</span>
+          <div className="p6-head-left">
+            <h2>近期训练记录</h2>
+            <span className="p6-sub-hint">点击可 3D 回放</span>
+          </div>
+          {dayGroups.length > 1 && (
+            <button
+              type="button"
+              className="p6-collapse-all-btn"
+              onClick={toggleAllDays}
+            >
+              {allDaysExpanded ? "全部收起" : "全部展开"}
+            </button>
+          )}
         </div>
 
         {filteredRecords.length === 0 ? (
@@ -414,59 +458,98 @@ export function ArchivePage({
             </button>
           </div>
         ) : (
-          <ul className="p6-list">
-            {filteredRecords.slice(0, 20).map((rec) => {
-              const score = Math.round(rec.assessment.overall);
-              const durationMin = Math.max(
-                1,
-                Math.round(rec.assessment.durationSec / 60)
-              );
-              const isLoading = loadingReplayId === rec.sessionId;
+          <div className="p6-day-groups">
+            {dayGroups.map((group, groupIdx) => {
+              const open = isDayExpanded(group.key, groupIdx);
               return (
-                <li key={rec.sessionId} className="p6-row-item">
+                <div
+                  key={group.key}
+                  className={`p6-day-group ${open ? "is-open" : ""}`}
+                >
                   <button
                     type="button"
-                    className="p6-row"
-                    onClick={() => void openReplay(rec)}
+                    className="p6-day-head"
+                    aria-expanded={open}
+                    onClick={() => toggleDay(group.key, groupIdx)}
                   >
-                    <div className="p6-row-main">
-                      <div className="p6-row-title-line">
-                        <span
-                          className={`p6-hand-badge is-${rec.handedness}`}
-                        >
-                          {handLabelZh(rec.handedness)}
-                        </span>
-                        <span className="p6-row-title">
-                          {formatShortDate(rec.createdAt)} · {rec.modeLabel}
-                        </span>
-                      </div>
-                      <span className="p6-row-meta">
-                        约 {durationMin} 分钟 · 达标 {rec.completedReps}/
-                        {rec.targetReps}
-                        {rec.hasReplay ? " · 含 3D 录像" : ""}
-                        {rec.assessment.syncStatus !== "synced" ? " · 待同步" : ""}
-                      </span>
+                    <div className="p6-day-head-left">
+                      <strong className="p6-day-title">{group.title}</strong>
+                      <span className="p6-day-date">{group.subDate}</span>
                     </div>
-                    <div className="p6-row-right">
-                      <span className="p6-row-score">{score} 分</span>
-                      <span className="p6-play-chip">
-                        <Play size={12} />
-                        {isLoading ? "..." : "回放"}
+                    <div className="p6-day-head-right">
+                      <span className="p6-day-stat">
+                        {group.items.length} 次 · 均分 {group.avgScore} 分
                       </span>
+                      <ChevronDown
+                        size={16}
+                        className={`p6-day-chevron ${open ? "is-open" : ""}`}
+                      />
                     </div>
                   </button>
-                  <button
-                    type="button"
-                    className="p6-del-btn"
-                    aria-label={`删除${handLabelZh(rec.handedness)} ${rec.modeLabel} 记录`}
-                    onClick={() => setDeleteTarget({ kind: "single", record: rec })}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </li>
+
+                  {open && (
+                    <ul className="p6-list p6-day-list">
+                      {group.items.map((rec) => {
+                        const score = Math.round(rec.assessment.overall);
+                        const durationMin = Math.max(
+                          1,
+                          Math.round(rec.assessment.durationSec / 60)
+                        );
+                        const isLoading = loadingReplayId === rec.sessionId;
+                        return (
+                          <li key={rec.sessionId} className="p6-row-item">
+                            <button
+                              type="button"
+                              className="p6-row"
+                              onClick={() => void openReplay(rec)}
+                            >
+                              <div className="p6-row-main">
+                                <div className="p6-row-title-line">
+                                  <span
+                                    className={`p6-hand-badge is-${rec.handedness}`}
+                                  >
+                                    {handLabelZh(rec.handedness)}
+                                  </span>
+                                  <span className="p6-row-title">
+                                    {formatTimeOnly(rec.createdAt)} · {rec.modeLabel}
+                                  </span>
+                                </div>
+                                <span className="p6-row-meta">
+                                  约 {durationMin} 分钟 · 达标 {rec.completedReps}/
+                                  {rec.targetReps}
+                                  {rec.hasReplay ? " · 含 3D 录像" : ""}
+                                  {rec.assessment.syncStatus !== "synced"
+                                    ? " · 待同步"
+                                    : ""}
+                                </span>
+                              </div>
+                              <div className="p6-row-right">
+                                <span className="p6-row-score">{score} 分</span>
+                                <span className="p6-play-chip">
+                                  <Play size={12} />
+                                  {isLoading ? "..." : "回放"}
+                                </span>
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              className="p6-del-btn"
+                              aria-label={`删除${handLabelZh(rec.handedness)} ${rec.modeLabel} 记录`}
+                              onClick={() =>
+                                setDeleteTarget({ kind: "single", record: rec })
+                              }
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
               );
             })}
-          </ul>
+          </div>
         )}
       </section>
 
@@ -589,19 +672,83 @@ export function ArchivePage({
   );
 }
 
-function RomChart({ series }: { series: { t: number; v: number }[] }) {
+interface DayRecordGroup {
+  key: string;
+  title: string;
+  subDate: string;
+  avgScore: number;
+  items: LocalSessionRecord[];
+}
+
+const WEEKDAY_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+
+function localDayKey(ts: number): string {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function formatDayHeading(ts: number, now = Date.now()): { title: string; subDate: string } {
+  const d = new Date(ts);
+  const n = new Date(now);
+  const startOfDay = (x: Date) =>
+    new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOfDay(n) - startOfDay(d)) / 86400000);
+  const md = `${d.getMonth() + 1}月${d.getDate()}日`;
+  const wd = WEEKDAY_ZH[d.getDay()];
+
+  if (diffDays === 0) return { title: "今天", subDate: `${md} ${wd}` };
+  if (diffDays === 1) return { title: "昨天", subDate: `${md} ${wd}` };
+  if (diffDays === 2) return { title: "前天", subDate: `${md} ${wd}` };
+  if (d.getFullYear() === n.getFullYear()) return { title: md, subDate: wd };
+  return { title: `${d.getFullYear()}年${md}`, subDate: wd };
+}
+
+function formatTimeOnly(ts: number): string {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function groupRecordsByDay(records: LocalSessionRecord[]): DayRecordGroup[] {
+  const sorted = [...records].sort((a, b) => b.createdAt - a.createdAt);
+  const byKey = new Map<string, LocalSessionRecord[]>();
+  for (const rec of sorted) {
+    const key = localDayKey(rec.createdAt);
+    const list = byKey.get(key);
+    if (list) list.push(rec);
+    else byKey.set(key, [rec]);
+  }
+  const now = Date.now();
+  return Array.from(byKey.entries()).map(([key, items]) => {
+    const { title, subDate } = formatDayHeading(items[0].createdAt, now);
+    const avgScore = Math.round(
+      items.reduce((sum, r) => sum + r.assessment.overall, 0) / items.length
+    );
+    return { key, title, subDate, avgScore, items };
+  });
+}
+
+function RomChart({
+  series,
+  refDeg,
+}: {
+  series: { t: number; v: number }[];
+  refDeg: number;
+}) {
   const W = 280;
   const H = 96;
   const pad = 8;
   const vals = series.map((p) => p.v);
-  const maxV = Math.max(90, ...vals);
+  const maxV = Math.max(90, refDeg + 10, ...vals);
   const minV = Math.min(0, ...vals);
   const n = series.length;
   const x = (i: number) => pad + (i * (W - 2 * pad)) / Math.max(1, n - 1);
   const y = (v: number) =>
     H - pad - ((v - minV) / Math.max(1, maxV - minV)) * (H - 2 * pad);
   const pts = series.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ");
-  const refY = y(80);
+  const refY = y(refDeg);
   return (
     <svg
       className="p6-rom-chart"
@@ -620,7 +767,7 @@ function RomChart({ series }: { series: { t: number; v: number }[] }) {
         strokeDasharray="4 4"
       />
       <text x={W - pad} y={refY - 4} textAnchor="end" fontSize="9" fill="#94a3b8">
-        健康参考 80°
+        健康参考 {refDeg}°
       </text>
       <polyline
         points={pts}
