@@ -478,10 +478,7 @@ export function OrchardHarvestGame({
       const ctx = liveCtxRef.current;
       setRouteBadge("云端解答");
       setCompanionPhase("thinking");
-      setAiReplyText("好的，我结合您当前抓握状态看一下…");
       setHandsFreeMuted(true);
-
-      playCoachClip("wait_moment", "好的，您稍等。");
 
       const realtimeSummary = [
         `正在进行${ctx.handText}《抓取苹果》趣味抓握训练（已摘 ${ctx.harvested}/${ctx.targetApples} 颗）`,

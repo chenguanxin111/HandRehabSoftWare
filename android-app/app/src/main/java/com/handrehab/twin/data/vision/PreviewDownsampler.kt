@@ -37,7 +37,6 @@ class PreviewDownsampler(private val longEdgePx: Int = DEFAULT_LONG_EDGE_PX) {
     private fun obtain(slot: Int, width: Int, height: Int): Bitmap {
         val existing = buffers[slot]
         if (existing != null && existing.width == width && existing.height == height) return existing
-        existing?.recycle()
         val created = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         buffers[slot] = created
         return created

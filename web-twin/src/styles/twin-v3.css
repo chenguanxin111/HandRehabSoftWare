@@ -74,15 +74,37 @@
   font-weight: 600;
 }
 
+/* 真机横屏（高度 < 640px）严禁受桌面手机框限制或使用 100vh，必须撑满全屏 */
+@media (max-height: 639px) {
+  #root:has(> .m-shell),
+  .m-shell.theme-dark,
+  .p2.p2v2 {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+}
+
+/* 桌面浏览器中屏预览横屏模式（仅在高度 >= 640px 的电脑屏幕生效，避免 100vh 在 WebView 为 0） */
+@media (min-width: 520px) and (min-height: 640px) and (max-width: 1023px) {
+  #root:has(> .m-shell > .p2v2.is-landscape) {
+    width: 844px;
+    height: 420px;
+  }
+}
+
 /* 宽屏：居中成沉浸式控制台，避免横向拉伸 */
-@media (min-width: 1024px) {
+@media (min-width: 1024px) and (min-height: 640px) {
   body:has(> #root > .m-shell.theme-dark) {
     display: block !important;
     background: #05080f !important;
   }
   #root:has(> .m-shell) {
     width: 100% !important;
-    height: 100dvh !important;
+    height: 100% !important;
     max-height: none !important;
   }
   .m-shell.theme-dark {
@@ -92,8 +114,11 @@
   .p2 {
     max-width: 760px;
     margin: 0 auto;
-    height: 100dvh;
+    height: 100%;
     border-left: 1px solid rgba(255, 255, 255, 0.06);
     border-right: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .p2.p2v2.is-landscape {
+    max-width: 1040px;
   }
 }

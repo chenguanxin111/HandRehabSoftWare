@@ -3,12 +3,18 @@ package com.handrehab.twin.ui
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.view.Surface
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -64,6 +70,14 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
     private var permissionLauncher: ActivityResultLauncher<String>? = null
     private var recordPermissionLauncher: ActivityResultLauncher<String>? = null
     private var webView: WebView? = null
+    private var displayManager: DisplayManager? = null
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            syncVisionRotation()
+        }
+    }
     private var awaitingPermissionForCapture = false
     private var awaitingRecordStart = false
     private var pendingRecordHold = false
@@ -71,6 +85,7 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
     private var startRecordingOnResume = false
 
     private val previewVisible = mutableStateOf(true)
+    private val previewRect = mutableStateOf<PreviewRectDp?>(null)
     private val canGoBack = mutableStateOf(false)
     private val webViewGeneration = mutableIntStateOf(0)
 
@@ -92,6 +107,10 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
             bleGlove = BleGloveHandSource(),
             newSessionId = SessionIdGenerator(getPreferences(MODE_PRIVATE))::next,
         )
+        syncVisionRotation()
+        displayManager = getSystemService(DisplayManager::class.java)?.also { dm ->
+            dm.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        }
         dispatcher = TwinBridgeDispatcher(hostScope, manager) { webView }
         audioRecorder = AudioRecorderController(hostScope) { event ->
             emitWebScript(VoiceEvents.audioRecord(event))
@@ -107,6 +126,20 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
             voiceCoach = voiceCoach,
             audioRecorder = audioRecorder,
             audioAccess = this,
+            onOrientationModeChanged = { mode ->
+                requestedOrientation = when (mode) {
+                    "auto" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+                    "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
+            },
+            onPreviewRectChanged = { left, top, width, height ->
+                previewRect.value = if (width > 10f && height > 10f) {
+                    PreviewRectDp(left, top, width, height)
+                } else {
+                    null
+                }
+            },
         )
         permissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestPermission()
@@ -124,6 +157,7 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
             TwinHostScreen(
                 immersive = manager.immersiveWanted.collectAsState().value,
                 previewVisible = previewVisible.value,
+                previewRect = previewRect.value,
                 previewFrames = manager.cameraPreviewFrames,
                 bundleReady = bundleReady,
                 webViewGeneration = webViewGeneration.intValue,
@@ -137,11 +171,17 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
     override fun onResume() {
         super.onResume()
         TwinLog.i("activity.onResume immersive=${manager.immersiveWanted.value}")
+        syncVisionRotation()
         dispatcher.setHostVisible(true)
         if (startRecordingOnResume) {
             startRecordingOnResume = false
             startPendingRecording()
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        syncVisionRotation()
     }
 
     override fun onPause() {
@@ -154,6 +194,8 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
 
     override fun onDestroy() {
         TwinLog.i("activity.onDestroy")
+        displayManager?.unregisterDisplayListener(displayListener)
+        displayManager = null
         dispatcher.stop()
         webView?.destroy()
         webView = null
@@ -161,6 +203,20 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
         voiceCoach.release()
         hostScope.cancel()
         super.onDestroy()
+    }
+
+    private fun currentDisplayRotation(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display?.rotation ?: Surface.ROTATION_0
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        }
+
+    private fun syncVisionRotation() {
+        if (::manager.isInitialized) {
+            manager.vision.updateTargetRotation(currentDisplayRotation())
+        }
     }
 
     // ---------- CameraAccess ----------

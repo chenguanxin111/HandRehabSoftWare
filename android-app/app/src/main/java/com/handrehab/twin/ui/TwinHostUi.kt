@@ -11,9 +11,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemBars
@@ -52,14 +52,23 @@ private val DarkPalette = HostPalette(
     text = Color(0xFFCBD5E1),
 )
 
+/** Web 视口坐标系下“实况”小窗的目标位置（单位 dp）。 */
+data class PreviewRectDp(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+)
+
 /**
- * 全屏宿主：WebView 占满系统栏之间的区域，系统栏区域用与页面一致的底色承接，
- * 视觉上连成一体；右上角叠加相机小窗（仅沉浸采集页、且网页未折叠时显示）。
+ * 全屏宿主：WebView 与相机小窗共享同一块扣除系统栏后的安全容器，
+ * 使 CSS `getBoundingClientRect()` 与 Compose 坐标 1:1 对齐；未指定自定义矩形时退回右上角默认小窗。
  */
 @Composable
 fun TwinHostScreen(
     immersive: Boolean,
     previewVisible: Boolean,
+    previewRect: PreviewRectDp?,
     previewFrames: StateFlow<Bitmap?>,
     bundleReady: Boolean,
     webViewGeneration: Int,
@@ -88,28 +97,40 @@ fun TwinHostScreen(
                 .background(palette.navigationBar)
         )
 
-        if (!bundleReady) {
-            MissingBundle(text = palette.text)
-        } else {
-            key(webViewGeneration) {
-                AndroidView(
-                    factory = { context -> createWebView(context) },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .windowInsetsPadding(WindowInsets.systemBars),
-                    onRelease = { view -> view.destroy() },
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.systemBars)
+        ) {
+            if (!bundleReady) {
+                MissingBundle(text = palette.text)
+            } else {
+                key(webViewGeneration) {
+                    AndroidView(
+                        factory = { context -> createWebView(context) },
+                        modifier = Modifier.fillMaxSize(),
+                        onRelease = { view -> view.destroy() },
+                    )
+                }
+            }
+
+            if (immersive && previewVisible) {
+                val pipModifier = if (previewRect != null) {
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = previewRect.left.dp, y = previewRect.top.dp)
+                        .size(width = previewRect.width.dp, height = previewRect.height.dp)
+                } else {
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 60.dp, end = 12.dp)
+                        .size(width = 96.dp, height = 128.dp)
+                }
+                CameraPip(
+                    previewFrames = previewFrames,
+                    modifier = pipModifier,
                 )
             }
-        }
-
-        if (immersive && previewVisible) {
-            CameraPip(
-                previewFrames = previewFrames,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 60.dp, end = 12.dp),
-            )
         }
     }
 }
@@ -132,10 +153,9 @@ private fun CameraPip(previewFrames: StateFlow<Bitmap?>, modifier: Modifier = Mo
     val bitmap by previewFrames.collectAsState()
     Box(
         modifier = modifier
-            .size(width = 96.dp, height = 128.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF0B1A34))
-            .border(1.dp, Color(0x6693C5FD), RoundedCornerShape(16.dp))
+            .border(1.dp, Color(0x6693C5FD), RoundedCornerShape(14.dp))
     ) {
         AndroidView(
             factory = { context ->
@@ -144,7 +164,7 @@ private fun CameraPip(previewFrames: StateFlow<Bitmap?>, modifier: Modifier = Mo
                     contentDescription = "相机预览"
                 }
             },
-            update = { view -> view.setImageBitmap(bitmap) },
+            update = { view -> view.setImageBitmap(bitmap?.takeUnless { it.isRecycled }) },
             modifier = Modifier.fillMaxSize(),
         )
     }

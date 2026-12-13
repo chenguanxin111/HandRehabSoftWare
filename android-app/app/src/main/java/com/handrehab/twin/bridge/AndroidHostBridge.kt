@@ -39,6 +39,8 @@ class AndroidHostBridge(
     private val voiceCoach: VoiceCoach,
     private val audioRecorder: AudioRecorderController,
     private val audioAccess: AudioAccess,
+    private val onOrientationModeChanged: (String) -> Unit = {},
+    private val onPreviewRectChanged: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
 ) {
 
@@ -53,11 +55,29 @@ class AndroidHostBridge(
         manager.setCaptureActive(active)
     }
 
-    /** 展开或折叠右上角相机画中画小窗。 */
+    /** 展开或折叠相机画中画小窗。 */
     @JavascriptInterface
     fun setCameraPreviewVisible(visible: Boolean) {
         TwinLog.i("bridge.setCameraPreviewVisible($visible)")
         mainHandler.post { onPreviewVisibilityChanged(visible) }
+    }
+
+    /** 同步 Web 侧“实况”占位槽在视口内的坐标（CSS px ≈ dp），宽高 <= 10 时退回默认右上角。 */
+    @JavascriptInterface
+    fun setCameraPreviewRect(left: Float, top: Float, width: Float, height: Float) {
+        if (!left.isFinite() || !top.isFinite() || !width.isFinite() || !height.isFinite()) return
+        mainHandler.post { onPreviewRectChanged(left, top, width, height) }
+    }
+
+    /** 动态切换屏幕方向："auto" | "portrait" | "landscape"。 */
+    @JavascriptInterface
+    fun setOrientationMode(mode: String?) {
+        val normalized = when (mode?.lowercase()) {
+            "auto", "landscape", "portrait" -> mode.lowercase()
+            else -> "portrait"
+        }
+        TwinLog.i("bridge.setOrientationMode($normalized)")
+        mainHandler.post { onOrientationModeChanged(normalized) }
     }
 
     /** 切换摄像头："rear"（默认）或 "front"。 */

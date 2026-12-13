@@ -73,6 +73,10 @@ class VisionHandSource(
     @Volatile
     var previewEnabled: Boolean = true
 
+    /** 当前显示旋转角（Surface.ROTATION_*），用于横竖屏切换时保持相机采集与关键点朝向正向。 */
+    @Volatile
+    private var targetRotation: Int = Surface.ROTATION_0
+
     private var analysisUseCase: ImageAnalysis? = null
     private var sessionId: String? = null
     private var seq = 0L
@@ -161,6 +165,14 @@ class VisionHandSource(
         statusFlow.value = SourceStatus.Idle
     }
 
+    /** 跟随窗口显示旋转更新 CameraX 目标朝向，确保横竖屏切换后相机预览与手部关键点均为正向。 */
+    fun updateTargetRotation(rotation: Int) {
+        if (targetRotation == rotation && analysisUseCase?.targetRotation == rotation) return
+        targetRotation = rotation
+        TwinLog.i("vision.targetRotation=$rotation")
+        analysisUseCase?.targetRotation = rotation
+    }
+
     /** 切换前后置摄像头；运行中会自动重启采集。 */
     suspend fun switchCamera(next: CameraFacing) {
         if (facingFlow.value == next) {
@@ -178,7 +190,7 @@ class VisionHandSource(
 
     private suspend fun bindCamera(provider: ProcessCameraProvider) {
         val useCase = ImageAnalysis.Builder()
-            .setTargetRotation(Surface.ROTATION_0)
+            .setTargetRotation(targetRotation)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setResolutionSelector(
                 ResolutionSelector.Builder()
@@ -202,6 +214,7 @@ class VisionHandSource(
                 CameraSelector.DEFAULT_BACK_CAMERA
             }
             val camera = provider.bindToLifecycle(lifecycleOwner, selector, useCase)
+            useCase.targetRotation = targetRotation
             analysisUseCase = useCase
             runCatching {
                 TwinLog.i(

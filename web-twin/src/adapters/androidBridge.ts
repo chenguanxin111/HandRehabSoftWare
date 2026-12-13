@@ -17,6 +17,7 @@ import { webLog } from "./webLog";
 
 export type CameraFacingWire = "rear" | "front";
 export type DataSourceWire = "vision" | "mock_glove" | "ble_glove";
+export type OrientationModeWire = "auto" | "portrait" | "landscape";
 
 /** `AndroidHost.startAudioRecord()` 的同步返回值。 */
 export type StartAudioRecordStatus = "ok" | "pending_permission" | "busy";
@@ -27,6 +28,8 @@ export type NativeTtsState = "start" | "done" | "error";
 export interface AndroidHostApi {
   setCaptureActive?: (active: boolean) => void;
   setCameraPreviewVisible?: (visible: boolean) => void;
+  setCameraPreviewRect?: (left: number, top: number, width: number, height: number) => void;
+  setOrientationMode?: (mode: OrientationModeWire) => void;
   switchCamera?: (facing: CameraFacingWire) => void;
   setDataSource?: (source: DataSourceWire) => void;
   connectBackend?: (serverUrl: string, roomId: string) => void;
@@ -248,6 +251,15 @@ export const androidHostActions = {
   },
   setCameraPreviewVisible(visible: boolean): boolean {
     return callHost("setCameraPreviewVisible", visible);
+  },
+  setCameraPreviewRect(left: number, top: number, width: number, height: number): boolean {
+    return callHost("setCameraPreviewRect", left, top, width, height);
+  },
+  clearCameraPreviewRect(): boolean {
+    return callHost("setCameraPreviewRect", 0, 0, 0, 0);
+  },
+  setOrientationMode(mode: OrientationModeWire): boolean {
+    return callHost("setOrientationMode", mode);
   },
   switchCamera(facing: CameraFacingWire): boolean {
     return callHost("switchCamera", facing);

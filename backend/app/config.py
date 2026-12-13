@@ -36,6 +36,18 @@ def _get_float_env(name: str, default: float) -> float:
         return default
 
 
+def _get_bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    lowered = raw.strip().lower()
+    if lowered in {"1", "true", "yes", "on"}:
+        return True
+    if lowered in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
 def _is_real_secret(key: str) -> bool:
     """True when a key is non-empty and not an obvious placeholder."""
     stripped = key.strip()
@@ -64,6 +76,11 @@ class Settings:
     llm_base_url: str = "https://api.longcat.chat/openai/v1"
     llm_model: str = "LongCat-2.5"
     llm_api_key: str = ""
+    llm_enable_thinking: bool = False
+    llm_fallback_provider: str = ""
+    llm_fallback_base_url: str = ""
+    llm_fallback_model: str = ""
+    llm_fallback_api_key: str = ""
     llm_timeout_sec: int = 15
     llm_temperature: float = 0.3
     app_version: str = "1.0.0"
@@ -91,11 +108,33 @@ class Settings:
         return (BACKEND_ROOT / "knowledge").resolve()
 
     @property
+    def effective_primary_llm_api_key(self) -> str:
+        """Primary LLM key; reuses DASHSCOPE_API_KEY when provider is Aliyun/DashScope."""
+        if _is_real_secret(self.llm_api_key):
+            return self.llm_api_key.strip()
+        if (
+            self.llm_provider.strip().lower() in {"dashscope", "aliyun", "bailian"}
+            and _is_real_secret(self.dashscope_api_key)
+        ):
+            return self.dashscope_api_key.strip()
+        return ""
+
+    @property
     def llm_configured(self) -> bool:
-        """True when OpenAI-compatible mode is active with a non-placeholder key."""
+        """True when OpenAI-compatible mode is active with primary or fallback key."""
         if self.llm_mode.strip().lower() != "openai_compat":
             return False
-        return _is_real_secret(self.llm_api_key)
+        has_primary = (
+            _is_real_secret(self.effective_primary_llm_api_key)
+            and bool(self.llm_base_url.strip())
+            and bool(self.llm_model.strip())
+        )
+        has_fallback = (
+            _is_real_secret(self.llm_fallback_api_key)
+            and bool(self.llm_fallback_base_url.strip())
+            and bool(self.llm_fallback_model.strip())
+        )
+        return has_primary or has_fallback
 
     @property
     def voice_configured(self) -> bool:
@@ -116,6 +155,11 @@ def load_settings() -> Settings:
         ),
         llm_model=os.getenv("LLM_MODEL", "LongCat-2.5"),
         llm_api_key=os.getenv("LLM_API_KEY", ""),
+        llm_enable_thinking=_get_bool_env("LLM_ENABLE_THINKING", False),
+        llm_fallback_provider=os.getenv("LLM_FALLBACK_PROVIDER", ""),
+        llm_fallback_base_url=os.getenv("LLM_FALLBACK_BASE_URL", ""),
+        llm_fallback_model=os.getenv("LLM_FALLBACK_MODEL", ""),
+        llm_fallback_api_key=os.getenv("LLM_FALLBACK_API_KEY", ""),
         llm_timeout_sec=_get_int_env("LLM_TIMEOUT_SEC", 15),
         llm_temperature=_get_float_env("LLM_TEMPERATURE", 0.3),
         dashscope_api_key=os.getenv("DASHSCOPE_API_KEY", ""),
