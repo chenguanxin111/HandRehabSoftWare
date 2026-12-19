@@ -4,7 +4,7 @@
  * 2. 强度三档切换（轻柔 / 常规 / 进阶）+ 一键「云端定制」联动 LongCat-2.5 重生成；
  * 3. 核心区「今日训练清单」：3 项精细 60fps 矢量循环动图（五指伸展 / 抓取苹果 / 拇指对指），
  *    自动适配左右手与重点弱指，点击可放大慢看并一键直达该项训练；
- * 4. 保留竖排「四周阶段目标」，并动态结合用户的左右手与重点弱指。
+ * 4. 保留竖排「方案依据与使用说明」，并动态结合用户的左右手与重点弱指。
  */
 
 import { useMemo, useState } from "react";
@@ -30,12 +30,17 @@ import {
   type MotionDemoKind,
 } from "../components/RehabMotionDemo";
 import { generateOfflinePrescription } from "../offlineAgent/ruleAssistant";
+import { readMinutes } from "../storage/coachPreferences";
 import {
   loadAdoptedPrescription,
   loadSessionRecords,
   saveAdoptedPrescription,
 } from "../storage/localArchive";
 import { handLabelZh, loadBaseline } from "../training/baselineStore";
+import {
+  buildTodayPlanState,
+  computePlanDiffRows,
+} from "../training/planTasks";
 import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import type { RehabPrescription, TrainingHand } from "../types/protocol";
 
@@ -61,19 +66,30 @@ export function PlanDetailPage({
   onAdopted: () => void;
   onStartActivity?: (kind: MotionDemoKind) => void;
 }) {
-  const latestAssessment = useMemo(() => {
-    const all = loadSessionRecords();
-    return all.find((r) => r.handedness === hand)?.assessment ?? null;
-  }, [hand]);
+  const allRecords = useMemo(() => loadSessionRecords(), []);
+  const handRecords = useMemo(
+    () => allRecords.filter((r) => r.handedness === hand),
+    [allRecords, hand]
+  );
+  const latestAssessment = handRecords[0]?.assessment ?? null;
   const baseline = useMemo(() => loadBaseline(hand), [hand]);
+  const adoptedPlan = useMemo(() => loadAdoptedPrescription(hand), [hand]);
+  const preferredMinutes = useMemo(() => readMinutes(hand), [hand]);
   const handZh = handLabelZh(hand);
+  const canPlan = Boolean((latestAssessment?.fingerRom ?? baseline?.fingerRom)?.some(v => v > 0)) &&
+    (latestAssessment?.userFeedback.fatigue ?? 0) < 4;
 
   const initialPlan = useMemo(
     () =>
       draft ??
-      loadAdoptedPrescription(hand) ??
-      generateOfflinePrescription({ hand, latestAssessment, baseline }),
-    [draft, hand, latestAssessment, baseline]
+      adoptedPlan ??
+      generateOfflinePrescription({
+        hand,
+        latestAssessment,
+        baseline,
+        availableMinutes: preferredMinutes,
+      }),
+    [draft, adoptedPlan, hand, latestAssessment, baseline, preferredMinutes]
   );
 
   const [difficulty, setDifficulty] = useState<1 | 2 | 3>(initialPlan.difficulty);
@@ -91,6 +107,7 @@ export function PlanDetailPage({
           hand,
           latestAssessment,
           baseline,
+          availableMinutes: preferredMinutes,
           difficultyOverride: level,
         });
         return {
@@ -100,7 +117,7 @@ export function PlanDetailPage({
           min: rx.planSummary.durationMin,
         };
       }),
-    [hand, latestAssessment, baseline]
+    [hand, latestAssessment, baseline, preferredMinutes]
   );
 
   const activePlan = useMemo(() => {
@@ -112,9 +129,10 @@ export function PlanDetailPage({
       hand,
       latestAssessment,
       baseline,
+      availableMinutes: preferredMinutes,
       difficultyOverride: difficulty,
     });
-  }, [cloudPlanOverride, difficulty, initialPlan, hand, latestAssessment, baseline]);
+  }, [cloudPlanOverride, difficulty, initialPlan, hand, latestAssessment, baseline, preferredMinutes]);
 
   const focusFinger =
     activePlan.focusFingers[0] ??
@@ -138,80 +156,51 @@ export function PlanDetailPage({
   const targetDeg = Math.round(activePlan.targetFlexionDeg);
   const progressPct =
     currentFingerDeg !== null && targetDeg > 0
-      ? Math.max(14, Math.min(100, Math.round((currentFingerDeg / targetDeg) * 100)))
-      : 50;
+      ? Math.max(0, Math.min(100, Math.round((currentFingerDeg / targetDeg) * 100)))
+      : 0;
 
   const totalMin = activePlan.planSummary.durationMin;
-  const extMin = Math.round(totalMin * 0.4);
-  const gameMin = Math.round(totalMin * 0.35);
-  const pinchMin = Math.max(2, totalMin - extMin - gameMin);
   const isCloudPlan = activePlan.generatedBy !== "offline_rules";
 
-  const drills: DrillCardItem[] = useMemo(
-    () => [
-      {
-        kind: "extension",
-        title: "五指舒缓伸展",
-        minutes: extMin,
-        cue: focusName ? `慢张停 1 秒，重点唤醒${focusName}` : "缓慢全张开，停顿 1 秒再轻握",
-        accent: "blue",
-        steps: [
-          "前臂轻靠桌面，保持手腕稳定不借力。",
-          `匀速张开${handZh}五指到微酸不痛，停留 1 秒。`,
-          "慢慢握拢放松，重复 8~10 次为 1 组。",
-        ],
-      },
-      {
-        kind: "orchard",
-        title: "抓取苹果游戏",
-        minutes: gameMin,
-        cue: "稳稳握住苹果，移到果篮松开",
-        accent: "rose",
-        steps: [
-          "张开手掌靠近果园中的红苹果。",
-          "五指平稳合拢抓住苹果，避免甩腕代偿。",
-          "轻移至下方果篮处完全松手释放。",
-        ],
-      },
-      {
-        kind: "pinch",
-        title: "拇指对指练习",
-        minutes: pinchMin,
-        cue: "指腹轻触成“O”形，其余三指伸直",
-        accent: "emerald",
-        steps: [
-          `用${handZh}拇指与${focusFinger >= 1 ? FINGER_NAMES_ZH[focusFinger] : "食指"}指腹轻轻对触成“O”形。`,
-          "保持 1 秒后缓慢张开，其余手指尽量自然伸直。",
-          "若感到发酸或抖动，放慢节拍即可。",
-        ],
-      },
-    ],
-    [extMin, gameMin, pinchMin, focusName, focusFinger, handZh]
+  const planState = useMemo(
+    () =>
+      buildTodayPlanState({
+        hand,
+        baseline,
+        adoptedPrescription: adoptedPlan,
+        handRecords,
+        todayRecords: [],
+        preferredMinutes,
+        previewCandidate: activePlan,
+      }),
+    [hand, baseline, adoptedPlan, handRecords, preferredMinutes, activePlan]
   );
 
-  // 保留竖排四周阶段目标，并动态融入当前左右手与弱指
-  const stages = useMemo(
-    () => [
-      {
-        week: "第 1-2 周",
-        title: "关节唤醒与消僵",
-        desc: focusName
-          ? `温水放松配合${handZh}五指伸展，先温和唤醒${focusName}建立节奏`
-          : `温水热敷配合${handZh}五指舒缓开合，建立平稳呼吸与节拍`,
-      },
-      {
-        week: "第 3 周",
-        title: focusName ? `${focusName}与抓握强化` : "重点抓握强化",
-        desc: `结合《抓取苹果》巩固${handZh}主动握持与完全松开能力`,
-      },
-      {
-        week: "第 4 周",
-        title: "精细对指协同",
-        desc: "强化四指顺序对指控制，减少非目标指伴随弯曲与手腕代偿",
-      },
-    ],
-    [focusName, handZh]
+  const diffRows = useMemo(
+    () =>
+      adoptedPlan ? computePlanDiffRows(adoptedPlan, activePlan) : [],
+    [adoptedPlan, activePlan]
   );
+  const hasDiff = diffRows.some((r) => r.changed);
+
+  const drills: DrillCardItem[] = useMemo(
+    () =>
+      planState.tasks.map((task) => ({
+        kind: task.kind,
+        title: task.title,
+        minutes: task.estMinutes,
+        cue: task.cue,
+        steps: task.steps,
+        accent: task.accent,
+      })),
+    [planState.tasks]
+  );
+
+  const stages = [
+    { week: "依据", title: handZh + "记录", desc: activePlan.rationale },
+    { week: "确认", title: "先确认目标", desc: "采纳后，开合训练按这里的目标角度、保持时长和组数计次。时间为估计值。" },
+    { week: "结束", title: "记录感受", desc: "如果出现不适，请停止练习。下次可以根据反馈重新选择。" },
+  ];
 
   const handleCloudRefresh = async () => {
     setCloudBusy(true);
@@ -220,7 +209,8 @@ export function PlanDetailPage({
       handedness: hand,
       latestAssessment,
       fingerRom: fingerRomArr ? [...fingerRomArr] : null,
-      fatigue: difficulty === 1 ? 3 : 2,
+      fatigue: latestAssessment?.userFeedback.fatigue ?? 0,
+      availableMinutes: Math.min(20, initialPlan.planSummary.durationMin),
       difficultyOverride: difficulty,
       userNote: `用户在方案详情页选择${tierPreviews[difficulty - 1].label}档重新定制${handZh}方案`,
     });
@@ -233,9 +223,12 @@ export function PlanDetailPage({
     }
   };
 
-  const handleAdopt = () => {
+  const handleAdopt = async () => {
     const saved = saveAdoptedPrescription(activePlan, hand);
-    void confirmCloudPrescription(hand, saved);
+    const synced = await confirmCloudPrescription(hand, saved);
+    if (!synced) {
+      setCloudTip("已存本机生效，待联网同步");
+    }
     onAdopted();
   };
 
@@ -254,7 +247,7 @@ export function PlanDetailPage({
         <button
           type="button"
           className="p5b-cloud-btn"
-          disabled={cloudBusy}
+          disabled={cloudBusy || !canPlan}
           onClick={() => void handleCloudRefresh()}
         >
           {cloudBusy ? (
@@ -271,7 +264,7 @@ export function PlanDetailPage({
         <section className="p5b-hero">
           <div className="p5b-pill-row">
             <span className="p5b-pill">
-              <Calendar size={12} />4 周 · 每周 5 天
+              <Calendar size={12} />本次候选
             </span>
             <span className="p5b-pill">
               <Sparkles size={12} />
@@ -290,7 +283,7 @@ export function PlanDetailPage({
             <div className="p5b-hero-info">
               <h2>{activePlan.planSummary.title}</h2>
               <div className="p5b-hero-chips">
-                <span>每日 {totalMin} 分钟</span>
+                <span>预计 {totalMin} 分钟</span>
                 <span>{activePlan.planSummary.cycles} 组</span>
                 <span>{activePlan.planSummary.intensityLabel}档</span>
               </div>
@@ -315,6 +308,38 @@ export function PlanDetailPage({
 
           {cloudTip && <div className="p5b-cloud-tip">{cloudTip}</div>}
         </section>
+
+        {/* 与当前生效版对比（存在差异时明示变更项） */}
+        {adoptedPlan && hasDiff && (
+          <section className="p4-card" aria-label="与当前生效方案对比">
+            <div className="p4-card-head">
+              <h2>与当前生效版差异</h2>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
+              {diffRows
+                .filter((r) => r.changed)
+                .map((row) => (
+                  <div
+                    key={row.key}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      padding: "6px 10px",
+                      borderRadius: 10,
+                      background: "#eff6ff",
+                      color: "#1e3a8a",
+                    }}
+                  >
+                    <span>{row.label}</span>
+                    <strong>
+                      {row.currentValue} → {row.candidateValue}
+                    </strong>
+                  </div>
+                ))}
+            </div>
+          </section>
+        )}
 
         {/* 训练强度三档调节 */}
         <section className="p4-card" aria-label="自主调节训练强度">
@@ -375,10 +400,10 @@ export function PlanDetailPage({
           </div>
         </section>
 
-        {/* 竖排四周阶段目标（按用户要求保留竖排） */}
-        <section className="p4-card" aria-label="四周阶段目标">
+        {/* 方案依据与确认步骤 */}
+        <section className="p4-card" aria-label="方案依据与使用说明">
           <div className="p4-card-head">
-            <h2>四周阶段目标</h2>
+            <h2>方案依据与使用说明</h2>
           </div>
           <ol className="p5b-stages">
             {stages.map((st) => (
@@ -407,14 +432,24 @@ export function PlanDetailPage({
         </section>
       </div>
 
-      <div className="p5b-footer">
+      <div className="p5b-footer" style={{ display: "flex", gap: 8 }}>
+        <button
+          type="button"
+          className="sheet-btn"
+          style={{ flex: "0 0 auto", minHeight: 48, padding: "0 14px" }}
+          onClick={onBack}
+        >
+          暂不采纳
+        </button>
         <button
           type="button"
           className="p1-btn p1-btn-primary"
-          onClick={handleAdopt}
+          style={{ flex: 1 }}
+          disabled={!canPlan || cloudBusy}
+          onClick={() => void handleAdopt()}
         >
           <CheckCircle2 size={20} />
-          采纳并同步至首页
+          {canPlan ? "采纳并同步至首页" : "请先确认体感并完成校准"}
         </button>
       </div>
 

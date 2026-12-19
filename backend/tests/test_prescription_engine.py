@@ -164,7 +164,7 @@ def test_agent_http_endpoints_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
         assert left_latest.json()["userConfirmed"] is True
         assert right_latest.json() is None
 
-        # 3. Chat: morning stiffness -> guideCard
+        # 3. No unscreened heat timer
         chat_stiff = client.post(
             "/api/agent/chat",
             json={
@@ -175,11 +175,11 @@ def test_agent_http_endpoints_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
         )
         assert chat_stiff.status_code == 200
         stiff_body = chat_stiff.json()
-        assert stiff_body["guideCard"] is not None
-        assert stiff_body["guideCard"]["docId"] == "kb_tcm_warm_soak_01"
+        assert stiff_body["guideCard"] is None
+        assert stiff_body["card"]["kind"] == "knowledge"
         assert stiff_body["safetyTriggered"] is False
 
-        # 4. Chat: pain + plan request -> safetyTriggered + safe downgraded prescriptionCard
+        # 4. Chat: pain + plan request -> safety stop without executable suggestions
         chat_pain = client.post(
             "/api/agent/chat",
             json={
@@ -192,9 +192,9 @@ def test_agent_http_endpoints_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
         assert chat_pain.status_code == 200
         pain_body = chat_pain.json()
         assert pain_body["safetyTriggered"] is True
-        assert pain_body["prescriptionCard"] is not None
-        assert pain_body["prescriptionCard"]["difficulty"] == 1
-        assert pain_body["prescriptionCard"]["targetFlexionDeg"] <= 50.0
+        assert pain_body["prescriptionCard"] is None
+        assert pain_body["guideCard"] is None
+        assert pain_body["card"]["kind"] == "safety"
         assert pain_body["threadId"]
 
         # 5. Multi-turn follow-up on the same thread + threads list/detail/delete

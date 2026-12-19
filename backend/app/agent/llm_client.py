@@ -1,9 +1,9 @@
 """OpenAI-compatible async LLM client with primary/fallback failover and non-thinking enforcement.
 
-Supports primary Aliyun DashScope (`deepseek-v4.1-flash-1017`, reusing `DASHSCOPE_API_KEY`)
-with automatic fallback to official DeepSeek (`deepseek-flash`), plus LongCat-2.5 or any
-OpenAI-compatible gateway. Secrets are never hardcoded or logged. Any failure across all
-configured endpoints returns None so callers degrade cleanly to offline rules.
+Supports primary `LongCat-2.6-Flash-Preview` (via `https://api.longcat.chat/openai/v1`)
+or Aliyun DashScope with automatic fallback to official DeepSeek (`deepseek-flash`),
+or any OpenAI-compatible gateway. Secrets are never hardcoded or logged. Any failure across
+all configured endpoints returns None so callers degrade cleanly to offline rules.
 """
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ def _build_extra_body(ep: _LLMEndpoint) -> dict[str, Any] | None:
     prov = ep.provider.strip().lower()
     if prov in {"dashscope", "aliyun", "bailian"}:
         return {"enable_thinking": False}
-    if prov == "deepseek":
+    if prov in {"deepseek", "longcat"}:
         return {"thinking": {"type": "disabled"}}
     return None
 

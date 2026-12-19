@@ -1,0 +1,367 @@
+/* Scoped styles for G71 SessionSummary & ProgressTrend.
+ * All selectors are strictly prefixed with `.exp-g71-`.
+ * Light blue-white medical card style aligned with `tokens.css`.
+ */
+
+.exp-g71-card {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 18px;
+  background: #ffffff;
+  color: #111827;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
+  font-family: "Lexend", "Public Sans", "HarmonyOS Sans SC", "PingFang SC",
+    "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.exp-g71-card *,
+.exp-g71-card *::before,
+.exp-g71-card *::after {
+  box-sizing: border-box;
+}
+
+.exp-g71-card.tone-sim {
+  border-style: dashed;
+  border-color: #93c5fd;
+  background: #f8fbff;
+}
+
+.exp-g71-card.tone-warn {
+  border-color: #fcd34d;
+}
+
+.exp-g71-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.exp-g71-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.exp-g71-source {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #2563eb;
+}
+
+.exp-g71-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: #0f172a;
+}
+
+.exp-g71-badge {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.exp-g71-badge.tone-ok {
+  background: #ecfdf3;
+  color: #047857;
+  border-color: #6ee7b7;
+}
+
+.exp-g71-badge.tone-neutral {
+  background: #f1f5f9;
+  color: #334155;
+  border-color: #cbd5e1;
+}
+
+.exp-g71-badge.tone-warn {
+  background: #fffaeb;
+  color: #b45309;
+  border-color: #fcd34d;
+}
+
+.exp-g71-badge.tone-sim {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #93c5fd;
+}
+
+.exp-g71-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.exp-g71-notice svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.exp-g71-notice.tone-warn {
+  background: #fffaeb;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.exp-g71-notice.tone-sim {
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px dashed #93c5fd;
+}
+
+.exp-g71-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.exp-g71-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.exp-g71-fact.is-wide {
+  grid-column: 1 / -1;
+}
+
+.exp-g71-fact-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.exp-g71-fact-val {
+  font-size: 21px;
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.exp-g71-fact-val small {
+  margin-left: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.exp-g71-fact-text {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.exp-g71-fact-sub {
+  font-size: 13px;
+  color: #475569;
+}
+
+.exp-g71-empty-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.exp-g71-uncounted {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.exp-g71-sec-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #334155;
+}
+
+.exp-g71-reason-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.exp-g71-reason-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 13px;
+  color: #334155;
+}
+
+.exp-g71-reason-list strong {
+  color: #b45309;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Feedback Form ---------- */
+
+.exp-g71-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.exp-g71-feedback-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.exp-g71-sync-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.exp-g71-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.exp-g71-field-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.exp-g71-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.exp-g71-chip {
+  appearance: none;
+  flex: 1 1 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 11px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.exp-g71-chip.is-active {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+
+.exp-g71-chip.is-warn.is-active {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #b91c1c;
+}
+
+.exp-g71-note-input {
+  width: 100%;
+  min-height: 54px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  font: inherit;
+  font-size: 13.5px;
+  resize: vertical;
+}
+
+.exp-g71-submit-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  color: #ffffff;
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ---------- Trend Chart ---------- */
+
+.exp-g71-scope {
+  margin: 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.exp-g71-chart-wrap {
+  padding: 8px 6px 4px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.exp-g71-chart-foot {
+  margin: 4px 0 2px;
+  font-size: 11.5px;
+  color: #64748b;
+  text-align: center;
+}
+
+.exp-g71-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
+  font-size: 11.5px;
+  color: #64748b;
+}

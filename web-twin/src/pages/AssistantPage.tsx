@@ -1,3 +1,5 @@
+import { choices, readMinutes, rememberMinutes } from "../storage/coachPreferences";
+import { hasDiscomfort, careQuestion } from "../training/triage";
 /**
  * P05a AI 康复管家（手指康复主题 + 适老化交互 + 左侧滑会话侧边栏 + 三层上下文记忆）：
  * 1. 顶栏小机器人图标作为「会话侧边栏」统一入口（零多余按钮）：支持开启新对话、切换/删除历史会话、直达云端设置；
@@ -65,7 +67,6 @@ import {
   buildFingerTiles,
   FormattedSpeechText,
   InteractiveHandModel,
-  WarmSoakTimer,
   type FingerTileItem,
 } from "../components/AssistantWidgets";
 import { BottomSheet } from "../components/BottomSheet";
@@ -103,7 +104,7 @@ import { handLabelZh, loadBaseline } from "../training/baselineStore";
 import type { RehabPrescription, TrainingHand } from "../types/protocol";
 
 const VOICE_QUICK_PHRASES = [
-  "早上起来手指发僵，训练前怎么热敷放松？",
+  "今天只有三分钟，帮我安排训练方案",
   "我今天感觉有点累，帮我把训练调轻柔一点",
   "哪根手指最需要重点练？教我动作要领",
   "训练时手腕老是跟着晃怎么办？",
@@ -122,33 +123,24 @@ const CANCEL_SLIDE_PX = 72;
 const DIFFICULTY_TIERS: readonly {
   level: 1 | 2 | 3;
   title: string;
-  badge: string;
   desc: string;
 }[] = [
   {
     level: 1,
     title: "轻柔舒缓档",
-    badge: "目标 ≤ 50° · 约 10 分钟",
     desc: "适合晨僵、刚开始练习或今天感觉偏累时",
   },
   {
     level: 2,
     title: "常规稳步档",
-    badge: "目标约 60° · 约 15 分钟",
     desc: "适合日常稳定锻炼，五指开合搭配抓取苹果",
   },
   {
     level: 3,
     title: "进阶强化档",
-    badge: "目标约 68° · 约 18 分钟",
     desc: "适合基础活动度良好、想提升灵活度与速度时",
   },
 ];
-
-function isWarmSoakDoc(docId?: string, title?: string): boolean {
-  const hay = `${docId ?? ""} ${title ?? ""}`;
-  return /warm_soak|晨僵|热敷|温水/.test(hay);
-}
 
 export function AssistantPage({
   hand,
@@ -165,7 +157,7 @@ export function AssistantPage({
   onOpenPlanDetail: (draft?: RehabPrescription) => void;
   onStartAssessment?: () => void;
 }) {
-  const allRecords = useMemo(() => loadSessionRecords(), [hand]);
+  const allRecords = useMemo(() => loadSessionRecords(), []);
   const handRecords = useMemo(
     () => allRecords.filter((r) => r.handedness === hand),
     [allRecords, hand]
@@ -178,18 +170,20 @@ export function AssistantPage({
   );
   const baseline = useMemo(() => loadBaseline(hand), [hand]);
 
+  const [, refreshPreferences] = useState(0);
+  const [expandedCiteKey, setExpandedCiteKey] = useState<string | null>(null);
+  const availableMinutes = readMinutes(hand);
+  const adopted = loadAdoptedPrescription(hand);
   const currentPlan = useMemo(
     () =>
       loadAdoptedPrescription(hand) ??
-      generateOfflinePrescription({ hand, latestAssessment, baseline }),
-    [hand, latestAssessment, baseline]
+      generateOfflinePrescription({ hand, latestAssessment, baseline, availableMinutes }),
+    [hand, latestAssessment, baseline, availableMinutes]
   );
 
-  const activePlanSummaryText = useMemo(
-    () =>
-      `${currentPlan.planSummary.title}（${currentPlan.planSummary.intensityLabel}档 · 目标 ≥ ${Math.round(currentPlan.targetFlexionDeg)}° · 每日 ${currentPlan.planSummary.durationMin} 分钟）`,
-    [currentPlan]
-  );
+  const activePlanSummaryText = adopted
+    ? adopted.planSummary.title + "，屈曲目标 " + Math.round(adopted.targetFlexionDeg) + "°，预计 " + adopted.planSummary.durationMin + " 分钟"
+    : "当前手别尚未采纳训练方案";
 
   const fingerTiles = useMemo(
     () =>
@@ -471,7 +465,9 @@ export function AssistantPage({
     }
   };
 
+  const planBlocked = messages.some(m => m.safetyTriggered) || (latestAssessment?.userFeedback.fatigue ?? 0) >= 4;
   const handleAdoptInline = (rx: RehabPrescription) => {
+    if (planBlocked || (!latestAssessment && !baseline) || rx.handedness !== hand) return;
     const saved = saveAdoptedPrescription(rx, hand);
     setAdoptedIds((prev) => ({ ...prev, [rx.prescriptionId]: true }));
     if (health.reachable) {
@@ -517,7 +513,11 @@ export function AssistantPage({
     const replyId = `cloud_${Date.now()}`;
     let usedStreamSpeaker = false;
 
-    if (health.reachable) {
+    if (planBlocked && /方案|计划|强度|调整|加量|接着练|继续练/.test(trimmed)) {
+      replyMsg = { id: replyId, role: "assistant", safetyTriggered: true, sourceLabel: "端侧提示",
+        text: "当前有不适或高疲劳记录，先暂停练习，本轮不生成新方案。" };
+    }
+    if (!replyMsg && health.reachable && !hasDiscomfort(trimmed) && !careQuestion(trimmed)) {
       let fullStreamed = "";
       let revealStarted = !shouldAutoSpeak;
       let revealedLen = 0;
@@ -604,6 +604,7 @@ export function AssistantPage({
           history: historyTurns,
           rollingSummary: rollingSummary || null,
           activePlanSummary: activePlanSummaryText,
+          availableMinutes,
           recentScores,
           latestAssessment,
           fatigue: options?.fatigue ?? latestAssessment?.userFeedback.fatigue ?? 0,
@@ -639,6 +640,7 @@ export function AssistantPage({
           history: historyTurns,
           rollingSummary: rollingSummary || null,
           activePlanSummary: activePlanSummaryText,
+          availableMinutes,
           recentScores,
           latestAssessment,
           fatigue: options?.fatigue ?? latestAssessment?.userFeedback.fatigue ?? 0,
@@ -653,12 +655,6 @@ export function AssistantPage({
             title: cloud.guideCard.title,
             subtitle: cloud.guideCard.subtitle,
             steps: cloud.guideCard.bullets,
-            timerMinutes: isWarmSoakDoc(
-              cloud.guideCard.docId,
-              cloud.guideCard.title
-            )
-              ? 10
-              : undefined,
           };
         }
         replyMsg = {
@@ -669,6 +665,7 @@ export function AssistantPage({
               ? `云端智能体 · ${cloud.model ?? health.llmModel}`
               : "云端规则引擎",
           text: cloud.reply,
+          card: cloud.card,
           planCard: cloud.prescriptionCard ?? undefined,
           guideCard,
           citations: cloud.citations,
@@ -693,7 +690,7 @@ export function AssistantPage({
     }
 
     if (!replyMsg) {
-      replyMsg = options?.offlineFallback
+      replyMsg = options?.offlineFallback && !hasDiscomfort(trimmed) && !careQuestion(trimmed) && (latestAssessment?.userFeedback.fatigue ?? 0) < 4
         ? options.offlineFallback()
         : buildOfflineReply(
             trimmed,
@@ -754,9 +751,9 @@ export function AssistantPage({
       window.setTimeout(() => setFeelToast(null), 2200);
     };
     if (level === "none") {
-      flash("已记录：无明显不适，保持当前强度");
+      flash("当前方案保持不变");
     } else if (level === "mild") {
-      flash("已记录轻微酸胀，自动调为【轻柔档】");
+      flash("先查看轻柔档建议，确认后生效");
       void handleChooseDifficulty(1);
     } else {
       flash("已停止加量，先休息，避免硬撑");
@@ -769,6 +766,14 @@ export function AssistantPage({
 
   const handleChooseDifficulty = async (level: 1 | 2 | 3) => {
     setDifficultySheetOpen(false);
+    if (!latestAssessment && !baseline) {
+      void appendAndQuery("请帮我调整训练方案");
+      return;
+    }
+    if (messages.some(m => m.safetyTriggered) || (latestAssessment?.userFeedback.fatigue ?? 0) >= 4) {
+      setVoiceToast("刚才提到不适，本轮先不调档");
+      return;
+    }
     const tierLabel = level === 1 ? "轻柔" : level === 2 ? "常规" : "进阶";
     const handZh = handLabelZh(hand);
     const tid = activeThreadId;
@@ -788,8 +793,9 @@ export function AssistantPage({
         handedness: currentHand,
         latestAssessment,
         fingerRom: latestAssessment?.fingerRom ?? baseline?.fingerRom ?? null,
-        fatigue: level === 1 ? 3 : 2,
+        fatigue: latestAssessment?.userFeedback.fatigue ?? 0,
         difficultyOverride: level,
+        availableMinutes,
         userNote: `用户手动选择${tierLabel}档训练强度`,
       });
     }
@@ -799,6 +805,7 @@ export function AssistantPage({
         latestAssessment,
         baseline,
         difficultyOverride: level,
+        availableMinutes,
       });
     }
 
@@ -1150,13 +1157,20 @@ export function AssistantPage({
                     </div>
                   )}
 
+                  {msg.card && <strong>{msg.card.title}</strong>}
                   <FormattedSpeechText text={msg.text} />
+                  {msg.card?.kind === "review" && !!msg.card.evidence.length &&
+                    <small>依据为最近一次同侧训练记录</small>}
                 </div>
               ) : (
                 <div className="p5a-bubble">{msg.text}</div>
               )}
 
-              {msg.planCard && (
+              {msg.card?.kind === "calibration" && onStartAssessment && (
+                <button type="button" className="sheet-btn is-primary" onClick={onStartAssessment}>去校准</button>
+              )}
+              {msg.planCard && msg.planCard.handedness === hand && (latestAssessment || baseline) && !planBlocked
+                && (!msg.card?.expiresAt || msg.card.expiresAt > Date.now()) && (
                 <div className="p5a-embed-plan">
                   <div className="p5a-embed-head">
                     <span className="p5a-embed-badge">
@@ -1175,7 +1189,7 @@ export function AssistantPage({
                   <strong>{msg.planCard.planSummary.title}</strong>
                   <div className="p5a-embed-tags">
                     <span>目标 ≥ {Math.round(msg.planCard.targetFlexionDeg)}°</span>
-                    <span>每日 {msg.planCard.planSummary.durationMin} 分钟</span>
+                    <span>预计 {msg.planCard.planSummary.durationMin} 分钟</span>
                     <span>{msg.planCard.planSummary.intensityLabel}档</span>
                   </div>
                   <div className="p5a-embed-actions">
@@ -1198,7 +1212,7 @@ export function AssistantPage({
                 </div>
               )}
 
-              {msg.guideCard && (
+              {msg.guideCard && !msg.safetyTriggered && !careQuestion(msg.guideCard.title) && (
                 <div className="p5a-guide-card">
                   <div className="p5a-guide-head">
                     <Flame size={18} />
@@ -1212,19 +1226,58 @@ export function AssistantPage({
                       <li key={i}>{step}</li>
                     ))}
                   </ol>
-                  {msg.guideCard.timerMinutes && (
-                    <WarmSoakTimer minutes={msg.guideCard.timerMinutes} />
-                  )}
+
                 </div>
               )}
 
+              {msg.planCard &&
+                msg.planCard.handedness === hand &&
+                (planBlocked ? (
+                  <small style={{ color: "#b91c1c", fontSize: 12 }}>
+                    安全保护生效中，已隐藏训练启动入口
+                  </small>
+                ) : msg.card?.expiresAt && msg.card.expiresAt <= Date.now() ? (
+                  <small style={{ color: "#64748b", fontSize: 12 }}>
+                    该历史方案建议已过期，仅作回看
+                  </small>
+                ) : null)}
+
               {msg.citations && msg.citations.length > 0 && (
                 <div className="p5a-cites">
-                  {msg.citations.map((c) => (
-                    <span key={c.docId} className="p5a-cite-pill">
-                      依据 · {c.title}
-                    </span>
-                  ))}
+                  {msg.citations.map((c) => {
+                    const key = `${msg.id}:${c.docId}`;
+                    const open = expandedCiteKey === key;
+                    return (
+                      <div key={c.docId} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                        <button
+                          type="button"
+                          className="p5a-cite-pill"
+                          aria-expanded={open}
+                          style={{ cursor: "pointer", textAlign: "left" }}
+                          onClick={() =>
+                            setExpandedCiteKey((prev) => (prev === key ? null : key))
+                          }
+                        >
+                          依据 · {c.title}
+                        </button>
+                        {open && (
+                          <div
+                            style={{
+                              fontSize: 12.5,
+                              lineHeight: 1.45,
+                              padding: "7px 10px",
+                              borderRadius: 10,
+                              background: "#f1f5f9",
+                              color: "#334155",
+                              border: "1px solid #cbd5e1",
+                            }}
+                          >
+                            {c.snippet}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1398,7 +1451,7 @@ export function AssistantPage({
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder={`问问${handLabelZh(hand)}热敷、动作或调难度…`}
+            placeholder={`问问${handLabelZh(hand)}记录、动作或可用时间…`}
             aria-label="输入康复问题"
             disabled={busy}
           />
@@ -1578,6 +1631,18 @@ export function AssistantPage({
         onClose={() => setDifficultySheetOpen(false)}
       >
         <div className="p5a-tier-list">
+          <label className="sheet-note">
+            {handLabelZh(hand)}常用时间（本机记住，可随时清除）{" "}
+            <select aria-label="常用时间" style={{ minHeight: 48 }} value={availableMinutes ?? ""}
+              onChange={e => {
+                if (!rememberMinutes(hand, Number(e.target.value) || null)) setVoiceToast("当前设备无法保存偏好");
+                refreshPreferences(v => v + 1);
+              }}>
+              <option value="">不记忆 / 清除</option>
+              {choices.map(n => <option key={n} value={n}>{n} 分钟</option>)}
+            </select>
+          </label>
+          <small>用于之后生成的候选方案。本次对话说出的时间优先，已采纳方案保持原样。</small>
           {DIFFICULTY_TIERS.map((tier) => (
             <button
               key={tier.level}
@@ -1587,7 +1652,7 @@ export function AssistantPage({
             >
               <div className="p5a-tier-head">
                 <strong>{tier.title}</strong>
-                <span>{tier.badge}</span>
+                <span>{availableMinutes ? "预计不超过 " + availableMinutes + " 分钟" : "先预览"}</span>
               </div>
               <p>{tier.desc}</p>
             </button>

@@ -160,7 +160,7 @@ private fun CameraPip(previewFrames: StateFlow<Bitmap?>, modifier: Modifier = Mo
         AndroidView(
             factory = { context ->
                 ImageView(context).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    scaleType = ImageView.ScaleType.FIT_CENTER
                     contentDescription = "相机预览"
                 }
             },

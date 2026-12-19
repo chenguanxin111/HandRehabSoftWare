@@ -1,3 +1,7 @@
+import { loadAdoptedPrescription } from "../storage/localArchive";
+import { useMemo } from "react";
+import { useTrainingVoice } from "../adapters/useTrainingVoice";
+import { hasDiscomfort, pauseReply } from "../training/triage";
 /**
  * P02 数字孪生评估与训练页（双分屏规范指导 + 轻气泡语音陪伴版）：
  * - 竖屏：上下二分屏（上：规范指导区，下：实时孪生区）；横屏：左右二分屏（左：规范指导区，右：实时孪生区）；
@@ -12,8 +16,6 @@ import {
   ChevronLeft,
   Eye,
   Info,
-  Mic,
-  MicOff,
   RotateCcw,
   Camera,
   CameraOff,
@@ -44,10 +46,8 @@ import { webLog } from "../adapters/webLog";
 import { useFrameSourceApi } from "../app/FrameSourceContext";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
 import {
-  AiRobotAvatarIcon,
   FlipCameraIcon,
   ScreenRotateIcon,
-  UserAvatarIcon,
 } from "../components/TwinTrainingWidgets";
 import { evaluateFiveDim } from "../evaluator/fiveDimEvaluator";
 import { setPendingSettlement } from "../storage/localArchive";
@@ -56,6 +56,17 @@ import {
   createNeutralAngles15,
   FINGER_NAMES_ZH,
 } from "../twin/handKinematics";
+import {
+  GloveModel20CCanvas,
+  type GloveViewPreset,
+} from "../twin/presentation/GloveModel20CCanvas";
+import {
+  computeGloveSequenceState,
+  GLOVE_REPS_PER_FINGER,
+  GLOVE_TOTAL_REPS,
+  type GloveSequenceState,
+} from "../twin/presentation/singleFingerMotion";
+import { SingleFingerPreviewCanvas } from "../twin/presentation/SingleFingerPreviewCanvas";
 import { TwinSceneCanvas } from "../twin/TwinSceneCanvas";
 import {
   buildBaseline,
@@ -65,8 +76,7 @@ import {
   type HandBaseline,
 } from "../training/baselineStore";
 import {
-  ASSESSMENT_EXTENSION_CONFIG,
-  GUIDED_EXTENSION_CONFIG,
+  resolveExtensionConfig,
 } from "../training/extensionTracker";
 import { isFrameTrackable } from "../training/fingerMetrics";
 import { DEFAULT_PINCH_CONFIG } from "../training/pinchTracker";
@@ -119,6 +129,8 @@ export interface TwinTrainingPageProps {
   entry: "train" | "assess";
   initialMode: TwinMode;
   expectedHand: TrainingHand;
+  /** v1.0 手套预览模式：复用双栏布局与语音，以 2.0C 手套模型替换视觉手部识别，无相机与动作按钮。 */
+  glovePreview?: boolean;
   onSwitchExpectedHand: (hand: TrainingHand) => void;
   onBack: () => void;
   /** 评估完成后直接开始跟练（切换到训练入口）。 */
@@ -131,6 +143,7 @@ export function TwinTrainingPage({
   entry,
   initialMode,
   expectedHand,
+  glovePreview = false,
   onSwitchExpectedHand,
   onBack,
   onStartTraining,
@@ -143,7 +156,11 @@ export function TwinTrainingPage({
   const otherHandText = handLabelZh(otherHand);
 
   const [mode, setMode] = useState<TwinMode>(initialMode);
-  const [pipVisible, setPipVisible] = useState(true);
+  const [gloveView, setGloveView] = useState<GloveViewPreset>("palm");
+  const [gloveState, setGloveState] = useState<GloveSequenceState>(() =>
+    computeGloveSequenceState(0)
+  );
+  const [pipVisible, setPipVisible] = useState(!glovePreview);
   const [infoOpen, setInfoOpen] = useState(false);
   const [summary, setSummary] = useState<null | "training" | "assessment">(null);
   const [baseline, setBaseline] = useState<HandBaseline | null>(null);
@@ -156,21 +173,25 @@ export function TwinTrainingPage({
   const [viewportLandscape, setViewportLandscape] = useState<boolean>(detectViewportLandscape);
 
   // 轻量级 AI / 用户对话气泡状态（保留 AI 最新一句；用户气泡开口显现、3s 后自动淡出）
-  const [companionEnabled, setCompanionEnabled] = useState(true);
+  const [companionEnabled, setCompanionEnabled] = useState(false);
   const [companionPhase, setCompanionPhase] = useState<CompanionPhase>(() =>
     isHandsFreeAvailable() ? "opening" : "unavailable"
   );
+  const [paused, setPaused] = useState(false);
   const [emergencyPaused, setEmergencyPaused] = useState(false);
   const [userBubbleText, setUserBubbleText] = useState<string>("");
   const [aiReplyText, setAiReplyText] = useState<string>("");
   const [companionError, setCompanionError] = useState<string | null>(null);
-  const [voiceLevel, setVoiceLevel] = useState(0);
 
   const handledRef = useRef(false);
   const recordedFramesRef = useRef<HandStateFrame[]>([]);
   const lastRecordTsRef = useRef(0);
   const startedAtRef = useRef(Date.now());
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const liveSlotRef = useRef<HTMLButtonElement | null>(null);
+  const lastReportedRectRef = useRef<string>("");
+  const gloveElapsedRef = useRef(0);
+  const gloveFinishedToastRef = useRef(false);
   const streamSpeakerRef = useRef<StreamingSpeaker | null>(null);
   const echoTimerRef = useRef<number | null>(null);
   const revealTimerRef = useRef<number | null>(null);
@@ -185,7 +206,7 @@ export function TwinTrainingPage({
   const companionEnabledRef = useRef(companionEnabled);
   companionEnabledRef.current = companionEnabled;
   const emergencyPausedRef = useRef(emergencyPaused);
-  emergencyPausedRef.current = emergencyPaused;
+  emergencyPausedRef.current = emergencyPaused || paused;
 
   const isLandscape =
     orientationPref === "landscape" ||
@@ -193,12 +214,14 @@ export function TwinTrainingPage({
 
   const focusFinger =
     baseline && baseline.weakestFinger >= 0 ? baseline.weakestFinger : null;
+  const frozen = emergencyPaused || paused;
+  const extCfg = useMemo(() => resolveExtensionConfig(assessment, loadAdoptedPrescription(expectedHand)), [assessment, expectedHand]);
   const { snapshot, feedback, reset } = useTwinTraining(
     source,
     mode,
     focusFinger,
     baseline,
-    { assessment, expectedHand }
+    { assessment, expectedHand, paused: frozen, config: extCfg }
   );
 
   // 最新训练状态快照引用，供语音路由回调实时读取（避免闭包陈旧）
@@ -248,8 +271,34 @@ export function TwinTrainingPage({
     };
   }, []);
 
+  // v1.0 手套预览顺序动作时钟（食指 -> 中指 -> 无名指 -> 小指，每指 2 次；暂停即刻冻结）
+  useEffect(() => {
+    if (!glovePreview || frozen) return undefined;
+    let rafId = 0;
+    let lastFrameMs = performance.now();
+    let lastUiMs = 0;
+    const step = (nowMs: number) => {
+      const dt = Math.min(0.1, Math.max(0, (nowMs - lastFrameMs) / 1000));
+      lastFrameMs = nowMs;
+      gloveElapsedRef.current += dt;
+      if (nowMs - lastUiMs >= 100) {
+        lastUiMs = nowMs;
+        const next = computeGloveSequenceState(gloveElapsedRef.current);
+        setGloveState(next);
+        if (next.finished && !gloveFinishedToastRef.current) {
+          gloveFinishedToastRef.current = true;
+          setToast({ id: Date.now(), text: "v1.0手套预览完成，可点左上角返回或重置重看" });
+        }
+      }
+      rafId = window.requestAnimationFrame(step);
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [glovePreview, frozen]);
+
   // 录制有效关键帧 + 滑动计算腕部晃动幅值（用于端侧抗代偿主动陪伴）
   useEffect(() => {
+    if (glovePreview) return undefined;
     const unsub = source.subscribe((frame) => {
       if (emergencyPausedRef.current) return;
       if (!isFrameTrackable(frame)) return;
@@ -292,7 +341,7 @@ export function TwinTrainingPage({
       }
     });
     return unsub;
-  }, [source, expectedHand]);
+  }, [source, expectedHand, glovePreview]);
 
   const clearUserBubbleLater = useCallback((immediately = false) => {
     if (userBubbleTimerRef.current !== null) {
@@ -339,6 +388,45 @@ export function TwinTrainingPage({
   }, []);
 
   /** 以预制百炼暖声 MP3（优先 0ms）或云端 TTS 播报短句，期间自动锁住 VAD 防回声。 */
+  const pauseAt = useRef<number | null>(null);
+  const voiceGeneration = useRef(0);
+  const pauseSession = useCallback((risk: boolean) => {
+    voiceGeneration.current++;
+    emergencyPausedRef.current = true;
+    pauseAt.current ??= Date.now();
+    setPaused(true);
+    if (risk) setEmergencyPaused(true);
+    setCompanionEnabled(false);
+    clearPlaybackTimers();
+    streamSpeakerRef.current?.cancel();
+    stopSpeaking();
+    setAiReplyText(risk ? pauseReply : "已暂停，点击继续重新就位");
+    setCompanionError(null);
+  }, [clearPlaybackTimers]);
+  useEffect(() => {
+    if (!frozen && pauseAt.current !== null) {
+      startedAtRef.current += Date.now() - pauseAt.current;
+      pauseAt.current = null;
+      setAiReplyText("");
+    }
+  }, [frozen]);
+  const { setHealth: setVoiceHealth, cascade, duplex, selector: voiceSelector, panel } = useTrainingVoice({
+    enabled: companionEnabled && !frozen,
+    context: glovePreview
+      ? {
+          hand: expectedHand,
+          mode: "glove",
+          completed: gloveState.totalRepsCompleted,
+          target: GLOVE_TOTAL_REPS,
+        }
+      : { hand: expectedHand, mode, completed: mode === "pinch" ? snapshot.pinchTotal : snapshot.totalReps, target: mode === "pinch" ? DEFAULT_PINCH_CONFIG.repsPerFinger * 4 : snapshot.repsPerSet * snapshot.targetSets },
+    disable: () => setCompanionEnabled(false),
+    phase: setCompanionPhase, error: setCompanionError, pause: pauseSession,
+    reply: setAiReplyText, user: setUserBubbleText
+  });
+  const duplexRef = useRef(false);
+  duplexRef.current = duplex;
+
   const speakShortWithEchoGate = useCallback(
     (text: string, options?: { clipId?: string; nextPhaseAfter?: CompanionPhase }) => {
       clearPlaybackTimers();
@@ -371,22 +459,31 @@ export function TwinTrainingPage({
   /** 展示并播报一条端侧主动陪伴提示（仅在实时陪伴开启且未被打断时触发）。 */
   const deliverProactiveCue = useCallback(
     (cue: ProactiveCoachCue) => {
-      if (!companionEnabledRef.current || emergencyPausedRef.current) return;
+      if (!companionEnabledRef.current || emergencyPausedRef.current || duplexRef.current) return;
       setAiReplyText(cue.text);
       speakShortWithEchoGate(cue.text, { clipId: cue.clipId });
     },
     [speakShortWithEchoGate]
   );
 
-  // 进入 P02：开启相机推理 + 允许横竖屏旋转 + 探测云端语音状态；离开时还原竖屏并清空 PiP 矩形
+  // 进入 P02：视觉模式开启相机推理；手套预览模式不开启相机；均允许横竖屏旋转并探测云端语音状态
   const { isAndroidHost, setLocalMockPattern } = source;
   useEffect(() => {
-    webLog.info(`P02 mount entry=${entry} mode=${mode} androidHost=${isAndroidHost}`);
+    webLog.info(
+      `P02 mount entry=${entry} mode=${mode} glovePreview=${glovePreview} androidHost=${isAndroidHost}`
+    );
     androidHostActions.setOrientationMode("auto");
-    androidHostActions.setCaptureActive(true);
-    androidHostActions.setCameraPreviewVisible(true);
+    if (glovePreview) {
+      androidHostActions.setCaptureActive(false);
+      androidHostActions.setCameraPreviewVisible(false);
+      androidHostActions.clearCameraPreviewRect();
+    } else {
+      androidHostActions.setCaptureActive(true);
+      androidHostActions.setCameraPreviewVisible(true);
+    }
 
     void checkBackendHealth().then((st) => {
+      setVoiceHealth(st);
       cloudOnlineRef.current = st.reachable;
       const voiceReady = st.reachable && (st.voiceConfigured ?? true);
       setCloudTtsAvailable(voiceReady);
@@ -410,53 +507,68 @@ export function TwinTrainingPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 将「实况」占位槽的精确视口坐标同步给 Android 宿主（横竖屏切换自动跟随）
+  // 将「实况」占位槽的精确视口坐标同步给 Android 宿主（横竖屏切换自动跟随，防抖动与过期坐标）
   useEffect(() => {
-    androidHostActions.setCameraPreviewVisible(pipVisible);
-    if (!isAndroidHost || !pipVisible) {
+    lastReportedRectRef.current = "";
+    if (glovePreview || !isAndroidHost || !pipVisible) {
+      androidHostActions.setCameraPreviewVisible(false);
       androidHostActions.clearCameraPreviewRect();
       return undefined;
     }
+    androidHostActions.setCameraPreviewVisible(true);
+
+    // 横竖屏切换瞬间先清除上一方向坐标，等待新布局稳定后上报
+    androidHostActions.clearCameraPreviewRect();
 
     const reportRect = () => {
       const el = liveSlotRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
       if (rect.width > 10 && rect.height > 10) {
-        androidHostActions.setCameraPreviewRect(
-          rect.left,
-          rect.top,
-          rect.width,
-          rect.height
-        );
+        const left = Math.round(rect.left * 2) / 2;
+        const top = Math.round(rect.top * 2) / 2;
+        const width = Math.round(rect.width * 2) / 2;
+        const height = Math.round(rect.height * 2) / 2;
+        const key = `${left},${top},${width},${height}`;
+        if (lastReportedRectRef.current === key) return;
+        lastReportedRectRef.current = key;
+        androidHostActions.setCameraPreviewRect(left, top, width, height);
       }
     };
 
     const rafId = window.requestAnimationFrame(reportRect);
-    const settleTimer = window.setTimeout(reportRect, 220);
-    const el = liveSlotRef.current;
+    const t1 = window.setTimeout(reportRect, 120);
+    const t2 = window.setTimeout(reportRect, 320);
+    const slotEl = liveSlotRef.current;
+    const rootEl = rootRef.current;
     const ro =
-      typeof ResizeObserver !== "undefined" && el
+      typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => reportRect())
         : null;
-    if (ro && el) ro.observe(el);
+    if (ro && slotEl) ro.observe(slotEl);
+    if (ro && rootEl) ro.observe(rootEl);
 
+    const vv = window.visualViewport;
     window.addEventListener("resize", reportRect);
     window.addEventListener("orientationchange", reportRect);
+    vv?.addEventListener("resize", reportRect);
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.clearTimeout(settleTimer);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
       ro?.disconnect();
       window.removeEventListener("resize", reportRect);
       window.removeEventListener("orientationchange", reportRect);
+      vv?.removeEventListener("resize", reportRect);
     };
-  }, [isAndroidHost, pipVisible, isLandscape]);
+  }, [isAndroidHost, pipVisible, isLandscape, glovePreview]);
 
   // 入场开场主动引导（延迟 900ms，等页面与麦克风稳定后用预制 MP3 播报一次）
   useEffect(() => {
+    if (glovePreview) return undefined;
     coachEngineRef.current.resetForContext();
     const timer = window.setTimeout(() => {
-      if (!companionEnabledRef.current || emergencyPausedRef.current) return;
+      if (!companionEnabledRef.current || emergencyPausedRef.current || duplexRef.current) return;
       const phase = companionPhaseRef.current;
       if (
         phase === "speaking_user" ||
@@ -470,13 +582,16 @@ export function TwinTrainingPage({
       if (cue) deliverProactiveCue(cue);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [assessment, mode, deliverProactiveCue]);
+  }, [assessment, mode, deliverProactiveCue, glovePreview]);
 
   const restartTraining = useCallback(() => {
     handledRef.current = false;
     recordedFramesRef.current = [];
     lastRecordTsRef.current = 0;
     startedAtRef.current = Date.now();
+    gloveElapsedRef.current = 0;
+    gloveFinishedToastRef.current = false;
+    setGloveState(computeGloveSequenceState(0));
     reset();
     setSummary(null);
     setEmergencyPaused(false);
@@ -508,8 +623,8 @@ export function TwinTrainingPage({
     stopSpeaking();
     stopHandsFreeListening();
     const ctx = liveCtxRef.current;
-    const durationSec = Math.max(1, (Date.now() - startedAtRef.current) / 1000);
-    const taskMode = ctx.mode === "pinch" ? "twin_pinch" : "twin_extension";
+    const durationSec = Math.max(1, ((pauseAt.current ?? Date.now()) - startedAtRef.current) / 1000);
+    const taskMode = ctx.assessment ? "baseline_rom" : ctx.mode === "pinch" ? "twin_pinch" : "twin_extension";
     const completedReps =
       ctx.mode === "pinch" ? ctx.snapshot.pinchTotal : ctx.snapshot.totalReps;
     const targetReps =
@@ -548,6 +663,11 @@ export function TwinTrainingPage({
     (cmd: LocalVoiceCommand, reply: string, clipId: string) => {
       const ctx = liveCtxRef.current;
       setAiReplyText(reply);
+      if (["reset", "switch_left", "switch_right", "mode_pinch", "mode_extension"].includes(cmd)
+        && !window.confirm("将重新开始本轮，确认执行吗？")) {
+        setAiReplyText("已取消，本轮保持不变");
+        return;
+      }
       switch (cmd) {
         case "reset":
           restartTraining();
@@ -598,6 +718,7 @@ export function TwinTrainingPage({
   /** Level 2 开放式提问：静默请求云端 SSE（已移除“好的，您稍等。”提示音），保留 AI 最新一句气泡直至流式回复开始。 */
   const handleCloudQa = useCallback(
     async (question: string) => {
+      const generation = voiceGeneration.current;
       const ctx = liveCtxRef.current;
       setCompanionPhase("thinking");
       setHandsFreeMuted(true);
@@ -691,6 +812,7 @@ export function TwinTrainingPage({
       if (cloud && usedStream) {
         fullStreamed = cloud.reply;
         streamDone = true;
+        if (generation !== voiceGeneration.current) return;
         speaker.finish();
         streamSpeakerRef.current = null;
         return;
@@ -711,10 +833,12 @@ export function TwinTrainingPage({
 
       if (cloud?.reply) {
         const clean = stripInlineMarkdown(cloud.reply);
+        if (generation !== voiceGeneration.current) return;
         setAiReplyText(clean);
         speakShortWithEchoGate(clean);
       } else {
         const offlineTip = `当前网络较慢，请先保持${ctx.handText}放稳前臂、匀速慢练，以微酸不痛为准。`;
+        if (generation !== voiceGeneration.current) return;
         setAiReplyText(offlineTip);
         speakShortWithEchoGate(offlineTip);
       }
@@ -729,18 +853,13 @@ export function TwinTrainingPage({
       clearUserBubbleLater(false);
       setCompanionError(null);
       const decision = routeVoiceUtterance(text);
-      webLog.info(`P02 voiceRoute level=${decision.level} kind=${decision.kind} text=${text}`);
+      webLog.info(`P02 voiceRoute level=${decision.level} kind=${decision.kind}`);
 
       if (decision.level === 0) {
-        setEmergencyPaused(true);
-        setAiReplyText(decision.reply);
-        speakShortWithEchoGate(decision.reply, {
-          clipId: decision.clipId,
-          nextPhaseAfter: "emergency",
-        });
+        pauseSession(hasDiscomfort(text));
         return;
       }
-
+      if (emergencyPausedRef.current || !companionEnabledRef.current) return;
       if (decision.level === 1) {
         executeLocalCommand(decision.command, decision.reply, decision.clipId);
         return;
@@ -748,7 +867,7 @@ export function TwinTrainingPage({
 
       void handleCloudQa(decision.cleanedText);
     },
-    [clearUserBubbleLater, executeLocalCommand, handleCloudQa, speakShortWithEchoGate]
+    [clearUserBubbleLater, executeLocalCommand, handleCloudQa, pauseSession]
   );
 
   const sentenceHandlerRef = useRef(handleRecognizedSentence);
@@ -756,17 +875,19 @@ export function TwinTrainingPage({
 
   // 常开免提 VAD 监听生命周期（严格仅在开关切换或页面卸载时启停）
   useEffect(() => {
-    if (!companionEnabled) {
+    voiceGeneration.current++;
+    if (!companionEnabled || frozen) {
       clearPlaybackTimers();
       streamSpeakerRef.current?.cancel();
       streamSpeakerRef.current = null;
       stopSpeaking();
       stopHandsFreeListening();
-      setVoiceLevel(0);
       setCompanionPhase("paused");
+      setUserBubbleText("");
       return;
     }
 
+    if (!cascade) return;
     if (!isHandsFreeAvailable()) {
       setCompanionPhase("unavailable");
       return;
@@ -778,9 +899,7 @@ export function TwinTrainingPage({
         setCompanionError(null);
         setCompanionPhase(emergencyPausedRef.current ? "emergency" : "listening");
       },
-      onLevel: (rms) => {
-        setVoiceLevel(Math.min(1, rms * 5.5));
-      },
+      onLevel: () => undefined,
       onSpeechStart: () => {
         setCompanionError(null);
         setCompanionPhase("speaking_user");
@@ -797,8 +916,7 @@ export function TwinTrainingPage({
         setCompanionPhase((cur) => (cur === "transcribing" ? "listening" : cur));
       },
       onStopped: () => {
-        setVoiceLevel(0);
-        setCompanionPhase("paused");
+          setCompanionPhase("paused");
         setCompanionEnabled(false);
       },
     });
@@ -811,7 +929,7 @@ export function TwinTrainingPage({
     return () => {
       stopHandsFreeListening();
     };
-  }, [companionEnabled, clearPlaybackTimers]);
+  }, [companionEnabled, clearPlaybackTimers, cascade, frozen]);
 
   useEffect(() => {
     if (isAndroidHost) return;
@@ -832,7 +950,7 @@ export function TwinTrainingPage({
 
   // 训练计数轻提示 + 端侧主动节奏鼓励/组间分指总结
   useEffect(() => {
-    if (!feedback || emergencyPaused) return;
+    if (!feedback || frozen) return;
     let text: string | null = null;
     switch (feedback.kind) {
       case "flexed":
@@ -881,15 +999,15 @@ export function TwinTrainingPage({
       );
       if (cue) deliverProactiveCue(cue);
     }
-  }, [feedback, emergencyPaused, deliverProactiveCue]);
+  }, [feedback, frozen, deliverProactiveCue]);
 
-  // 统一训练收尾：完成五指伸展或拇指对指后进入 P04 结算
+  // 统一训练收尾：完成五指伸展或拇指对指后进入 P04 结算（手套预览模式不落盘）
   useEffect(() => {
-    if (handledRef.current || emergencyPaused) return;
+    if (glovePreview || handledRef.current || frozen) return;
     if (snapshot.done || (assessment && snapshot.assessRom)) {
       handledRef.current = true;
       const nowMs = Date.now();
-      if (mode === "extension" && recordedFramesRef.current.length > 0) {
+      if (assessment && mode === "extension" && recordedFramesRef.current.length > 0 && recordedFramesRef.current.every(f => f.source === "vision_rear" || f.source === "vision_front")) {
         const previewEval = evaluateFiveDim({
           sessionId: `ext_base_${expectedHand}_${nowMs}`,
           mode: "twin_extension",
@@ -902,15 +1020,18 @@ export function TwinTrainingPage({
           },
         });
         const nextBase = buildBaseline(previewEval.fingerRom, nowMs);
-        saveBaseline(nextBase, expectedHand);
-        setBaseline(nextBase);
+        if (previewEval.fingerRom.some(value => value > 0)) {
+          saveBaseline(nextBase, expectedHand);
+          setBaseline(nextBase);
+        }
       }
       settleRef.current();
     }
   }, [
+    glovePreview,
     assessment,
     baseline,
-    emergencyPaused,
+    frozen,
     expectedHand,
     mode,
     snapshot.assessRom,
@@ -922,10 +1043,11 @@ export function TwinTrainingPage({
 
   // 周期刷新陈旧性 + 驱动端侧主动陪伴观察（差几度加油 / 抗代偿 / 错手提醒）
   useEffect(() => {
+    if (glovePreview) return undefined;
     const timer = window.setInterval(() => {
       const ts = Date.now();
       setNow(ts);
-      if (!companionEnabledRef.current || emergencyPausedRef.current) return;
+      if (!companionEnabledRef.current || emergencyPausedRef.current || duplexRef.current) return;
       const phase = companionPhaseRef.current;
       const busyNow = phase !== "listening";
       const ctx = liveCtxRef.current;
@@ -945,7 +1067,7 @@ export function TwinTrainingPage({
       if (cue) deliverProactiveCue(cue);
     }, 400);
     return () => window.clearInterval(timer);
-  }, [source, deliverProactiveCue]);
+  }, [source, deliverProactiveCue, glovePreview]);
 
   const latest = source.latestFrame;
   const fresh = latest !== null && now - latest.ts < FRAME_STALE_MS;
@@ -959,28 +1081,32 @@ export function TwinTrainingPage({
   const hasWeakBadge = Boolean(
     tracked && !wrongHand && badge && (badge.tone === "weak" || badge.tone === "limited")
   );
-  const topStatusClass = wrongHand
-    ? "is-warn"
-    : hasWeakBadge
-      ? badge!.tone === "limited"
-        ? "is-limited"
-        : "is-warn"
-      : isMock
-        ? "is-warn"
-        : tracked
-          ? "is-tracking"
-          : "is-idle";
-  const topStatusText = wrongHand
-    ? `请换${handText}`
-    : hasWeakBadge
-      ? badge!.label
-      : isMock
-        ? `仿真 · ${handText}`
-        : noInput
-          ? "等待画面"
+  const topStatusClass = glovePreview
+    ? "is-tracking"
+    : wrongHand
+      ? "is-warn"
+      : hasWeakBadge
+        ? badge!.tone === "limited"
+          ? "is-limited"
+          : "is-warn"
+        : isMock
+          ? "is-warn"
           : tracked
-            ? `${handText}追踪中`
-            : `请伸出${handText}`;
+            ? "is-tracking"
+            : "is-idle";
+  const topStatusText = glovePreview
+    ? "v1.0手套预览"
+    : wrongHand
+      ? `请换${handText}`
+      : hasWeakBadge
+        ? badge!.label
+        : isMock
+          ? `仿真 · ${handText}`
+          : noInput
+            ? "等待画面"
+            : tracked
+              ? `${handText}追踪中`
+              : `请伸出${handText}`;
 
   const tipVisible = tip !== null && now - tip.at < TIP_VISIBLE_MS;
   const handSide =
@@ -988,18 +1114,22 @@ export function TwinTrainingPage({
       ? latest.handedness
       : expectedHand;
 
-  const extCfg = assessment ? ASSESSMENT_EXTENSION_CONFIG : GUIDED_EXTENSION_CONFIG;
+
   const targetRepsTotal = snapshot.repsPerSet * snapshot.targetSets;
   const pinchTotalTarget = DEFAULT_PINCH_CONFIG.repsPerFinger * 4;
 
   // 当前指导文字（规范指导区底部一行清晰要领）
   const guideText = emergencyPaused
-    ? "安全保护已暂停训练，放松手部后点击「恢复」或说「继续训练」"
-    : mode === "pinch"
-      ? `拇指与${FINGER_NAMES_ZH[snapshot.pinchTarget]}指尖轻触成 O 形，其余指放松`
-      : snapshot.phase === "flexed" || snapshot.phase === "extending"
-        ? `保持片刻后缓慢完全张开（≤ ${extCfg.openMaxDeg}°）`
-        : `缓慢匀速握拳至 ≥ ${extCfg.flexTargetDeg}°，跟着上方模型节拍`;
+    ? "已停止计次，请先休息或结束本轮"
+    : paused
+      ? "已暂停，点继续后请重新就位"
+      : glovePreview
+        ? gloveState.cueText
+        : mode === "pinch"
+          ? `拇指与${FINGER_NAMES_ZH[snapshot.pinchTarget]}指尖轻触成 O 形，其余指放松`
+          : snapshot.phase === "flexed" || snapshot.phase === "extending"
+            ? `保持片刻后缓慢完全张开（≤ ${extCfg.openMaxDeg}°）`
+            : `缓慢匀速握拳至 ≥ ${extCfg.flexTargetDeg}°，跟着上方模型节拍`;
 
   const angleMet =
     snapshot.targetAngle !== null &&
@@ -1008,26 +1138,42 @@ export function TwinTrainingPage({
       : snapshot.targetAngle >= extCfg.flexTargetDeg);
 
   // AI 气泡始终保留最新一句；出错时简短提示，否则展示最新 AI 语音句子
-  const aiBubbleDisplay = companionError
+  const aiBubbleDisplay = frozen ? (emergencyPaused ? pauseReply : "已暂停，点击继续重新就位") : companionError
     ? companionError
     : aiReplyText ||
       (companionEnabled
-        ? "跟着指导模型动作，随时语音提问或说“重来 / 换手”"
-        : "语音陪伴已静音，点右上麦克风开启");
+        ? "可以问进度，或说“暂停训练”"
+        : "按画面跟练，点开麦可语音提问");
 
-  const showUserBubble =
-    companionPhase === "speaking_user" ||
-    companionPhase === "transcribing" ||
-    Boolean(userBubbleText);
+  const sourceText = glovePreview
+    ? "v1.0手套预览"
+    : isMock
+      ? "仿真测试源（非真实传感器）"
+      : `视觉 · ${facing === "front" ? "前置" : "后置"}摄像头`;
 
-  const sourceText = isMock
-    ? "仿真测试源（非真实传感器）"
-    : `视觉 · ${facing === "front" ? "前置" : "后置"}摄像头`;
-
-  const barMultipliers = [0.55, 0.9, 1.0, 0.85, 0.5];
+  const { controls, voiceBar } = panel({
+    phase: companionPhase,
+    paused,
+    risk: emergencyPaused,
+    tracked: glovePreview ? true : tracked,
+    wrongHand: glovePreview ? false : wrongHand,
+    source: sourceText,
+    caption: aiBubbleDisplay,
+    userCaption: userBubbleText,
+    controlsVariant: "topbar",
+    singleRowVoice: true,
+    resume: () => setPaused(false),
+    enable: () => setCompanionEnabled(true),
+    end: () => {
+      if (glovePreview || emergencyPaused || assessment) return onBack();
+      if (handledRef.current) return;
+      handledRef.current = true;
+      goToSettlementReport();
+    },
+  });
 
   return (
-    <div className={`p2 p2v2 ${isLandscape ? "is-landscape" : "is-portrait"}`}>
+    <div ref={rootRef} className={`p2 p2v2 ${isLandscape ? "is-landscape" : "is-portrait"}`}>
       {/* 极简半透明顶栏：保留全部功能而不侵占双分屏主体 */}
       <header className="p2v2-topbar">
         <div className="p2v2-top-left">
@@ -1041,7 +1187,7 @@ export function TwinTrainingPage({
           </button>
           <div className="p2v2-title-wrap">
             <h1 className="p2v2-title">
-              {handText} · {mode === "pinch" ? "拇指对指" : "五指伸展"}
+              {handText} · {glovePreview ? "单指伸展" : mode === "pinch" ? "拇指对指" : "五指伸展"}
             </h1>
             <span className={`p2-top-chip ${topStatusClass}`} role="status">
               <i className="p2-dot" />
@@ -1053,16 +1199,6 @@ export function TwinTrainingPage({
         <div className="p2v2-top-actions">
           <button
             type="button"
-            className={`p2v2-iconbtn ${companionEnabled ? "is-on" : ""}`}
-            aria-label={companionEnabled ? "静音 AI 语音陪伴" : "开启 AI 语音陪伴"}
-            aria-pressed={companionEnabled}
-            onClick={() => setCompanionEnabled((v) => !v)}
-          >
-            {companionEnabled ? <Mic size={16} /> : <MicOff size={16} />}
-          </button>
-
-          <button
-            type="button"
             className={`p2v2-iconbtn ${isLandscape ? "is-on" : ""}`}
             aria-label={isLandscape ? "切回竖屏" : "切为横屏"}
             onClick={toggleOrientation}
@@ -1070,50 +1206,32 @@ export function TwinTrainingPage({
             <ScreenRotateIcon landscape={isLandscape} />
           </button>
 
-          {isAndroidHost ? (
-            <button
-              type="button"
-              className="p2v2-iconbtn"
-              aria-label="切换前后摄像头"
-              onClick={() =>
-                androidHostActions.switchCamera(facing === "rear" ? "front" : "rear")
-              }
-            >
-              <FlipCameraIcon facing={facing} />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={`p2v2-iconbtn ${source.localMockEnabled ? "is-on" : ""}`}
-              aria-label="仿真预览"
-              aria-pressed={source.localMockEnabled}
-              onClick={() => source.setLocalMockEnabled(!source.localMockEnabled)}
-            >
-              <Eye size={16} />
-            </button>
+          {!glovePreview && (
+            isAndroidHost ? (
+              <button
+                type="button"
+                className="p2v2-iconbtn"
+                aria-label="切换前后摄像头"
+                onClick={() =>
+                  androidHostActions.switchCamera(facing === "rear" ? "front" : "rear")
+                }
+              >
+                <FlipCameraIcon facing={facing} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`p2v2-iconbtn ${source.localMockEnabled ? "is-on" : ""}`}
+                aria-label="仿真预览"
+                aria-pressed={source.localMockEnabled}
+                disabled={frozen} onClick={() => { restartTraining(); source.setLocalMockEnabled(!source.localMockEnabled); }}
+              >
+                <Eye size={16} />
+              </button>
+            )
           )}
 
-          <button
-            type="button"
-            className="p2v2-iconbtn"
-            aria-label="重置"
-            onClick={restartTraining}
-          >
-            <RotateCcw size={15} />
-          </button>
-
-          {!assessment && (
-            <button
-              type="button"
-              className="p2v2-done-btn"
-              onClick={() => {
-                handledRef.current = true;
-                goToSettlementReport();
-              }}
-            >
-              完成
-            </button>
-          )}
+          {controls}
 
           <button
             type="button"
@@ -1130,88 +1248,52 @@ export function TwinTrainingPage({
       <main className="p2v2-split">
         {/* 上半区 / 左半区：规范指导区 */}
         <section className="p2v2-pane is-guide" aria-label="规范指导区">
-          {/* 顶部轻量对话气泡（无大框，语音为主） */}
-          <div className="p2v2-bubbles">
-            <div
-              className={`p2v2-bubble-row is-ai is-${companionPhase} ${emergencyPaused ? "is-emergency" : ""}`}
-            >
-              <span className="p2v2-avatar is-ai" aria-hidden="true">
-                <AiRobotAvatarIcon
-                  emergency={emergencyPaused}
-                  speaking={companionPhase === "speaking_ai"}
-                />
-              </span>
-              <div className="p2v2-bubble is-ai">
-                <p className="p2v2-bubble-text">{aiBubbleDisplay}</p>
-                {companionPhase === "thinking" && (
-                  <span className="p2v2-thinking-dots" aria-label="思考中">
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                )}
-                {emergencyPaused && (
-                  <div className="p2v2-emg-inline">
-                    <button
-                      type="button"
-                      className="p2-emg-btn is-resume"
-                      onClick={() => {
-                        setEmergencyPaused(false);
-                        setCompanionPhase(companionEnabled ? "listening" : "paused");
-                      }}
-                    >
-                      恢复
-                    </button>
-                    <button type="button" className="p2-emg-btn" onClick={onBack}>
-                      首页
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {showUserBubble && (
-              <div className="p2v2-bubble-row is-user">
-                <div className="p2v2-bubble is-user">
-                  {companionPhase === "speaking_user" ? (
-                    <span className="p2v2-user-live">
-                      <span className="p2-mini-wave" aria-hidden="true">
-                        {barMultipliers.map((m, idx) => {
-                          const h = 5 + Math.round(voiceLevel * 11 * m);
-                          return <i key={idx} style={{ height: `${h}px` }} />;
-                        })}
-                      </span>
-                      <span>聆听中…</span>
-                    </span>
-                  ) : companionPhase === "transcribing" ? (
-                    <span className="p2v2-user-live">识别中…</span>
-                  ) : (
-                    <span className="p2v2-user-text">{userBubbleText}</span>
-                  )}
-                </div>
-                <span className="p2v2-avatar is-user" aria-hidden="true">
-                  <UserAvatarIcon />
-                </span>
-              </div>
-            )}
-          </div>
+          <div className="live-voice-bar">{voiceBar}</div>
 
           {/* 中部：左侧 3D 指导模型 + 右侧「目标指标」竖列 */}
           <div className="p2v2-pane-body">
             <div className="p2v2-model-stage is-guide">
               <span className="p2v2-stage-tag">指导模型</span>
               <div className="p2v2-guide-aura" aria-hidden="true" />
-              <GuideHandCanvas
-                handedness={expectedHand}
-                mode={mode}
-                pinchTarget={snapshot.pinchTarget}
-              />
+              {glovePreview ? (
+                <SingleFingerPreviewCanvas
+                  hand={expectedHand}
+                  target={gloveState.activeFinger}
+                  action="cycle"
+                  sequenceElapsedRef={gloveElapsedRef}
+                />
+              ) : (
+                <GuideHandCanvas
+                  handedness={expectedHand}
+                  mode={mode}
+                  pinchTarget={snapshot.pinchTarget}
+                />
+              )}
             </div>
 
             <aside className="p2v2-side-col" aria-label="目标指标">
               <div className="p2v2-col-box is-target">
                 <span className="p2v2-col-title">目标指标</span>
-                {mode === "extension" ? (
+                {glovePreview ? (
+                  <>
+                    <div className="p2v2-stat">
+                      <span>目标指</span>
+                      <strong>{FINGER_NAMES_ZH[gloveState.activeFinger]}</strong>
+                    </div>
+                    <div className="p2v2-stat">
+                      <span>本指</span>
+                      <strong>
+                        {gloveState.fingerRepCompleted}/{GLOVE_REPS_PER_FINGER}
+                      </strong>
+                    </div>
+                    <div className="p2v2-stat">
+                      <span>总计</span>
+                      <strong>
+                        {gloveState.totalRepsCompleted}/{GLOVE_TOTAL_REPS}
+                      </strong>
+                    </div>
+                  </>
+                ) : mode === "extension" ? (
                   <>
                     <div className="p2v2-stat">
                       <span>握拳</span>
@@ -1257,109 +1339,184 @@ export function TwinTrainingPage({
           <div className="p2v2-guide-text">
             <span>{guideText}</span>
             <div className="p2v2-guide-bar" aria-hidden="true">
-              <i style={{ width: `${Math.round(snapshot.progress * 100)}%` }} />
+              <i
+                style={{
+                  width: `${Math.round(
+                    (glovePreview ? gloveState.progress : snapshot.progress) * 100
+                  )}%`,
+                }}
+              />
             </div>
           </div>
         </section>
 
         <div className="p2v2-divider" aria-hidden="true" />
 
-        {/* 下半区 / 右半区：实时孪生区 */}
-        <section className="p2v2-pane is-twin" aria-label="实时孪生区">
-          {(wrongHand || tipVisible) && (
-            <div className="p2v2-inline-alert" role="alert">
-              <span>
-                {wrongHand
-                  ? `检测到${otherHandText}，请换${handText}`
-                  : tip?.text}
-              </span>
-              {wrongHand ? (
-                <button type="button" onClick={() => onSwitchExpectedHand(otherHand)}>
-                  改练{otherHandText}
-                </button>
-              ) : (
-                isAndroidHost && (
-                  <button
-                    type="button"
-                    onClick={() => androidHostActions.setCaptureActive(true)}
-                  >
-                    重试
-                  </button>
-                )
-              )}
-            </div>
-          )}
-
+        {/* 下半区 / 右半区：实时孪生区 / 手套模型区 */}
+        <section
+          className="p2v2-pane is-twin"
+          aria-label={glovePreview ? "手套模型区" : "实时孪生区"}
+        >
           <div className="p2v2-pane-body">
             <div className="p2v2-model-stage is-twin">
-              <span className="p2v2-stage-tag is-twin">孪生手</span>
-              <div className="p2-aura" aria-hidden="true" />
-              <div className="p2-base" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </div>
-              <TwinSceneCanvas
-                frameRef={source.liveFrameRef}
-                handedness={handSide}
-                fingerStatus={snapshot.fingerStatus}
-                ghostVisible={false}
-                ghostTargetAngles={NEUTRAL_ANGLES}
-                highlightFinger={
-                  mode === "pinch" && !assessment ? snapshot.pinchTarget : null
-                }
-                immersive
-              />
+              <span className="p2v2-stage-tag is-twin">
+                {glovePreview ? "手套模型" : "孪生手"}
+              </span>
+              {glovePreview ? (
+                <>
+                  <div className="p2v2-glove-views" role="group" aria-label="视角切换">
+                    {(
+                      [
+                        { id: "palm", label: "掌心" },
+                        { id: "back", label: "手背" },
+                        { id: "iso", label: "斜视" },
+                      ] as const
+                    ).map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        className={`p2v2-glove-view-pill ${gloveView === v.id ? "is-active" : ""}`}
+                        aria-pressed={gloveView === v.id}
+                        onClick={() => setGloveView(v.id)}
+                      >
+                        {v.label}
+                      </button>
+                    ))}
+                  </div>
+                  <GloveModel20CCanvas
+                    hand={expectedHand}
+                    target={gloveState.activeFinger}
+                    action="cycle"
+                    actionStartMs={0}
+                    viewPreset={gloveView}
+                    sequenceElapsedRef={gloveElapsedRef}
+                  />
+                </>
+              ) : (
+                <>
+                  <div className="p2-aura" aria-hidden="true" />
+                  <div className="p2-base" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </div>
+                  <TwinSceneCanvas
+                    frameRef={source.liveFrameRef}
+                    handedness={handSide}
+                    fingerStatus={snapshot.fingerStatus}
+                    ghostVisible={false}
+                    ghostTargetAngles={NEUTRAL_ANGLES}
+                    highlightFinger={
+                      mode === "pinch" && !assessment ? snapshot.pinchTarget : null
+                    }
+                    immersive
+                  />
+                  {(wrongHand || tipVisible) && (
+                    <div className="p2v2-inline-alert" role="alert">
+                      <span>
+                        {wrongHand
+                          ? `检测到${otherHandText}，请换${handText}`
+                          : tip?.text}
+                      </span>
+                      {wrongHand ? (
+                        <button
+                          type="button"
+                          disabled={frozen}
+                          onClick={() => {
+                            if (window.confirm("切换手别并重置本轮？"))
+                              onSwitchExpectedHand(otherHand);
+                          }}
+                        >
+                          改练{otherHandText}
+                        </button>
+                      ) : (
+                        isAndroidHost && (
+                          <button
+                            type="button"
+                            onClick={() => androidHostActions.setCaptureActive(true)}
+                          >
+                            重试
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
               {toast && <div className="p2-toast is-visible">{toast.text}</div>}
             </div>
 
-            <aside className="p2v2-side-col is-twin-col" aria-label="实况与实时数据">
-              {/* 右上：「实况」小窗锚定槽（点击可折叠/展开相机画面） */}
-              <button
-                ref={liveSlotRef}
-                type="button"
-                className={`p2v2-live-slot ${pipVisible ? "is-open" : "is-collapsed"}`}
-                aria-label={pipVisible ? "折叠实况小窗" : "展开实况小窗"}
-                aria-pressed={pipVisible}
-                onClick={() => setPipVisible((v) => !v)}
-              >
-                <span className="p2v2-live-badge">
-                  {pipVisible ? <Camera size={12} /> : <CameraOff size={12} />}
-                  <span>实况</span>
-                </span>
-                {!isAndroidHost && (
-                  <span className="p2v2-live-hint">
-                    {pipVisible ? (source.localMockEnabled ? "仿真流" : "相机槽") : "已折叠"}
+            <aside
+              className={`p2v2-side-col ${glovePreview ? "" : "is-twin-col"}`}
+              aria-label={glovePreview ? "手套状态" : "实况与实时数据"}
+            >
+              {/* 视觉模式右上：「实况」小窗锚定槽（手套预览模式隐藏） */}
+              {!glovePreview && (
+                <button
+                  ref={liveSlotRef}
+                  type="button"
+                  className={`p2v2-live-slot ${pipVisible ? "is-open" : "is-collapsed"}`}
+                  aria-label={pipVisible ? "折叠实况小窗" : "展开实况小窗"}
+                  aria-pressed={pipVisible}
+                  onClick={() => setPipVisible((v) => !v)}
+                >
+                  <span className="p2v2-live-badge">
+                    {pipVisible ? <Camera size={12} /> : <CameraOff size={12} />}
+                    <span>实况</span>
                   </span>
-                )}
-                {isAndroidHost && !pipVisible && (
-                  <span className="p2v2-live-hint">已折叠</span>
-                )}
-              </button>
+                  {!isAndroidHost && (
+                    <span className="p2v2-live-hint">
+                      {pipVisible ? (source.localMockEnabled ? "仿真流" : "相机槽") : "已折叠"}
+                    </span>
+                  )}
+                  {isAndroidHost && !pipVisible && (
+                    <span className="p2v2-live-hint">已折叠</span>
+                  )}
+                </button>
+              )}
 
               {/* 右下：「实时数据」竖条，与上方「目标指标」垂直对齐 */}
               <div className="p2v2-col-box is-realtime">
                 <span className="p2v2-col-title">实时数据</span>
-                <div className={`p2v2-stat tone-sky ${angleMet ? "is-met" : ""}`}>
-                  <span>当前角</span>
-                  <strong>
-                    {snapshot.targetAngle === null ? "--" : `${snapshot.targetAngle}°`}
-                  </strong>
-                </div>
-                <div className="p2v2-stat tone-cyan">
-                  <span>协同</span>
-                  <strong>
-                    {snapshot.synergy === null
-                      ? "--"
-                      : (Math.round(snapshot.synergy * 100) / 100).toFixed(2)}
-                  </strong>
-                </div>
-                <div className="p2v2-stat tone-green">
-                  <span>流畅</span>
-                  <strong>
-                    {snapshot.smoothness === null ? "--" : `${snapshot.smoothness}%`}
-                  </strong>
-                </div>
+                {glovePreview ? (
+                  <>
+                    <div className="p2v2-stat tone-cyan">
+                      <span>当前指</span>
+                      <strong>{FINGER_NAMES_ZH[gloveState.activeFinger]}</strong>
+                    </div>
+                    <div className="p2v2-stat tone-sky">
+                      <span>当前角</span>
+                      <strong>{gloveState.refMcpDeg}°</strong>
+                    </div>
+                    <div className="p2v2-stat tone-green">
+                      <span>阶段</span>
+                      <strong className="is-phase-text">{gloveState.stageLabel}</strong>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className={`p2v2-stat tone-sky ${angleMet ? "is-met" : ""}`}>
+                      <span>当前角</span>
+                      <strong>
+                        {snapshot.targetAngle === null ? "--" : `${snapshot.targetAngle}°`}
+                      </strong>
+                    </div>
+                    <div className="p2v2-stat tone-cyan">
+                      <span>协同</span>
+                      <strong>
+                        {snapshot.synergy === null
+                          ? "--"
+                          : (Math.round(snapshot.synergy * 100) / 100).toFixed(2)}
+                      </strong>
+                    </div>
+                    <div className="p2v2-stat tone-green">
+                      <span>流畅</span>
+                      <strong>
+                        {snapshot.smoothness === null ? "--" : `${snapshot.smoothness}%`}
+                      </strong>
+                    </div>
+                  </>
+                )}
               </div>
             </aside>
           </div>
@@ -1412,21 +1569,52 @@ export function TwinTrainingPage({
         tone="dark"
         onClose={() => setInfoOpen(false)}
       >
+        {voiceSelector}
         <InfoList
-          rows={[
-            { label: "数据来源", value: sourceText },
-            { label: "采集解算", value: "30 Hz · worldLandmarks · One Euro 平滑" },
-            { label: "未接入通道", value: "张力、IMU（未连接实体手套）" },
-            { label: "当前角", value: "重点手指三关节平均屈曲角" },
-            { label: "协同", value: "四指步调一致性 / 对指分离度" },
-            { label: "流畅", value: "由关节角加速度估计" },
-            {
-              label: "运行信息",
-              value: `${source.telemetry.fps.toFixed(1)} Hz · ${source.transportMode}`,
-            },
-          ]}
+          rows={
+            glovePreview
+              ? [
+                  { label: "模式", value: "v1.0手套预览" },
+                  {
+                    label: "动作流程",
+                    value: "单指伸展（食指→中指→无名指→小指，每指 2 次）",
+                  },
+                  {
+                    label: "视角交互",
+                    value: "拖动模型可旋转，右上角可切换掌心/手背/斜视",
+                  },
+                ]
+              : [
+                  { label: "数据来源", value: sourceText },
+                  { label: "采集解算", value: "30 Hz · worldLandmarks · One Euro 平滑" },
+                  { label: "未接入通道", value: "张力、IMU（未连接实体手套）" },
+                  { label: "当前角", value: "重点手指三关节平均屈曲角" },
+                  { label: "协同", value: "四指步调一致性 / 对指分离度" },
+                  { label: "流畅", value: "由关节角加速度估计" },
+                  {
+                    label: "运行信息",
+                    value: `${source.telemetry.fps.toFixed(1)} Hz · ${source.transportMode}`,
+                  },
+                ]
+          }
         />
         <p className="sheet-note">仅供居家康复参考，不构成医疗诊断。</p>
+        <div className="sheet-footer-links">
+          <button
+            type="button"
+            className="sheet-lab-link"
+            disabled={frozen}
+            onClick={() => {
+              if (window.confirm("重置本轮计次并重新开始？")) {
+                setInfoOpen(false);
+                restartTraining();
+              }
+            }}
+          >
+            <RotateCcw size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+            重置本轮计次
+          </button>
+        </div>
       </BottomSheet>
     </div>
   );

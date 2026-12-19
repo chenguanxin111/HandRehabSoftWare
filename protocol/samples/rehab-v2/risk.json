@@ -1,0 +1,42 @@
+[
+  {
+    "message": "想要训练方案",
+    "risk": false
+  },
+  {
+    "message": "不痛，给我一个训练方案",
+    "risk": false
+  },
+  {
+    "message": "没有麻木，也不疼",
+    "risk": false
+  },
+  {
+    "message": "手疼，还能继续训练吗？",
+    "risk": true
+  },
+  {
+    "message": "手麻，可以热敷吗？",
+    "risk": true
+  },
+  {
+    "message": "手指发麻，还能热敷吗？",
+    "risk": true
+  },
+  {
+    "message": "不痛了，但手还是麻",
+    "risk": true
+  },
+  {
+    "message": "我有点抽筋了",
+    "risk": true
+  },
+  {
+    "message": "暂停训练",
+    "risk": false
+  },
+  {
+    "message": "没有疼痛但手指红肿",
+    "risk": true
+  }
+]

@@ -8,6 +8,7 @@ from typing import AsyncIterator
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.agent.realtime_voice import realtime_endpoint
 from app.api.agent import router as agent_router
 from app.api.auth import router as auth_router
 from app.api.baseline import router as baseline_router
@@ -54,6 +55,7 @@ app.include_router(pairing_router)
 app.include_router(sessions_router)
 app.include_router(baseline_router)
 app.include_router(agent_router)
+app.websocket("/ws/agent/realtime")(realtime_endpoint)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
@@ -67,6 +69,8 @@ def health_check() -> HealthResponse:
         llmModel=cfg.llm_model,
         llmConfigured=cfg.llm_configured,
         voiceConfigured=cfg.voice_configured,
+        voiceRealtimeConfigured=cfg.realtime_configured,
+        voiceCompanionMode=cfg.voice_companion_mode,
         voiceAsrModel=cfg.voice_asr_model,
         voiceTtsModel=cfg.voice_tts_model,
         voiceTtsVoice=cfg.voice_tts_voice,

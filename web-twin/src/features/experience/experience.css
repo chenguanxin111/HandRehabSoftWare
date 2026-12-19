@@ -1,0 +1,623 @@
+/* Scoped styles for experience presentation components (G00).
+ * Every selector is strictly prefixed with `.exp-` to avoid leaking into production pages.
+ */
+
+.exp-root {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 20px;
+  font-family: "Lexend", "Public Sans", "HarmonyOS Sans SC", "PingFang SC",
+    "Microsoft YaHei", system-ui, sans-serif;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.exp-root *,
+.exp-root *::before,
+.exp-root *::after {
+  box-sizing: border-box;
+}
+
+/* ---------- Themes ---------- */
+
+.exp-card.theme-light {
+  background: #ffffff;
+  color: #111827;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+}
+
+.exp-card.theme-dark {
+  background: linear-gradient(180deg, #0b1a34 0%, #071224 100%);
+  color: #f8fafc;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  box-shadow: 0 14px 32px rgba(2, 6, 23, 0.45);
+}
+
+.exp-card.theme-danger {
+  background: linear-gradient(180deg, #2b0f16 0%, #16090d 100%);
+  color: #fff1f2;
+  border: 1.5px solid rgba(248, 113, 113, 0.72);
+  box-shadow: 0 14px 34px rgba(127, 29, 29, 0.42);
+}
+
+/* ---------- Header & Badges ---------- */
+
+.exp-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.exp-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: #eff4ff;
+  color: #1d4ed8;
+}
+
+.exp-card.theme-dark .exp-source-pill {
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+}
+
+.exp-card.theme-danger .exp-source-pill {
+  background: rgba(248, 113, 113, 0.18);
+  color: #fecdd3;
+}
+
+.exp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.exp-badge.tone-neutral {
+  background: #f1f5f9;
+  color: #334155;
+  border-color: #cbd5e1;
+}
+
+.exp-badge.tone-info {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: #7dd3fc;
+}
+
+.exp-badge.tone-success {
+  background: #ecfdf3;
+  color: #047857;
+  border-color: #6ee7b7;
+}
+
+.exp-badge.tone-warning {
+  background: #fffaeb;
+  color: #b45309;
+  border-color: #fcd34d;
+}
+
+.exp-badge.tone-danger {
+  background: #fee2e2;
+  color: #991b1b;
+  border-color: #f87171;
+}
+
+.exp-card.theme-dark .exp-badge.tone-success {
+  background: rgba(16, 185, 129, 0.18);
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.exp-card.theme-dark .exp-badge.tone-warning {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+.exp-card.theme-danger .exp-badge.tone-danger {
+  background: rgba(239, 68, 68, 0.26);
+  color: #ffe4e6;
+  border-color: rgba(252, 165, 165, 0.7);
+}
+
+/* ---------- Status Strip ---------- */
+
+.exp-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.exp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: #f3f4f6;
+  color: #374151;
+}
+
+.exp-card.theme-dark .exp-chip {
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+}
+
+.exp-card.theme-danger .exp-chip {
+  background: rgba(69, 10, 10, 0.72);
+  color: #fecdd3;
+}
+
+.exp-chip.tone-success {
+  color: #047857;
+  background: #ecfdf3;
+}
+
+.exp-card.theme-dark .exp-chip.tone-success {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+}
+
+.exp-chip.tone-warning {
+  color: #b45309;
+  background: #fffaeb;
+}
+
+.exp-card.theme-dark .exp-chip.tone-warning {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.2);
+}
+
+.exp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+/* ---------- Safety Banner ---------- */
+
+.exp-safety-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(220, 38, 38, 0.22);
+  border: 1px solid rgba(252, 165, 165, 0.65);
+  color: #ffe4e6;
+}
+
+.exp-safety-banner svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #fca5a5;
+}
+
+.exp-safety-banner strong {
+  display: block;
+  font-size: 0.96rem;
+  font-weight: 800;
+}
+
+.exp-safety-banner p {
+  margin: 3px 0 0;
+  font-size: 0.85rem;
+  color: #fecdd3;
+}
+
+/* ---------- Stage & Hand Visual ---------- */
+
+.exp-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 114px;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.exp-card.theme-dark .exp-stage {
+  background: rgba(15, 31, 61, 0.62);
+  border-color: rgba(56, 189, 248, 0.2);
+}
+
+.exp-card.theme-danger .exp-stage {
+  background: rgba(69, 10, 10, 0.45);
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.exp-stage-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.exp-target-tag {
+  align-self: flex-start;
+  padding: 3px 9px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.exp-card.theme-dark .exp-target-tag {
+  background: rgba(34, 211, 238, 0.16);
+  color: #67e8f9;
+}
+
+.exp-card.theme-danger .exp-target-tag {
+  background: rgba(239, 68, 68, 0.28);
+  color: #fecaca;
+}
+
+.exp-title {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 800;
+  line-height: 1.3;
+  overflow-wrap: break-word;
+}
+
+.exp-subtitle {
+  margin: 0;
+  font-size: 0.88rem;
+  color: #475569;
+  overflow-wrap: break-word;
+}
+
+.exp-card.theme-dark .exp-subtitle {
+  color: #cbd5e1;
+}
+
+.exp-card.theme-danger .exp-subtitle {
+  color: #fecdd3;
+}
+
+.exp-hand-visual {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.exp-hand-visual svg {
+  width: 106px;
+  height: 102px;
+}
+
+.exp-hand-preview-note {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #0369a1;
+  text-align: center;
+  line-height: 1.2;
+}
+
+/* ---------- Metrics ---------- */
+
+.exp-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.exp-metric-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.exp-metric-tile:nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+.exp-card.theme-dark .exp-metric-tile {
+  background: rgba(15, 31, 61, 0.78);
+  border-color: rgba(96, 165, 250, 0.25);
+}
+
+.exp-card.theme-danger .exp-metric-tile {
+  background: rgba(69, 10, 10, 0.56);
+  border-color: rgba(248, 113, 113, 0.36);
+}
+
+.exp-metric-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.exp-card.theme-dark .exp-metric-label {
+  color: #94a3b8;
+}
+
+.exp-card.theme-danger .exp-metric-label {
+  color: #fda4af;
+}
+
+.exp-metric-value {
+  font-size: 1.35rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.exp-metric-value small {
+  margin-left: 4px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.exp-empty-metrics {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  font-size: 0.84rem;
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px dashed #cbd5e1;
+}
+
+.exp-empty-metrics svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+/* ---------- Controls ---------- */
+
+.exp-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.exp-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.15s ease, background 0.15s ease;
+  touch-action: manipulation;
+}
+
+.exp-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.exp-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.56;
+}
+
+.exp-btn-primary {
+  width: 100%;
+  min-height: 54px;
+  padding: 12px 16px;
+  font-size: 1.05rem;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  color: #ffffff;
+  box-shadow: 0 8px 18px rgba(37, 99, 235, 0.28);
+}
+
+.exp-btn-primary.is-danger {
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
+  box-shadow: 0 8px 18px rgba(220, 38, 38, 0.34);
+}
+
+.exp-critical-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.exp-btn-pause,
+.exp-btn-end {
+  min-height: 52px;
+  padding: 10px 12px;
+  font-size: 0.98rem;
+}
+
+.exp-btn-pause {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #f59e0b;
+}
+
+.exp-card.theme-dark .exp-btn-pause {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.65);
+}
+
+.exp-btn-pause.is-locked {
+  background: rgba(127, 29, 29, 0.45);
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+.exp-btn-end {
+  background: #f1f5f9;
+  color: #1e293b;
+  border-color: #cbd5e1;
+}
+
+.exp-card.theme-dark .exp-btn-end {
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.exp-btn-end.is-danger {
+  background: #7f1d1d;
+  color: #fff1f2;
+  border-color: #f87171;
+}
+
+.exp-secondary-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.exp-btn-secondary {
+  flex: 1 1 auto;
+  min-height: 48px;
+  padding: 8px 12px;
+  font-size: 0.88rem;
+  background: #f8fafc;
+  color: #1e293b;
+  border-color: #cbd5e1;
+}
+
+.exp-card.theme-dark .exp-btn-secondary {
+  background: rgba(19, 39, 74, 0.78);
+  color: #e2e8f0;
+  border-color: rgba(96, 165, 250, 0.34);
+}
+
+.exp-card.theme-danger .exp-btn-secondary {
+  background: rgba(69, 10, 10, 0.68);
+  color: #fecdd3;
+  border-color: rgba(248, 113, 113, 0.42);
+}
+
+/* ---------- Disabled Reasons & Receipt ---------- */
+
+.exp-reason-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 0.78rem;
+  color: #475569;
+}
+
+.exp-card.theme-dark .exp-reason-box {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+}
+
+.exp-card.theme-danger .exp-reason-box {
+  background: rgba(45, 10, 15, 0.65);
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fecdd3;
+}
+
+.exp-reason-line {
+  margin: 0;
+  overflow-wrap: break-word;
+}
+
+.exp-receipt-hint {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+  background: rgba(14, 165, 233, 0.14);
+  color: #0369a1;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+
+.exp-card.theme-dark .exp-receipt-hint {
+  color: #bae6fd;
+}
+
+.exp-card.theme-danger .exp-receipt-hint {
+  background: rgba(248, 113, 113, 0.16);
+  color: #ffe4e6;
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+/* ---------- Footer ---------- */
+
+.exp-card-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: #64748b;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  padding-top: 8px;
+}
+
+.exp-card.theme-dark .exp-card-footer,
+.exp-card.theme-danger .exp-card-footer {
+  color: #94a3b8;
+}
+
+/* ---------- Compact Narrow & Landscape Safeguards ---------- */
+
+@media (max-width: 350px) {
+  .exp-root {
+    padding: 12px;
+  }
+
+  .exp-stage {
+    grid-template-columns: 1fr;
+  }
+
+  .exp-hand-visual {
+    order: -1;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .exp-root {
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .exp-stage {
+    grid-template-columns: minmax(0, 1fr) 108px;
+    padding: 8px 12px;
+  }
+
+  .exp-hand-visual svg {
+    width: 96px;
+    height: 92px;
+  }
+}

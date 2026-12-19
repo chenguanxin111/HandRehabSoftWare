@@ -114,6 +114,14 @@ export class ExtensionTracker {
     );
   }
 
+  interrupt(): void {
+    this.armed = false;
+    this.phaseValue = "flexing";
+    this.candidate = null;
+    this.reachedFlex = false;
+    this.lostSinceMs = null;
+  }
+
   reset(): void {
     this.phaseValue = "flexing";
     this.armed = false;
@@ -211,4 +219,22 @@ export class ExtensionTracker {
     this.reachedFlex = false;
     this.phaseValue = this.armed ? "open" : "flexing";
   }
+}
+
+/** Freeze parameters at session start. Never use an adopted target for calibration. */
+export function resolveExtensionConfig(
+  assessment: boolean,
+  plan: Pick<import("../types/protocol").RehabPrescription, "targetFlexionDeg" | "holdMs" | "planSummary" | "userConfirmed"> | null
+): ExtensionConfig {
+  if (assessment) return ASSESSMENT_EXTENSION_CONFIG;
+  if (!plan?.userConfirmed || !Number.isFinite(plan.targetFlexionDeg) || !Number.isFinite(plan.holdMs)) {
+    return GUIDED_EXTENSION_CONFIG;
+  }
+  const flexTargetDeg = Math.max(20, Math.min(90, plan.targetFlexionDeg));
+  return {
+    ...GUIDED_EXTENSION_CONFIG, flexTargetDeg,
+    openMaxDeg: Math.min(GUIDED_EXTENSION_CONFIG.openMaxDeg, flexTargetDeg - 8),
+    holdMs: Math.max(200, Math.min(3000, plan.holdMs)),
+    targetSets: Math.min(5, Math.max(1, Math.round(plan.planSummary?.cycles || 1))),
+  };
 }

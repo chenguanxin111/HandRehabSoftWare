@@ -510,13 +510,13 @@ function buildDataHonesty(frames: readonly HandStateFrame[]): DataHonesty {
     if (frames[i].tension5 !== null) hasTension = true;
     if (frames[i].imu !== null) hasImu = true;
   }
-  const sourcesUsed = sources.size > 0 ? Array.from(sources) : ["vision_rear"];
+  const sourcesUsed = Array.from(sources);
   const missingChannels: string[] = [];
   if (!hasTension) missingChannels.push("tension5");
   if (!hasImu) missingChannels.push("imu");
 
   const isMockOnly = sourcesUsed.every((s) => s === "mock_glove");
-  const note = isMockOnly
+  const note = !sourcesUsed.length ? "没有有效运动帧，不生成评估。" : isMockOnly
     ? "本次评估来源于仿真测试数据流（非真实传感器），仅用于功能演示。"
     : missingChannels.length > 0
       ? "本次评估完全基于端侧视觉 15-DOF 关节角序列计算，未接入实体手套张力与 IMU 通道。"
@@ -626,7 +626,7 @@ export function buildShortRecommendations(
   if (assessment.dimensions.compensation < 75) {
     tips.push("前臂轻靠桌面，减少手腕借力");
   } else {
-    tips.push("练后温水热敷 5 分钟舒缓");
+    tips.push("记录练后感受，出现不适先暂停");
   }
 
   return [tips[0], tips[1], tips[2]];

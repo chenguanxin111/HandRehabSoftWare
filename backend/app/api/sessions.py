@@ -26,6 +26,8 @@ router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 @router.post("", response_model=CreateSessionResponse)
 def create_session(payload: CreateSessionRequest) -> CreateSessionResponse:
     """Create a new training session and optionally bind it to an active room."""
+    if payload.source == "mock_glove":
+        raise HTTPException(422, "simulation_excluded")
     session_id = db.create_session(
         user_id=payload.userId,
         mode=payload.mode,
@@ -46,6 +48,11 @@ def sync_sessions(payload: SyncSessionsRequest) -> SyncSessionsResponse:
     verification), runs the deterministic Python 5-dimensional evaluator.
     Baseline sessions (`mode == 'baseline_rom'`) also refresh the per-hand baseline.
     """
+    for entry in payload.sessions:
+        if any(frame.source == "mock_glove" for frame in entry.frames or []) or (
+            entry.assessment and "mock_glove" in entry.assessment.dataHonesty.sourcesUsed
+        ):
+            raise HTTPException(422, "simulation_excluded")
     results: list[SyncedSessionResult] = []
     for item in payload.sessions:
         uid = item.userId or payload.userId

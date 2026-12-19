@@ -133,13 +133,13 @@ describe("server url migration", () => {
   });
 
   it("defaults to the cloud server and normalises trailing slashes", () => {
-    expect(DEFAULT_SERVER_URL).toBe("http://134.175.40.66/handrehab");
+    expect(DEFAULT_SERVER_URL).toBe("https://134.175.40.66:8443/handrehab");
     expect(loadServerUrl()).toBe(DEFAULT_SERVER_URL);
-    expect(normalizeServerUrl("http://134.175.40.66/handrehab///")).toBe(DEFAULT_SERVER_URL);
+    expect(normalizeServerUrl(DEFAULT_SERVER_URL + "///")).toBe(DEFAULT_SERVER_URL);
   });
 
   it("upgrades legacy cached defaults when there is no explicit override", () => {
-    for (const legacy of [USB_DEBUG_SERVER_URL, "http://134.175.40.66:8090"]) {
+    for (const legacy of [USB_DEBUG_SERVER_URL, "http://134.175.40.66:8090", "http://134.175.40.66/handrehab"]) {
       localStorage.setItem("handrehab2027.server_url.v1", legacy);
       expect(loadServerUrl()).toBe(DEFAULT_SERVER_URL);
     }

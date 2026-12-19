@@ -153,7 +153,10 @@ function MobileShell({
         ? "right"
         : selectedHand;
 
-  const isDarkStage = route.path === "/twin" || route.path === "/game";
+  const isDarkStage =
+    route.path === "/twin" ||
+    route.path === "/game" ||
+    route.path === "/glove-preview";
   const isSecondaryLight = route.path === "/report" || route.path === "/plan";
 
   const activeSource = source.localMockEnabled
@@ -161,30 +164,43 @@ function MobileShell({
     : (source.bridgeState?.activeSource ?? "vision_rear");
   const cameraFacing = source.bridgeState?.cameraFacing ?? "rear";
 
+  const { localMockEnabled, setLocalMockEnabled } = source;
+  useEffect(() => {
+    if (isDarkStage || activeSource !== "mock_glove") return;
+    if (localMockEnabled) setLocalMockEnabled(false);
+    else androidHostActions.setDataSource("vision");
+  }, [isDarkStage, activeSource, localMockEnabled, setLocalMockEnabled]);
+
   const selectVision = () => {
     if (source.localMockEnabled) source.setLocalMockEnabled(false);
     androidHostActions.setDataSource("vision");
   };
 
-  const previewMock = () => {
-    if (source.isAndroidHost) {
-      androidHostActions.setDataSource("mock_glove");
-    } else {
-      source.setLocalMockPattern("fist");
-      source.setLocalMockEnabled(true);
-    }
-    navigate(`/twin?mode=extension&entry=train&hand=${selectedHand}`);
+  const openGlovePreview = () => {
+    // 切换至手套模式：直接进入统一双栏训练页的 v1.0 手套预览
+    if (source.localMockEnabled) source.setLocalMockEnabled(false);
+    navigate(`/twin?mode=glove&hand=${selectedHand}`);
   };
+
+  const isGlovePreviewRoute =
+    route.path === "/glove-preview" ||
+    (route.path === "/twin" && route.query.get("mode") === "glove");
 
   return (
     <div className={`m-shell ${isDarkStage ? "theme-dark" : "theme-light"}`}>
-      {route.path === "/twin" ? (
+      {isGlovePreviewRoute || route.path === "/twin" ? (
         <TwinTrainingPage
+          key={`${routeHand}_${isGlovePreviewRoute ? "glove" : "vision"}`}
           entry={route.query.get("entry") === "assess" ? "assess" : "train"}
           initialMode={route.query.get("mode") === "pinch" ? "pinch" : "extension"}
+          glovePreview={isGlovePreviewRoute}
           expectedHand={routeHand}
           onSwitchExpectedHand={(nextHand) => {
             handleSelectHand(nextHand);
+            if (isGlovePreviewRoute) {
+              navigate(`/twin?mode=glove&hand=${nextHand}`, { replace: true });
+              return;
+            }
             const entry = route.query.get("entry") === "assess" ? "assess" : "train";
             const mode = route.query.get("mode") === "pinch" ? "pinch" : "extension";
             navigate(`/twin?mode=${mode}&entry=${entry}&hand=${nextHand}`, {
@@ -201,6 +217,7 @@ function MobileShell({
         />
       ) : route.path === "/game" ? (
         <OrchardHarvestGame
+          key={routeHand}
           expectedHand={routeHand}
           onSwitchExpectedHand={(nextHand) => {
             handleSelectHand(nextHand);
@@ -291,7 +308,7 @@ function MobileShell({
                 onStartGame={() => navigate(`/game?hand=${selectedHand}`)}
                 onAssess={() => navigate(`/twin?entry=assess&hand=${selectedHand}`)}
                 onSelectVision={selectVision}
-                onPreviewMock={previewMock}
+                onPreviewMock={openGlovePreview}
               />
             )}
           </main>

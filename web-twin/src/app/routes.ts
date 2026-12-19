@@ -9,7 +9,14 @@ import { useEffect, useState } from "react";
 import { webLog } from "../adapters/webLog";
 
 export type TabPath = "/train" | "/assistant" | "/archive";
-export type RoutePath = TabPath | "/twin" | "/game" | "/report" | "/plan" | "/lab";
+export type RoutePath =
+  | TabPath
+  | "/twin"
+  | "/game"
+  | "/report"
+  | "/plan"
+  | "/lab"
+  | "/glove-preview";
 
 export interface ParsedRoute {
   path: RoutePath;
@@ -29,6 +36,7 @@ const KNOWN_PATHS: readonly string[] = [
   "/report",
   "/plan",
   "/lab",
+  "/glove-preview",
 ];
 
 export function parseRoute(hash: string): ParsedRoute {

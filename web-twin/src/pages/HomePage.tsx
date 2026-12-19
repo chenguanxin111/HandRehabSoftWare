@@ -1,7 +1,10 @@
+import { readMinutes } from "../storage/coachPreferences";
+import { buildTodayPlanState } from "../training/planTasks";
 /**
- * P01 康复首页（UI v3）——"今天只需完成这一件事"
- * 结构：问候 → 连续打卡(streak) → 今日进度环+单一 CTA → 训练关卡路径 → 本周成长+成就 → 小绕建议
- * 数据：连续天数 / 今日关卡完成 / 本周进步 均来自本地档案（loadSessionRecords + computeArchiveSummary）。
+ * P01 康复首页（UI v3，与方案详情/跟练共用同一套动态任务清单）
+ * - 未校准账号只引导示范/校准，绝不展示默认 60°、12 分钟或假进度环；
+ * - 已校准/有记录/已采纳方案按 `buildTodayPlanState()` 动态展示任务项与预计时长；
+ * - 手套入口改为独立四指单指屈伸预览，不启用 mock_glove 数据源。
  */
 
 import { useEffect, useId, useState } from "react";
@@ -18,7 +21,6 @@ import {
 
 import { navigate } from "../app/routes";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
-import { generateOfflinePrescription } from "../offlineAgent/ruleAssistant";
 import {
   clearLocalArchive,
   computeArchiveSummary,
@@ -144,7 +146,7 @@ function buildDailyCoachAdvice(params: {
     return {
       tag: "今日已达标",
       text: pickVariant(daySeed, [
-        `${scorePart}${streakPart}练完记得轻轻甩甩手或用温水敷 5 分钟，让手指好好放松休息。`,
+        `${scorePart}${streakPart}练完可以记录体感，休息一下。`,
         `${scorePart}${handText}三关都顺利拿下了，${streakPart}康复贵在细水长流，今天不用勉强加量哦。`,
       ]),
     };
@@ -192,7 +194,7 @@ function buildDailyCoachAdvice(params: {
       tag: "欢迎回来",
       text: pickVariant(daySeed, [
         `距离上次练${handText}过了 ${daysSinceLast} 天，偶尔歇几天很正常。今天先活动下手腕，从第 1 关轻柔找回手感吧。`,
-        `好久不见！重新开练不用急着追高分，先用 40℃ 温水泡手 5 分钟，再慢慢做完第 1 关就很棒。`,
+        `好久不见！重新开练不用急着追高分，先看动作示范，确认今天是否适合练习。`,
       ]),
     };
   }
@@ -203,7 +205,7 @@ function buildDailyCoachAdvice(params: {
     return {
       tag: "晨间热身",
       text: pickVariant(daySeed, [
-        `早上手指容易发紧，建议先用温水泡手 5 分钟再练第 1 关${focusPart}，伸展起来会顺畅很多。`,
+        `早上手指容易发紧，可以先看看第 1 关的示范${focusPart}，按自己的节奏决定是否练习。`,
         `早安！${yesterdayAvg !== null ? `昨天${handText}均分 ${yesterdayAvg} 分很稳，` : ""}今早开练前先轻揉指根放松一下，动作慢一点更舒服。`,
       ]),
     };
@@ -215,7 +217,7 @@ function buildDailyCoachAdvice(params: {
     return {
       tag: "专属方案提醒",
       text: pickVariant(daySeed, [
-        `当前正在执行「${prescription.planSummary.title}」，目标伸展 ≥ ${targetDeg}°${focusNote}，今天稳稳完成 3 关就行。`,
+        `当前正在执行「${prescription.planSummary.title}」，屈曲目标 ≥ ${targetDeg}°${focusNote}，今天稳稳完成 3 关就行。`,
         `按你的 AI 方案，今天重点照顾「${focusLabel}」${focusNote}，练到微微有牵拉感、不痛就是最佳幅度。`,
       ]),
     };
@@ -228,7 +230,7 @@ function buildDailyCoachAdvice(params: {
       tag: "进步显著",
       text: pickVariant(daySeed, [
         `最近${handText}综合表现提升了 ${improvement}%，进步特别明显！保持这个节奏${bestHint}。`,
-        `${yesterdayAvg !== null ? `昨天均分 ${yesterdayAvg} 分，` : ""}近期稳步涨了 ${improvement}%！今天伸展时可以试着冲击 ${Math.min(85, targetDeg + 5)}°。`,
+        `${yesterdayAvg !== null ? `昨天均分 ${yesterdayAvg} 分，` : ""}近期稳步涨了 ${improvement}%！今天可以先回看上次的动作。`,
       ]),
     };
   }
@@ -299,6 +301,7 @@ export function HomePage({
   onSelectHand,
   onStartTraining,
   onStartGame,
+  onAssess,
   onSelectVision,
   onPreviewMock,
 }: {
@@ -318,7 +321,6 @@ export function HomePage({
   const [baseline, setBaseline] = useState<HandBaseline | null>(null);
   const [prescription, setPrescription] = useState<RehabPrescription | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
-  const [gloveOpen, setGloveOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -335,32 +337,30 @@ export function HomePage({
 
   const isMock = activeSource === "mock_glove";
   const handText = handLabelZh(selectedHand);
-  const focusFinger =
-    prescription && prescription.focusFingers.length === 1
-      ? prescription.focusFingers[0]
-      : baseline && baseline.weakestFinger >= 0
-        ? baseline.weakestFinger
-        : null;
-  const focusLabel = prescription
-    ? prescription.planSummary.title
-    : focusFinger === null
-      ? "伸展与对指"
-      : `${FINGER_NAMES_ZH[focusFinger]}伸展`;
-
-  const defaultRx = generateOfflinePrescription({ hand: selectedHand, baseline });
-  const effectivePlan = prescription ?? defaultRx;
-  const targetDeg = Math.round(effectivePlan.targetFlexionDeg);
 
   // 真实档案派生数据
   const handRecords = records.filter((r) => r.handedness === selectedHand);
   const todayStart = startOfToday();
   const todayRecords = handRecords.filter((r) => r.createdAt >= todayStart);
-  const todayModes = new Set(todayRecords.map((r) => r.mode));
-  const doneExt = todayModes.has("twin_extension");
-  const donePinch = todayModes.has("twin_pinch");
-  const doneGame = todayModes.has("game_orchard");
-  const completedCount = [doneExt, donePinch, doneGame].filter(Boolean).length;
-  const progressPct = Math.round((completedCount / 3) * 100);
+  const preferredMinutes = readMinutes(selectedHand);
+
+  const planState = buildTodayPlanState({
+    hand: selectedHand,
+    baseline,
+    adoptedPrescription: prescription,
+    handRecords,
+    todayRecords,
+    preferredMinutes,
+  });
+
+  const focusFinger = planState.focusFinger;
+  const focusLabel = planState.focusLabel;
+  const targetDeg = planState.targetDeg ?? 0;
+  const completedCount = planState.completedCount;
+  const totalCount = planState.totalCount;
+  const progressPct = planState.progressPct;
+  const remaining = Math.max(0, totalCount - completedCount);
+  const estMinutes = planState.remainingEstMinutes ?? 0;
   const streak = computeStreak(handRecords);
   const dayCount = new Set(handRecords.map((r) => dayKey(r.createdAt))).size;
   const summary = computeArchiveSummary(handRecords, "4w");
@@ -378,29 +378,29 @@ export function HomePage({
     ? Math.round(Math.max(...recent7Records.map((r) => r.assessment.overall)))
     : null;
 
-  const currentKey: "ext" | "pinch" | "game" | "done" = !doneExt
-    ? "ext"
-    : !donePinch
-      ? "pinch"
-      : !doneGame
-        ? "game"
-        : "done";
-  const remaining = 3 - completedCount;
-  const estMinutes = remaining <= 0 ? 0 : remaining * 4;
+  const currentKey: "ext" | "pinch" | "game" | "done" =
+    planState.nextTask?.kind === "extension"
+      ? "ext"
+      : planState.nextTask?.kind === "pinch"
+        ? "pinch"
+        : planState.nextTask?.kind === "orchard"
+          ? "game"
+          : "done";
 
-  const ctaText =
-    completedCount === 0
-      ? "开始第 1 关 · 五指伸展"
-      : currentKey === "pinch"
-        ? "继续第 2 关 · 拇指对指"
-        : currentKey === "game"
-          ? "继续第 3 关 · 抓取苹果"
-          : "今日已完成 · 再来一轮";
+  const ctaText = planState.isUncalibrated
+    ? "开始校准"
+    : planState.nextTask
+      ? `开始 · ${planState.nextTask.title}`
+      : "今日已完成 · 再来一轮";
   const handleCta = () => {
-    if (currentKey === "ext") onStartTraining("extension");
-    else if (currentKey === "pinch") onStartTraining("pinch");
-    else if (currentKey === "game") onStartGame();
-    else onStartTraining("extension");
+    if (planState.isUncalibrated) {
+      if (onAssess) onAssess();
+      else onStartTraining("extension");
+      return;
+    }
+    const kind = planState.nextTask?.kind ?? "extension";
+    if (kind === "orchard") onStartGame();
+    else onStartTraining(kind);
   };
 
   const coachAdvice = buildDailyCoachAdvice({
@@ -460,7 +460,7 @@ export function HomePage({
             <button
               type="button"
               className={`p1-source-btn ${isMock ? "is-active" : ""}`}
-              onClick={() => setGloveOpen(true)}
+              onClick={onPreviewMock}
             >
               手套
             </button>
@@ -532,86 +532,130 @@ export function HomePage({
               </div>
             </div>
 
-            <div className="p1-hero-body">
-              <div className="p1-ring">
-                <svg width="92" height="92" aria-hidden="true">
-                  <circle cx="46" cy="46" r="39" fill="none" stroke="var(--ui-line-2)" strokeWidth="8" />
-                  <circle
-                    cx="46"
-                    cy="46"
-                    r="39"
-                    fill="none"
-                    stroke="var(--ui-brand)"
-                    strokeWidth="8"
-                    strokeLinecap="round"
-                    strokeDasharray={`${(progressPct / 100) * 245} 245`}
-                    transform="rotate(-90 46 46)"
-                  />
-                </svg>
-                <div className="p1-ring-c">
-                  <b>{progressPct}%</b>
-                  <small>今日进度</small>
+            {planState.isUncalibrated ? (
+              <div className="p1-hero-body">
+                <div className="p1-hero-info" style={{ width: "100%" }}>
+                  <h2>
+                    尚未建立 <em>{handText}校准</em>
+                  </h2>
+                  <p>
+                    先看示范或完成一次轻量校准，不会展示默认角度、假进度或虚构评分。
+                    {preferredMinutes !== null ? `（已记住常用时间约 ${preferredMinutes} 分钟）` : ""}
+                  </p>
                 </div>
               </div>
-              <div className="p1-hero-info">
-                {remaining > 0 ? (
-                  <h2>
-                    还有 <em>{remaining} 关</em> 就完成
-                    <br />
-                    今天只需 <em>{estMinutes} 分钟</em>
-                  </h2>
-                ) : (
-                  <h2>
-                    今日 <em>已达标</em>
-                    <br />
-                    做得很棒！
-                  </h2>
-                )}
-                <p>
-                  {handText} · 重点：{focusLabel}
-                </p>
+            ) : (
+              <div className="p1-hero-body">
+                <div className="p1-ring">
+                  <svg width="92" height="92" aria-hidden="true">
+                    <circle cx="46" cy="46" r="39" fill="none" stroke="var(--ui-line-2)" strokeWidth="8" />
+                    <circle
+                      cx="46"
+                      cy="46"
+                      r="39"
+                      fill="none"
+                      stroke="var(--ui-brand)"
+                      strokeWidth="8"
+                      strokeLinecap="round"
+                      strokeDasharray={`${(progressPct / 100) * 245} 245`}
+                      transform="rotate(-90 46 46)"
+                    />
+                  </svg>
+                  <div className="p1-ring-c">
+                    <b>{progressPct}%</b>
+                    <small>今日进度</small>
+                  </div>
+                </div>
+                <div className="p1-hero-info">
+                  {remaining > 0 ? (
+                    <h2>
+                      还有 <em>{remaining} 项</em> 待完成
+                      <br />
+                      预计约 <em>{estMinutes} 分钟</em>
+                    </h2>
+                  ) : (
+                    <h2>
+                      今日 <em>已达标</em>
+                      <br />
+                      做得很棒！
+                    </h2>
+                  )}
+                  <p>
+                    {handText} · {planState.sourceLabel}
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
 
             <button type="button" className="p1-cta" onClick={handleCta}>
               <Play size={18} /> {ctaText}
             </button>
           </div>
 
-          {/* 训练关卡 */}
+          {/* 动态训练任务清单（未校准时展示 v1.0 手套预览入口，绝不显示假 3 关） */}
           <div className="p1-sec-label">
-            <h3>今日训练关卡</h3>
-            <span>{completedCount} / 3</span>
+            <h3>{planState.isUncalibrated ? "先看看动作" : "今日训练任务"}</h3>
+            <span>
+              {planState.isUncalibrated
+                ? "待校准"
+                : `${completedCount} / ${totalCount}`}
+            </span>
           </div>
-          <div className="p1-path">
-            <LevelRow
-              no={1}
-              title="五指伸展"
-              sub={`目标 ≥ ${targetDeg}° · 3 次`}
-              state={doneExt ? "done" : currentKey === "ext" ? "now" : "todo"}
-              icon={<Hand size={22} />}
-              badge={doneExt ? 3 : undefined}
-              onClick={() => onStartTraining("extension")}
-            />
-            <LevelRow
-              no={2}
-              title="拇指对指"
-              sub="每指 3 次 · 推荐难度 中"
-              state={donePinch ? "done" : currentKey === "pinch" ? "now" : "todo"}
-              icon={<PinchGlyph />}
-              badge={donePinch ? 3 : undefined}
-              onClick={() => onStartTraining("pinch")}
-            />
-            <LevelRow
-              no={3}
-              title="抓取苹果"
-              sub="趣味抓握游戏 · 随时可练"
-              state={doneGame ? "done" : currentKey === "game" ? "now" : "todo"}
-              icon={<AppleGlyph />}
-              badge={doneGame ? 3 : undefined}
-              onClick={onStartGame}
-            />
-          </div>
+          {planState.isUncalibrated ? (
+            <div className="p1-path">
+              <button
+                type="button"
+                className="p1-node is-now"
+                onClick={onPreviewMock}
+              >
+                <span className="p1-thumb is-now">
+                  <Hand size={22} />
+                </span>
+                <span className="p1-node-main">
+                  <span className="p1-nm">v1.0手套预览</span>
+                  <span className="p1-sub">单指伸展示范（食指至小指各 2 次）</span>
+                </span>
+                <span className="p1-state is-now">
+                  去体验 <ChevronRight size={13} />
+                </span>
+              </button>
+            </div>
+          ) : (
+            <div className="p1-path">
+              {planState.tasks.map((task, idx) => {
+                const isNext = planState.nextTask?.id === task.id;
+                const state = task.completed
+                  ? "done"
+                  : isNext
+                    ? "now"
+                    : "todo";
+                const icon =
+                  task.kind === "extension" ? (
+                    <Hand size={22} />
+                  ) : task.kind === "pinch" ? (
+                    <PinchGlyph />
+                  ) : (
+                    <AppleGlyph />
+                  );
+                return (
+                  <LevelRow
+                    key={task.id}
+                    no={idx + 1}
+                    title={task.title}
+                    sub={`${task.cue} · 预计 ${task.estMinutes} 分钟`}
+                    state={state}
+                    icon={icon}
+                    badge={task.completed ? task.targetReps : undefined}
+                    onClick={() =>
+                      task.kind === "orchard"
+                        ? onStartGame()
+                        : onStartTraining(task.kind)
+                    }
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="p1-col-r">
@@ -731,25 +775,6 @@ export function HomePage({
             }}
           >
             开发者实验室
-          </button>
-        </div>
-      </BottomSheet>
-
-      <BottomSheet open={gloveOpen} title="手套未连接" onClose={() => setGloveOpen(false)}>
-        <p className="sheet-lead">当前未连接 BLE 手套</p>
-        <div className="sheet-actions">
-          <button type="button" className="sheet-btn" onClick={() => setGloveOpen(false)}>
-            知道了
-          </button>
-          <button
-            type="button"
-            className="sheet-btn is-primary"
-            onClick={() => {
-              setGloveOpen(false);
-              onPreviewMock();
-            }}
-          >
-            预览仿真测试源
           </button>
         </div>
       </BottomSheet>

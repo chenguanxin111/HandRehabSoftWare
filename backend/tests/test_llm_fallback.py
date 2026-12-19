@@ -181,3 +181,86 @@ def test_both_endpoints_fail_returns_none() -> None:
 
     client._build_client = fake_build  # type: ignore[method-assign]
     assert asyncio.run(client.chat_text([{"role": "user", "content": "hi"}])) is None
+
+
+def test_primary_longcat_26_disables_thinking_and_strips_fenced_json() -> None:
+    cfg = Settings(
+        llm_mode="openai_compat",
+        llm_provider="LongCat",
+        llm_base_url="https://api.longcat.chat/openai/v1",
+        llm_model="LongCat-2.6-Flash-Preview",
+        llm_api_key="sk-longcat-test-key",
+        llm_enable_thinking=False,
+        llm_fallback_provider="deepseek",
+        llm_fallback_base_url="https://api.deepseek.com/v1",
+        llm_fallback_model="deepseek-flash",
+        llm_fallback_api_key="sk-ds-test-key",
+    )
+    assert cfg.llm_configured is True
+    assert cfg.effective_primary_llm_api_key == "sk-longcat-test-key"
+
+    calls: list[tuple[str, dict]] = []
+    client = OpenAICompatLLMClient(cfg)
+
+    def fake_build(ep, *, min_timeout: float = 0.0):
+        async def create(**kwargs):
+            calls.append((ep.provider, kwargs))
+            return _make_completion('```json\n{"status": "ok", "model": "longcat"}\n```')
+
+        return SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create)),
+            close=AsyncMock(),
+        )
+
+    client._build_client = fake_build  # type: ignore[method-assign]
+    data = asyncio.run(client.chat_json([{"role": "user", "content": "json"}]))
+
+    assert data == {"status": "ok", "model": "longcat"}
+    assert len(calls) == 1
+    assert calls[0][0] == "LongCat"
+    assert calls[0][1]["model"] == "LongCat-2.6-Flash-Preview"
+    assert calls[0][1]["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert client.provider_name == "LongCat"
+    assert client.model_name == "LongCat-2.6-Flash-Preview"
+
+
+def test_longcat_failure_falls_back_to_deepseek_flash() -> None:
+    cfg = Settings(
+        llm_mode="openai_compat",
+        llm_provider="longcat",
+        llm_base_url="https://api.longcat.chat/openai/v1",
+        llm_model="LongCat-2.6-Flash-Preview",
+        llm_api_key="sk-longcat-test-key",
+        llm_enable_thinking=False,
+        llm_fallback_provider="deepseek",
+        llm_fallback_base_url="https://api.deepseek.com/v1",
+        llm_fallback_model="deepseek-flash",
+        llm_fallback_api_key="sk-ds-test-key",
+    )
+    calls: list[tuple[str, dict]] = []
+    client = OpenAICompatLLMClient(cfg)
+
+    def fake_build(ep, *, min_timeout: float = 0.0):
+        async def create(**kwargs):
+            calls.append((ep.provider, kwargs))
+            if ep.provider == "longcat":
+                raise _status_err(APIStatusError, 503)
+            return _make_completion("请放松手腕，慢握慢张。")
+
+        return SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create)),
+            close=AsyncMock(),
+        )
+
+    client._build_client = fake_build  # type: ignore[method-assign]
+    reply = asyncio.run(client.chat_text([{"role": "user", "content": "你好"}]))
+
+    assert reply == "请放松手腕，慢握慢张。"
+    assert len(calls) == 2
+    assert calls[0][0] == "longcat"
+    assert calls[0][1]["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert calls[1][0] == "deepseek"
+    assert calls[1][1]["model"] == "deepseek-flash"
+    assert calls[1][1]["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert client.provider_name == "deepseek"
+    assert client.model_name == "deepseek-flash"

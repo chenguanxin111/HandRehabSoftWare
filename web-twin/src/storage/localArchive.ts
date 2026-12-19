@@ -70,7 +70,7 @@ export function downsampleFramesForReplay(
 
 // ---------- LocalStorage：报告列表与处方（按登录用户分仓隔离） ----------
 
-export function loadSessionRecords(): LocalSessionRecord[] {
+function readStoredRecords(): LocalSessionRecord[] {
   try {
     const raw = window.localStorage.getItem(scopedStorageKey(REPORTS_KEY));
     if (!raw) return [];
@@ -85,11 +85,19 @@ export function loadSessionRecords(): LocalSessionRecord[] {
   }
 }
 
+const isSimulation = (record: LocalSessionRecord) =>
+  record.assessment?.dataHonesty?.sourcesUsed?.includes("mock_glove") === true;
+
+export function loadSessionRecords(): LocalSessionRecord[] {
+  return readStoredRecords().filter(item => !isSimulation(item));
+}
+
 function writeSessionRecords(records: LocalSessionRecord[]): void {
   try {
+    const archived = readStoredRecords().filter(isSimulation);
     window.localStorage.setItem(
       scopedStorageKey(REPORTS_KEY),
-      JSON.stringify(records.slice(0, MAX_LOCAL_REPORTS))
+      JSON.stringify([...records.filter(r => !isSimulation(r)).slice(0, MAX_LOCAL_REPORTS), ...archived])
     );
   } catch {
     // 存储空间不足或被禁用时静默降级

@@ -1,0 +1,81 @@
+{
+  "synthetic": true,
+  "plan": {
+    "schemaVersion": 2,
+    "planId": "example",
+    "version": 1,
+    "handedness": "right",
+    "status": "confirmed",
+    "validUntil": 1900000000000,
+    "evidenceRefs": [
+      "cal1"
+    ],
+    "tasks": [
+      {
+        "taskId": "finger1",
+        "action": "single_finger",
+        "finger": 1,
+        "allowedViews": [
+          "guided",
+          "table_tennis"
+        ],
+        "allowedSources": [
+          "vision_rear",
+          "vision_front"
+        ],
+        "calibrationId": "cal1",
+        "ruleVersion": 1,
+        "targets": {
+          "flexDeg": 48,
+          "returnDeg": 25
+        },
+        "sets": 1,
+        "repsPerSet": 5,
+        "holdMs": 400,
+        "restMs": 0,
+        "durationSec": 180
+      }
+    ]
+  },
+  "result": {
+    "sessionId": "demo-r1",
+    "taskId": "finger1",
+    "version": 1,
+    "source": "vision_rear",
+    "quality": {
+      "usableFrames": 160
+    },
+    "completedReps": 5,
+    "rejectedReasons": [],
+    "activeMs": 90000,
+    "stopReason": "completed",
+    "feedback": {
+      "fatigue": null,
+      "wantsAgain": true
+    },
+    "syncStatus": "pending"
+  },
+  "reject": [
+    {
+      "finger": 0,
+      "reason": "unsupported_finger"
+    },
+    {
+      "source": "mock_glove",
+      "reason": "simulation"
+    }
+  ],
+  "command": {
+    "type": "ui_command",
+    "commandId": "c1",
+    "sessionId": "demo-r1",
+    "revision": 1,
+    "action": "pause"
+  },
+  "ack": {
+    "type": "command_ack",
+    "commandId": "c1",
+    "status": "applied",
+    "resultingPhase": "paused"
+  }
+}

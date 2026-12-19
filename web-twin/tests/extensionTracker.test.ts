@@ -4,6 +4,7 @@ import type { Angles15, HandStateFrame } from "../src/types/protocol";
 import {
   ASSESSMENT_EXTENSION_CONFIG,
   ExtensionTracker,
+  resolveExtensionConfig,
 } from "../src/training/extensionTracker";
 import { handFlexion } from "../src/training/fingerMetrics";
 
@@ -193,4 +194,25 @@ describe("ExtensionTracker", () => {
     expect(tracker.fingerPeaks).toEqual([0, 0, 0, 0, 0]);
     expect(handFlexion(makeFrame(60, 0).angles15)).toBe(60);
   });
+});
+
+it("uses the adopted threshold and discards a half cycle on pause", () => {
+  const trial = (targetFlexionDeg: number) => {
+    const config = resolveExtensionConfig(false, {
+      userConfirmed: true, targetFlexionDeg, holdMs: 600,
+      planSummary: { title: "test", gamesIncluded: [], cycles: 2, durationMin: 5, intensityLabel: "常规" }
+    });
+    expect(config.targetSets).toBe(2);
+    const tracker = new ExtensionTracker(config);
+    let time = 0;
+    const hold = (flex: number) => {
+      for (let i = 0; i < 30; i++) tracker.push(makeFrame(flex, time += FRAME_MS));
+    };
+    hold(10); hold(58); tracker.interrupt(); hold(10);
+    expect(tracker.totalReps).toBe(0);
+    hold(58); hold(10);
+    return tracker.totalReps;
+  };
+  expect(trial(48)).toBe(1);
+  expect(trial(68)).toBe(0);
 });

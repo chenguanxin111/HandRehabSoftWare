@@ -26,6 +26,9 @@ export type NativeTtsState = "start" | "done" | "error";
 
 /** `window.AndroidHost`（§5.2）。方法名与协议保持一致，未实现的宿主能力保持可选。 */
 export interface AndroidHostApi {
+  startRealtimeVoice?: (url: string, token: string, clientId: string) => string;
+  sendRealtimeEvent?: (clientId: string, data: string) => void;
+  stopRealtimeVoice?: (clientId: string) => void;
   setCaptureActive?: (active: boolean) => void;
   setCameraPreviewVisible?: (visible: boolean) => void;
   setCameraPreviewRect?: (left: number, top: number, width: number, height: number) => void;

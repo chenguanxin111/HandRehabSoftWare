@@ -24,7 +24,7 @@ import {
   type FourFinger,
 } from "./fingerMetrics";
 import {
-  ASSESSMENT_EXTENSION_CONFIG,
+  type ExtensionConfig,
   GUIDED_EXTENSION_CONFIG,
   ExtensionTracker,
   type ExtensionPhase,
@@ -152,7 +152,7 @@ export function useTwinTraining(
   mode: TwinMode,
   focusFinger: number | null,
   baseline: HandBaseline | null,
-  options: { assessment: boolean; expectedHand?: TrainingHand }
+  options: { assessment: boolean; expectedHand?: TrainingHand; paused: boolean; config: ExtensionConfig }
 ): {
   snapshot: TrainingSnapshot;
   feedback: TrainingFeedback | null;
@@ -161,9 +161,8 @@ export function useTwinTraining(
 } {
   const assessment = options.assessment;
   const expectedHand = options.expectedHand;
-  const activeExtConfig = assessment
-    ? ASSESSMENT_EXTENSION_CONFIG
-    : GUIDED_EXTENSION_CONFIG;
+  const activeExtConfig = options.config;
+  const paused = options.paused;
   const extensionRef = useRef(new ExtensionTracker(activeExtConfig));
   // 实机对指练习：单指满 3 次后停留 3.2 秒让换指语音播完，再切换下一指并再给 1.2 秒准备宽限期
   const pinchRef = useRef(
@@ -193,9 +192,7 @@ export function useTwinTraining(
   }, []);
 
   const reset = useCallback(() => {
-    const cfg = assessment
-      ? ASSESSMENT_EXTENSION_CONFIG
-      : GUIDED_EXTENSION_CONFIG;
+    const cfg = activeExtConfig;
     extensionRef.current = new ExtensionTracker(cfg);
     pinchRef.current.reset();
     synergyRef.current.reset();
@@ -213,7 +210,7 @@ export function useTwinTraining(
       repsPerSet: cfg.repsPerSet,
       targetSets: cfg.targetSets,
     });
-  }, [mode, assessment]);
+  }, [mode, activeExtConfig]);
 
   // 模式或目标手别切换即开始新一轮动作统计
   useEffect(() => {
@@ -221,9 +218,24 @@ export function useTwinTraining(
   }, [reset, expectedHand]);
 
   useEffect(() => {
+    if (paused) {
+      extensionRef.current.interrupt();
+      pinchRef.current.interrupt();
+      setFeedback(null);
+      dirtyRef.current = false;
+      return;
+    }
+    let previousTs = 0;
     const unsubscribe = source.subscribe((frame) => {
+      if (previousTs && frame.ts - previousTs > 500) {
+        extensionRef.current.interrupt();
+        pinchRef.current.interrupt();
+      }
+      previousTs = frame.ts;
       latestFrameRef.current = frame;
       if (!isFrameTrackable(frame)) {
+        extensionRef.current.interrupt();
+        pinchRef.current.interrupt();
         wrongHandStreakRef.current = 0;
         wrongHandRef.current = false;
         dirtyRef.current = true;
@@ -237,12 +249,15 @@ export function useTwinTraining(
         (frame.handedness === "left" || frame.handedness === "right") &&
         frame.handedness !== expectedHand;
       if (mismatch) {
+        extensionRef.current.interrupt();
+        pinchRef.current.interrupt();
         wrongHandStreakRef.current += 1;
         if (wrongHandStreakRef.current >= WRONG_HAND_DEBOUNCE_FRAMES) {
           wrongHandRef.current = true;
           dirtyRef.current = true;
           return;
         }
+        return;
       } else {
         wrongHandStreakRef.current = 0;
         wrongHandRef.current = false;
@@ -279,7 +294,7 @@ export function useTwinTraining(
       dirtyRef.current = true;
     });
     return unsubscribe;
-  }, [source, mode, expectedHand, emitFeedback]);
+  }, [source, mode, expectedHand, emitFeedback, paused]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -314,12 +329,8 @@ export function useTwinTraining(
         reps: extension.reps,
         sets: extension.sets,
         totalReps: extension.totalReps,
-        repsPerSet: assessment
-          ? ASSESSMENT_EXTENSION_CONFIG.repsPerSet
-          : GUIDED_EXTENSION_CONFIG.repsPerSet,
-        targetSets: assessment
-          ? ASSESSMENT_EXTENSION_CONFIG.targetSets
-          : GUIDED_EXTENSION_CONFIG.targetSets,
+        repsPerSet: activeExtConfig.repsPerSet,
+        targetSets: activeExtConfig.targetSets,
         progress: mode === "extension" ? extension.progress : pinch.targetProgress,
         done: mode === "extension" ? extension.isDone : pinch.rounds >= 1,
         pinchTarget: pinch.targetFinger,
@@ -336,11 +347,7 @@ export function useTwinTraining(
           ? null
           : mode === "pinch"
             ? Math.round(fingerMeanAngle(frame.angles15, pinch.targetFinger))
-            : Math.round(
-                focusFinger === null
-                  ? handFlexion(frame.angles15)
-                  : fingerMeanAngle(frame.angles15, focusFinger)
-              ),
+            : Math.round(handFlexion(frame.angles15)),
         synergy: tracked ? synergyRef.current.value : null,
         smoothness: tracked ? smoothnessRef.current.score : null,
         fingerStatus: [...fingerStatus] as unknown as FingerStatusTuple,
@@ -354,7 +361,7 @@ export function useTwinTraining(
       });
     }, UI_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [mode, focusFinger, baseline, assessment]);
+  }, [mode, focusFinger, baseline, assessment, activeExtConfig]);
 
   return { snapshot, feedback, fingerPeaks: extensionRef.current.fingerPeaks, reset };
 }

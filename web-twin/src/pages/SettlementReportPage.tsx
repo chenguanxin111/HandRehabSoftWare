@@ -1,3 +1,5 @@
+import { SessionSummary } from "../features/experience/report/SessionSummary";
+import { ProgressTrend } from "../features/experience/report/ProgressTrend";
 /**
  * P04 训练结算报告（对齐 AI绕指柔_P04_训练结算报告.svg，浅色医疗卡片风格）：
  * 顶卡大号综合分 + 五维生物力学雷达图 + 3 条精简建议 + 紧凑主观疲劳点选 +
@@ -12,14 +14,11 @@ import {
   ChevronLeft,
   Info,
   RotateCcw,
-  Sparkles,
-  TrendingUp,
 } from "lucide-react";
 
 import { playCoachClip, stopSpeaking } from "../adapters/voiceBridge";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
 import {
-  buildEncouragementLine,
   buildShortRecommendations,
 } from "../evaluator/fiveDimEvaluator";
 import { syncSingleRecordInBackground } from "../storage/cloudSync";
@@ -89,7 +88,9 @@ export function SettlementReportPage({
 
   // 刚完成一个训练环节进入结算页时，按所处环节播报对应预制百炼暖声引导（避免最后一步还说“下一组”）
   useEffect(() => {
-    if (!pending || !baseAssessment) return;
+    if (!pending || !baseAssessment || !pending.frames.length || pending.completedReps < pending.targetReps ||
+      pending.frames.some(f => f.source === "mock_glove") || !baseAssessment.dataHonesty.sourcesUsed.length ||
+      baseAssessment.dataHonesty.sourcesUsed.includes("mock_glove")) return;
     let clipId: string;
     let fallbackText: string;
     if (
@@ -116,18 +117,6 @@ export function SettlementReportPage({
       stopSpeaking();
     };
   }, [pending, baseAssessment]);
-
-  // 计算较上次同侧手训练记录的分数变化
-  const previousRecord = useMemo(() => {
-    if (!baseAssessment) return null;
-    return (
-      existingRecords.find(
-        (r) =>
-          r.sessionId !== baseAssessment.sessionId &&
-          r.handedness === sessionHand
-      ) ?? null
-    );
-  }, [existingRecords, baseAssessment, sessionHand]);
 
   if (!baseAssessment) {
     return (
@@ -167,22 +156,42 @@ export function SettlementReportPage({
     },
   };
 
-  const overallInt = Math.round(enrichedAssessment.overall);
-  const deltaFromLast = previousRecord
-    ? Math.round(enrichedAssessment.overall - previousRecord.assessment.overall)
-    : null;
-  const encouragement = buildEncouragementLine(enrichedAssessment, deltaFromLast);
   const recommendations = buildShortRecommendations(enrichedAssessment);
   const focusLabel =
     enrichedAssessment.weakestFinger >= 0
       ? `重点：${FINGER_NAMES_ZH[enrichedAssessment.weakestFinger]}`
-      : "五指状态良好";
-  const isMock = enrichedAssessment.dataHonesty.sourcesUsed.every(
-    (s) => s === "mock_glove"
-  );
+      : "仅为本次画面估计";
+  const isMock = enrichedAssessment.dataHonesty.sourcesUsed.includes("mock_glove") ||
+    Boolean(pending?.frames.some(frame => frame.source === "mock_glove"));
+  if (isMock || (pending && !pending.frames.length) || !enrichedAssessment.dataHonesty.sourcesUsed.length) {
+    return <div className="p4"><section className="p4-empty">
+      <h2>{isMock ? "动作预览已结束" : "没有可用的运动记录"}</h2>
+      <p>{isMock ? "仿真数据不计入评估、档案或个人训练进度。" : "请重新取景后再试，本次不生成评分。"}</p>
+      <button type="button" className="p1-btn p1-btn-primary"
+        onClick={() => { setPendingSettlement(null); onBack(); }}>返回首页</button>
+    </section></div>;
+  }
 
+  const session = pending ?? fallbackRecord!;
+  const { completedReps, targetReps } = session;
+  const sources = enrichedAssessment.dataHonesty.sourcesUsed;
+  const sourceLabel = sources.map(v => v === "vision_front" ? "前置摄像头" :
+    v === "vision_rear" ? "后置摄像头" : "来源未核实").join("、");
+  const taskLabel = TASK_MODE_LABELS_ZH[enrichedAssessment.mode] ?? "手部训练";
+  const comparable = existingRecords.filter(r =>
+    r.sessionId !== enrichedAssessment.sessionId && r.handedness === sessionHand &&
+    r.mode === enrichedAssessment.mode && r.targetReps === targetReps &&
+    r.createdAt < session.createdAt && r.assessment.dataHonesty.sourcesUsed.length === 1 &&
+    sources.length === 1 && sources[0] === r.assessment.dataHonesty.sourcesUsed[0] &&
+    (sources[0] === "vision_front" || sources[0] === "vision_rear")
+  ).slice(0, 6).reverse();
+  const trend = [...comparable, session].map(r => ({
+    id: r.assessment.sessionId, dateLabel: new Date(r.createdAt).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" }),
+    value: r.completedReps,
+  }));
+  const sameHandHistory = existingRecords.some(r => r.handedness === sessionHand && r.sessionId !== enrichedAssessment.sessionId);
   const persistIfNeeded = async () => {
-    if (saving) return;
+    if (saving || !pending) return;
     setSaving(true);
     try {
       const frames = pending?.frames ?? [];
@@ -225,6 +234,7 @@ export function SettlementReportPage({
   };
 
   const handleSaveAndContinue = async () => {
+    if (fatigue >= 4) return;
     await persistIfNeeded();
     if (onSaveAndContinue) {
       onSaveAndContinue(nextStepInfo.step, sessionHand);
@@ -261,33 +271,23 @@ export function SettlementReportPage({
       </header>
 
       <div className="p4-scroll">
-        {/* 顶卡：大号综合分 + 较上次对比 + 正向鼓励 */}
-        <section className="p4-hero" aria-label="综合评分">
-          <div className="p4-hero-top">
-            <span className="p4-mode-tag">
-              {handLabelZh(sessionHand)} ·{" "}
-              {TASK_MODE_LABELS_ZH[enrichedAssessment.mode] ?? "手部训练"}
-            </span>
-            {deltaFromLast !== null && (
-              <span
-                className={`p4-delta ${deltaFromLast >= 0 ? "is-up" : "is-down"}`}
-              >
-                <TrendingUp size={13} />
-                {deltaFromLast >= 0
-                  ? `较上次 +${deltaFromLast} 分`
-                  : `较上次 ${deltaFromLast} 分`}
-              </span>
-            )}
-          </div>
-          <div className="p4-score-row">
-            <strong className="p4-score">{overallInt}</strong>
-            <span className="p4-score-max">/ 100</span>
-          </div>
-          <p className="p4-encourage">
-            <Sparkles size={15} />
-            {encouragement}
-          </p>
-        </section>
+        <SessionSummary data={{
+          sessionId: enrichedAssessment.sessionId, revision: 1, kind: completedReps ? "valid" : "insufficient",
+          hand: sessionHand, finger: null, taskLabel, sourceLabel, completedReps, targetReps,
+          activeDurationMs: enrichedAssessment.durationSec * 1000,
+          stopReason: completedReps >= targetReps ? "已达到本轮目标" : "本轮目标未完成",
+          qualityNote: "记录仅反映画面中的任务表现，不能用于判断恢复程度。",
+          uncountedReasons: [], syncStatusLabel: pending ? "待保存" :
+            enrichedAssessment.syncStatus === "synced" ? "已同步" : "本机记录",
+        }} canSubmitFeedback={false} onIntent={() => undefined} />
+        <ProgressTrend data={{
+          comparability: comparable.length ? "comparable" : sameHandHistory ? "incomparable" : "insufficient",
+          metricLabel: "完成次数", unit: "次", sourceLabel,
+          scopeLabel: handLabelZh(sessionHand) + " · " + taskLabel + " · 目标 " + targetReps + " 次",
+          reasonText: comparable.length ? "仅比较相同手别、任务、目标次数和镜头的完成量。角度和保持时间可能不同。" :
+            "尚无同侧、同任务、同目标次数且镜头一致的历史记录。",
+          points: comparable.length ? trend : [],
+        }} />
 
         {/* 五维雷达图卡 */}
         <section className="p4-card" aria-label="五维生物力学评估">
@@ -313,10 +313,7 @@ export function SettlementReportPage({
             >
               {focusLabel}
             </span>
-            <span className="p4-clin-chip">
-              Brunnstrom {enrichedAssessment.clinicalRef.brunnstromStage} · FMA{" "}
-              {enrichedAssessment.clinicalRef.fmaUeEstimate}/66
-            </span>
+
           </div>
         </section>
 
@@ -394,7 +391,7 @@ export function SettlementReportPage({
           ) : (
             <ArrowRight size={18} />
           )}
-          {nextStepInfo.label}
+          {fatigue >= 4 ? "请先休息" : nextStepInfo.label}
         </button>
       </div>
 
@@ -419,8 +416,8 @@ export function SettlementReportPage({
                   : "已全通道接入",
             },
             {
-              label: "量表参考",
-              value: `Brunnstrom ${enrichedAssessment.clinicalRef.brunnstromStage} · FMA-UE ${enrichedAssessment.clinicalRef.fmaUeEstimate}/${enrichedAssessment.clinicalRef.fmaUeMax}（启发式映射）`,
+              label: "评估范围",
+              value: "仅描述可见动作，不能推断临床量表分数",
             },
             {
               label: "同步状态",
@@ -430,7 +427,7 @@ export function SettlementReportPage({
         />
         <p className="sheet-note">
           {enrichedAssessment.dataHonesty.note}
-          五维分值由端侧生物力学公式（ASSH TAM / 无量纲急动度 / 协同分离度）确定性计算，临床量表映射为运动学启发式参考，不构成医疗诊断。
+          仅供观察本次动作，不能替代临床评估。
         </p>
       </BottomSheet>
     </div>

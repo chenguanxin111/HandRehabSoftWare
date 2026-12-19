@@ -1,0 +1,310 @@
+/**
+ * Dev-only synthetic scenarios for G72 `TodayPlan` and `PlanReview` (T06–T09).
+ * Never imported by production.
+ */
+
+import type {
+  PlanReviewData,
+  TodayPlanData,
+} from "../../features/experience";
+
+export interface G72Scenario {
+  key:
+    | "uncalibrated"
+    | "adopted"
+    | "candidateDiff"
+    | "pendingSync"
+    | "conflict"
+    | "declined"
+    | "revoked";
+  label: string;
+  plan: TodayPlanData;
+  review: PlanReviewData | null;
+}
+
+const BASE_FIELDS = [
+  {
+    key: "deg",
+    label: "目标屈曲角",
+    currentValue: "≥ 50°",
+    candidateValue: "≥ 48°",
+    changed: true,
+  },
+  {
+    key: "hold",
+    label: "保持时长",
+    currentValue: "1.5 秒",
+    candidateValue: "1.0 秒",
+    changed: true,
+  },
+  {
+    key: "duration",
+    label: "预计时长",
+    currentValue: "约 10 分钟",
+    candidateValue: "约 5 分钟",
+    changed: true,
+  },
+  {
+    key: "cycles",
+    label: "训练组数",
+    currentValue: "3 组",
+    candidateValue: "2 组",
+    changed: true,
+  },
+  {
+    key: "focus",
+    label: "重点手指",
+    currentValue: "右手食指",
+    candidateValue: "右手食指",
+    changed: false,
+  },
+] as const;
+
+export const G72_SCENARIOS: readonly G72Scenario[] = [
+  {
+    key: "uncalibrated",
+    label: "未校准",
+    plan: {
+      sessionId: null,
+      revision: 0,
+      hand: "right",
+      finger: 1,
+      status: "uncalibrated",
+      sourceLabel: "尚未建立有效校准",
+      planTitle: "待建立基础记录",
+      preferredMinutes: null,
+      totalEstMinutes: null,
+      remainingEstMinutes: null,
+      note: null,
+      tasks: [],
+    },
+    review: null,
+  },
+  {
+    key: "adopted",
+    label: "已采纳",
+    plan: {
+      sessionId: "demo-g72-adopted",
+      revision: 2,
+      hand: "right",
+      finger: 1,
+      status: "adopted",
+      sourceLabel: "已采纳 · 云端智能体方案 v2",
+      planTitle: "轻柔跟练（按 5 分钟偏好）",
+      preferredMinutes: 5,
+      totalEstMinutes: 5,
+      remainingEstMinutes: 2,
+      note: "已完成 1 项，剩余按当前锁定目标执行。",
+      tasks: [
+        {
+          taskId: "t-ext",
+          title: "五指舒缓伸展",
+          view: "guided",
+          targetReps: 6,
+          completedReps: 6,
+          estMinutes: 3,
+          goalLabel: "≥48° · 保持 1.0s",
+        },
+        {
+          taskId: "t-pinch",
+          title: "拇指对指练习",
+          view: "guided",
+          targetReps: 6,
+          completedReps: 0,
+          estMinutes: 2,
+          goalLabel: "指腹轻触",
+        },
+      ],
+    },
+    review: null,
+  },
+  {
+    key: "candidateDiff",
+    label: "候选差异",
+    plan: {
+      sessionId: "demo-g72-cand",
+      revision: 2,
+      hand: "right",
+      finger: 1,
+      status: "candidate_diff",
+      sourceLabel: "当前生效 v2 · 有新建议 v3",
+      planTitle: "日常基础跟练",
+      preferredMinutes: 5,
+      totalEstMinutes: 10,
+      remainingEstMinutes: 10,
+      note: "以下为已生效方案；下方新候选需你确认后才会切换。",
+      tasks: [
+        {
+          taskId: "t-ext",
+          title: "五指舒缓伸展",
+          view: "guided",
+          targetReps: 9,
+          completedReps: 0,
+          estMinutes: 5,
+          goalLabel: "≥50° · 保持 1.5s",
+        },
+        {
+          taskId: "t-tt",
+          title: "慢速回球（可选）",
+          view: "table_tennis",
+          targetReps: 6,
+          completedReps: 0,
+          estMinutes: 5,
+          goalLabel: "同一动作计次",
+        },
+      ],
+    },
+    review: {
+      planId: "plan-demo-v3",
+      currentVersion: 2,
+      candidateVersion: 3,
+      hand: "right",
+      status: "candidate_diff",
+      sourceLabel: "云端智能体候选",
+      preferredMinutes: 5,
+      reasonText: "根据你最近反馈「时间只有 5 分钟」，建议缩短预计时长并轻柔起步。",
+      fields: BASE_FIELDS,
+      evidenceLabel: "右手最近一次有效训练记录与时间偏好",
+    },
+  },
+  {
+    key: "pendingSync",
+    label: "待同步",
+    plan: {
+      sessionId: "demo-g72-sync",
+      revision: 3,
+      hand: "right",
+      finger: 1,
+      status: "pending_sync",
+      sourceLabel: "本机已记录 · 待联网同步",
+      planTitle: "轻柔 5 分钟方案",
+      preferredMinutes: 5,
+      totalEstMinutes: 5,
+      remainingEstMinutes: 5,
+      note: "离线确认已暂存本机，恢复网络后自动幂等补传。",
+      tasks: [
+        {
+          taskId: "t-ext",
+          title: "五指舒缓伸展",
+          view: "guided",
+          targetReps: 6,
+          completedReps: 0,
+          estMinutes: 3,
+          goalLabel: "≥48° · 保持 1.0s",
+        },
+      ],
+    },
+    review: {
+      planId: "plan-demo-v3",
+      currentVersion: 2,
+      candidateVersion: 3,
+      hand: "right",
+      status: "pending_sync",
+      sourceLabel: "本机离线暂存",
+      preferredMinutes: 5,
+      reasonText: "你已确认本机暂存，联网后将校验版本并同步。",
+      fields: BASE_FIELDS,
+      evidenceLabel: "离线事件 ID 已登记",
+    },
+  },
+  {
+    key: "conflict",
+    label: "版本冲突",
+    plan: {
+      sessionId: null,
+      revision: 3,
+      hand: "right",
+      finger: 1,
+      status: "conflict",
+      sourceLabel: "云端存在更新版本",
+      planTitle: "待核对版本差异",
+      preferredMinutes: 5,
+      totalEstMinutes: null,
+      remainingEstMinutes: null,
+      note: "在核对新旧差异前暂不可启动训练。",
+      tasks: [],
+    },
+    review: {
+      planId: "plan-demo-v4",
+      currentVersion: 2,
+      candidateVersion: 4,
+      hand: "right",
+      status: "conflict",
+      sourceLabel: "版本冲突提示",
+      preferredMinutes: 5,
+      reasonText: "检测到另一端已生成更新候选 v4，请核对后再决定是否采纳。",
+      fields: BASE_FIELDS,
+      evidenceLabel: "服务端版本号 v4 > 本机 v2",
+    },
+  },
+  {
+    key: "declined",
+    label: "已拒绝",
+    plan: {
+      sessionId: "demo-g72-keep",
+      revision: 2,
+      hand: "right",
+      finger: 1,
+      status: "declined",
+      sourceLabel: "保留当前生效 v2",
+      planTitle: "原有跟练方案",
+      preferredMinutes: 5,
+      totalEstMinutes: 5,
+      remainingEstMinutes: 5,
+      note: "已暂不采纳新候选，不会自动改变当前任务。",
+      tasks: [
+        {
+          taskId: "t-ext",
+          title: "五指舒缓伸展",
+          view: "guided",
+          targetReps: 6,
+          completedReps: 0,
+          estMinutes: 5,
+          goalLabel: "≥50° · 保持 1.5s",
+        },
+      ],
+    },
+    review: {
+      planId: "plan-demo-v3",
+      currentVersion: 2,
+      candidateVersion: 3,
+      hand: "right",
+      status: "declined",
+      sourceLabel: "候选已暂不采纳",
+      preferredMinutes: 5,
+      reasonText: "你选择了保持原方案，此候选仅保留只读记录。",
+      fields: BASE_FIELDS,
+      evidenceLabel: null,
+    },
+  },
+  {
+    key: "revoked",
+    label: "已撤回",
+    plan: {
+      sessionId: null,
+      revision: 5,
+      hand: "right",
+      finger: 1,
+      status: "revoked",
+      sourceLabel: "计划已撤回",
+      planTitle: "不可执行的历史建议",
+      preferredMinutes: null,
+      totalEstMinutes: null,
+      remainingEstMinutes: null,
+      note: "该建议已撤回，请返回重新核对最新状态后再决定是否练习。",
+      tasks: [],
+    },
+    review: {
+      planId: "plan-demo-revoked",
+      currentVersion: 2,
+      candidateVersion: 5,
+      hand: "right",
+      status: "revoked",
+      sourceLabel: "撤回只读记录",
+      preferredMinutes: null,
+      reasonText: "该版本已被撤回，不可再采纳或启动。",
+      fields: BASE_FIELDS,
+      evidenceLabel: null,
+    },
+  },
+];

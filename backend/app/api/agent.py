@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile
 
+from app.agent.triage import CARE, has_observation, has_pain_or_spasm_signal, limits
 from app.agent.coach_service import coach_service
 from app.agent.prescription_engine import prescription_engine
 from app.agent.retriever import retriever
@@ -71,9 +72,11 @@ def _load_hand_context(
 ) -> tuple[list[float] | None, list[float], FiveDimAssessment | None]:
     """Read per-hand baseline ROM, recent overall scores, and latest assessment."""
     baseline = db.get_latest_baseline(user_id=user_id, handedness=handedness)
-    baseline_rom = baseline["fingerRom"] if baseline else None
+    baseline_rom = baseline["fingerRom"] if baseline and baseline["source"] in ("vision_front", "vision_rear") else None
 
     recent = db.list_sessions(user_id=user_id, handedness=handedness, limit=6)
+    recent = [row for row in recent if row["source"] in ("vision_front", "vision_rear")
+              and "mock_glove" not in ((row.get("assessment") or {}).get("dataHonesty") or {}).get("sourcesUsed", [])]
     recent_scores = [
         float(s["overallScore"])
         for s in recent
@@ -115,6 +118,15 @@ async def generate_prescription(
         else payload.model_copy(update={"latestAssessment": stored_assessment})
     )
 
+    finger, minutes = limits(payload.userNote)
+    if has_pain_or_spasm_signal(payload.userNote) or payload.fatigue >= 4 or CARE.search(payload.userNote):
+        raise HTTPException(409, "safety_review_required")
+    if finger is not None or "乒乓" in payload.userNote or (minutes is not None and minutes < 3):
+        raise HTTPException(409, "unsupported_request")
+    if enriched_req.latestAssessment and not has_observation(enriched_req.latestAssessment):
+        raise HTTPException(409, "calibration_required")
+    if not enriched_req.latestAssessment and not any(payload.fingerRom or baseline_rom or []):
+        raise HTTPException(409, "calibration_required")
     prescription = await prescription_engine.generate(
         enriched_req,
         baseline_rom=baseline_rom,

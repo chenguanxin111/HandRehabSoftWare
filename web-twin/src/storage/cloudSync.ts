@@ -106,7 +106,7 @@ export function compactFramesForCloud(
 }
 
 function cloudItemToLocalRecord(item: CloudSessionItem): LocalSessionRecord | null {
-  if (!item.assessment) return null;
+  if (!item.assessment || item.assessment.dataHonesty.sourcesUsed.includes("mock_glove")) return null;
   const mode = item.mode as TaskMode;
   return {
     sessionId: item.sessionId,
@@ -237,7 +237,7 @@ async function performFullSync(): Promise<FullSyncResult> {
     for (const hand of hands) {
       const localBase = loadBaseline(hand);
       const cloudBase = await fetchCloudBaseline(hand);
-      if (cloudBase && (!localBase || cloudBase.createdAt > localBase.capturedAt)) {
+      if (cloudBase && cloudBase.source !== "mock_glove" && (!localBase || cloudBase.createdAt > localBase.capturedAt)) {
         saveBaseline(
           buildBaseline(cloudBase.fingerRom, cloudBase.createdAt),
           hand

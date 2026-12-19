@@ -1,3 +1,4 @@
+import { hasDiscomfort, wantsPause } from "./triage";
 /**
  * P02 端侧三级本地语音路由层（零延迟、零网络依赖）：
  * - Level 0（最高优先级）：紧急安全拦截（疼痛/抽筋/麻木/头晕/停下）→ 立即暂停训练 + 安全安抚，跳过大模型；
@@ -39,9 +40,6 @@ export type VoiceRouteDecision =
       kind: "cloud_qa";
       cleanedText: string;
     };
-
-const EMERGENCY_RE =
-  /手痛|好痛|很痛|刺痛|关节痛|有点痛|好疼|很疼|有点疼|疼死了|抽筋|痉挛|发麻|麻木|红肿|肿痛|头晕|发晕|恶心|受不了|不舒服|停一下|停下来|别练了|先停/;
 
 const COMMAND_RULES: readonly {
   command: LocalVoiceCommand;
@@ -128,7 +126,7 @@ export function routeVoiceUtterance(rawText: string): VoiceRouteDecision {
   const cleaned = rawText.trim();
 
   // Level 0：紧急安全拦截（最高优先级，绝不等待大模型）
-  if (EMERGENCY_RE.test(cleaned)) {
+  if (hasDiscomfort(cleaned) || wantsPause(cleaned)) {
     return {
       level: 0,
       kind: "emergency",

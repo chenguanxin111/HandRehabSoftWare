@@ -102,6 +102,12 @@ export class PinchTracker {
     return Math.min(1, this.counts[this.targetFinger] / this.config.repsPerFinger);
   }
 
+  interrupt(): void {
+    this.touching = false;
+    this.wrongFingerCandidate = null;
+    this.lostSinceMs = null;
+  }
+
   reset(): void {
     this.targetIndex = 0;
     this.counts.fill(0);

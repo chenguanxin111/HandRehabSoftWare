@@ -1,0 +1,651 @@
+/* Scoped styles for G61 VoiceStatusBar & TrainingControls.
+ * All selectors are prefixed with `.exp-g61-`. Designed to keep the 3D/orchard
+ * canvas spacious while preserving >= 48px touch targets on narrow screens.
+ */
+
+.exp-g61-voice {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: rgba(11, 23, 46, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #f8fafc;
+  font-family: "Lexend", "Public Sans", "HarmonyOS Sans SC", "PingFang SC",
+    "Microsoft YaHei", system-ui, sans-serif;
+  backdrop-filter: blur(8px);
+}
+
+.exp-g61-voice *,
+.exp-g61-voice *::before,
+.exp-g61-voice *::after,
+.exp-g61-controls *,
+.exp-g61-controls *::before,
+.exp-g61-controls *::after {
+  box-sizing: border-box;
+}
+
+.exp-g61-voice.is-compact {
+  padding: 6px 8px;
+  gap: 5px;
+}
+
+.exp-g61-voice.tone-warning {
+  border-color: rgba(251, 191, 36, 0.55);
+}
+
+.exp-g61-voice.tone-success {
+  border-color: rgba(52, 211, 153, 0.5);
+}
+
+.exp-g61-voice-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.exp-g61-voice-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.exp-g61-voice-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgba(51, 65, 85, 0.72);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.exp-g61-voice-pill.tone-success {
+  background: rgba(16, 185, 129, 0.22);
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.exp-g61-voice-pill.tone-info {
+  background: rgba(14, 165, 233, 0.22);
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.exp-g61-voice-pill.tone-warning {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.6);
+}
+
+.exp-g61-engine-tag {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.exp-g61-voice-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.exp-g61-mic-btn,
+.exp-g61-details-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 11px;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.exp-g61-mic-btn.is-live {
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(52, 211, 153, 0.65);
+  color: #d1fae5;
+}
+
+.exp-g61-mic-btn.is-muted {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  color: #cbd5e1;
+}
+
+.exp-g61-mic-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.exp-g61-details-btn {
+  background: rgba(15, 31, 61, 0.85);
+  border: 1px solid rgba(96, 165, 250, 0.3);
+  color: #bae6fd;
+  padding: 0 9px;
+}
+
+.exp-g61-caption {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(15, 31, 61, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+
+.exp-g61-caption.is-user {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.4);
+}
+
+.exp-g61-caption-speaker {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  background: rgba(56, 189, 248, 0.22);
+  color: #bae6fd;
+}
+
+.exp-g61-caption.is-user .exp-g61-caption-speaker {
+  background: rgba(52, 211, 153, 0.25);
+  color: #d1fae5;
+}
+
+.exp-g61-caption-text {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #f8fafc;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.exp-g61-details-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.exp-g61-details-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #cbd5e1;
+}
+
+.exp-g61-awaiting {
+  color: #7dd3fc;
+  font-weight: 700;
+}
+
+.exp-g61-engine-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.exp-g61-engine-btn {
+  appearance: none;
+  min-height: 38px;
+  padding: 4px 6px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.exp-g61-engine-btn.is-active {
+  background: rgba(14, 165, 233, 0.28);
+  border-color: #38bdf8;
+  color: #f0f9ff;
+}
+
+.exp-g61-engine-btn:disabled:not(.is-active) {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.exp-g61-details-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: #fde68a;
+  line-height: 1.35;
+}
+
+.exp-g61-spin {
+  animation: exp-g61-rotate 1s linear infinite;
+}
+
+@keyframes exp-g61-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- Single-Row Voice Bar (TwinTrainingPage) ---------- */
+
+.exp-g61-voice.is-single-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 12px;
+  background: rgba(11, 23, 46, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+}
+
+.exp-g61-voice.is-single-row.tone-warning {
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
+.exp-g61-voice.is-single-row.tone-success {
+  border-color: rgba(52, 211, 153, 0.4);
+}
+
+.exp-g61-mic-toggle {
+  appearance: none;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.exp-g61-mic-toggle.is-muted {
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  color: #cbd5e1;
+}
+
+.exp-g61-mic-toggle.is-live {
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.58);
+  color: #a7f3d0;
+}
+
+.exp-g61-mic-toggle:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.exp-g61-inline-caption {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.exp-g61-inline-speaker {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  background: rgba(56, 189, 248, 0.2);
+  color: #bae6fd;
+}
+
+.exp-g61-inline-caption.is-user .exp-g61-inline-speaker {
+  background: rgba(52, 211, 153, 0.22);
+  color: #a7f3d0;
+}
+
+.exp-g61-inline-text {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: #cbd5e1;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.exp-g61-inline-caption.is-ai .exp-g61-inline-text,
+.exp-g61-inline-caption.is-user .exp-g61-inline-text {
+  color: #f1f5f9;
+  font-weight: 600;
+}
+
+/* ---------- Docked Training Controls ---------- */
+
+.exp-g61-controls {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 16px;
+  background: rgba(11, 23, 46, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #f8fafc;
+  font-family: "Lexend", "Public Sans", "HarmonyOS Sans SC", "PingFang SC",
+    "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.exp-g61-controls.is-compact {
+  padding: 6px 8px;
+  gap: 5px;
+  border-radius: 13px;
+}
+
+.exp-g61-controls.is-compact .exp-g61-btn {
+  min-height: 40px;
+  padding: 6px 10px;
+  font-size: 13.5px;
+  border-radius: 10px;
+}
+
+/* ---------- Topbar Inline Controls (TwinTrainingPage) ---------- */
+
+.exp-g61-controls.is-topbar {
+  width: auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.exp-g61-controls.is-topbar.is-danger {
+  background: transparent;
+  border: none;
+}
+
+.exp-g61-topbar-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 31, 61, 0.82);
+  color: #e2e8f0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.exp-g61-topbar-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.exp-g61-topbar-btn.is-pause {
+  background: rgba(30, 50, 84, 0.82);
+  border-color: rgba(148, 163, 184, 0.34);
+  color: #e2e8f0;
+}
+
+.exp-g61-topbar-btn.is-resume {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.6);
+  color: #a7f3d0;
+}
+
+.exp-g61-topbar-btn.is-end {
+  background: rgba(37, 99, 235, 0.26);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #e0f2fe;
+}
+
+.exp-g61-topbar-btn.is-danger {
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
+  border-color: rgba(252, 165, 165, 0.72);
+  color: #fff1f2;
+}
+
+.exp-g61-safety-float {
+  position: fixed;
+  top: 54px;
+  left: 12px;
+  right: 12px;
+  z-index: 30;
+  max-width: 420px;
+  margin: 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(127, 29, 29, 0.94);
+  border: 1px solid rgba(248, 113, 113, 0.68);
+  color: #fee2e2;
+  font-size: 13px;
+  font-weight: 700;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.exp-g61-confirm.is-floating {
+  position: fixed;
+  top: 54px;
+  left: 12px;
+  right: 12px;
+  z-index: 30;
+  max-width: 420px;
+  margin: 0 auto;
+  background: rgba(16, 32, 58, 0.96);
+  border: 1px solid rgba(96, 165, 250, 0.58);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+}
+
+.exp-g61-controls.is-danger {
+  background: rgba(45, 10, 16, 0.95);
+  border-color: rgba(248, 113, 113, 0.65);
+}
+
+.exp-g61-critical-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.exp-g61-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 50px;
+  padding: 8px 12px;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+.exp-g61-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.exp-g61-btn.is-pause {
+  background: rgba(30, 50, 84, 0.85);
+  border-color: rgba(148, 163, 184, 0.38);
+  color: #e2e8f0;
+}
+
+.exp-g61-btn.is-pause.is-locked {
+  background: rgba(127, 29, 29, 0.55);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+
+.exp-g61-btn.is-end {
+  background: rgba(30, 41, 59, 0.92);
+  border-color: rgba(148, 163, 184, 0.48);
+  color: #f8fafc;
+}
+
+.exp-g61-btn.is-end.is-danger {
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
+  border-color: rgba(252, 165, 165, 0.72);
+  color: #fff1f2;
+}
+
+.exp-g61-sec-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.exp-g61-chip-btn {
+  appearance: none;
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(96, 165, 250, 0.34);
+  background: rgba(19, 39, 74, 0.8);
+  color: #e2e8f0;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.exp-g61-chip-btn.is-resume {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #d1fae5;
+}
+
+.exp-g61-chip-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.exp-g61-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(30, 58, 138, 0.35);
+  border: 1px solid rgba(96, 165, 250, 0.55);
+}
+
+.exp-g61-confirm-text {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #f0f9ff;
+  line-height: 1.4;
+}
+
+.exp-g61-confirm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 8px;
+}
+
+.exp-g61-btn.is-cancel {
+  min-height: 44px;
+  font-size: 13.5px;
+  background: rgba(30, 41, 59, 0.88);
+  border-color: rgba(148, 163, 184, 0.4);
+  color: #e2e8f0;
+}
+
+.exp-g61-btn.is-confirm {
+  min-height: 44px;
+  font-size: 13.5px;
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.exp-g61-hint {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fde68a;
+  text-align: center;
+  line-height: 1.35;
+}
+
+@media (max-width: 360px) {
+  .exp-g61-engine-tag {
+    display: none;
+  }
+
+  .exp-g61-engine-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

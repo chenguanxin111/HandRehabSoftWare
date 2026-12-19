@@ -1,0 +1,447 @@
+/* Isolated styles for G00 / G61 / G71 local dev preview shell. */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: #e9eff7;
+}
+
+.exp-dev-shell {
+  box-sizing: border-box;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  padding: 20px;
+  align-items: start;
+  justify-items: center;
+  font-family: "Lexend", "Public Sans", "HarmonyOS Sans SC", "PingFang SC",
+    "Microsoft YaHei", system-ui, sans-serif;
+  color: #0f172a;
+}
+
+.exp-dev-shell *,
+.exp-dev-shell *::before,
+.exp-dev-shell *::after {
+  box-sizing: border-box;
+}
+
+.exp-dev-shell.is-clean {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  gap: 0;
+  align-items: stretch;
+  justify-items: stretch;
+}
+
+.exp-dev-phone {
+  width: 390px;
+  min-height: 844px;
+  border-radius: 32px;
+  background: #f4f7fc;
+  border: 6px solid #1e293b;
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.2);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.exp-dev-phone.is-dark {
+  background: #060f1e;
+}
+
+.exp-dev-phone.is-danger {
+  background: #14070b;
+}
+
+.exp-dev-shell.is-clean .exp-dev-phone {
+  width: 100%;
+  min-height: 100dvh;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+
+/* ---------- Top Slim State Bar ---------- */
+
+.exp-dev-bar {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 8px;
+  background: rgba(255, 255, 255, 0.94);
+  border-bottom: 1px solid #cbd5e1;
+  color: #0f172a;
+}
+
+.exp-dev-phone.is-dark .exp-dev-bar,
+.exp-dev-phone.is-danger .exp-dev-bar {
+  background: rgba(11, 23, 42, 0.92);
+  border-bottom-color: rgba(148, 163, 184, 0.24);
+  color: #e2e8f0;
+}
+
+.exp-dev-bar-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  opacity: 0.85;
+}
+
+.exp-dev-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.exp-dev-tab {
+  appearance: none;
+  min-height: 28px;
+  padding: 2px 6px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.exp-dev-tab.is-active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #f8fafc;
+}
+
+.exp-dev-phone.is-dark .exp-dev-tab,
+.exp-dev-phone.is-danger .exp-dev-tab {
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.exp-dev-phone.is-dark .exp-dev-tab.is-active,
+.exp-dev-phone.is-danger .exp-dev-tab.is-active {
+  background: #38bdf8;
+  border-color: #38bdf8;
+  color: #082f49;
+}
+
+.exp-dev-pills {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.exp-dev-pill {
+  appearance: none;
+  min-height: 30px;
+  padding: 3px 4px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.exp-dev-pill.is-active {
+  background: #2563eb;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+
+.exp-dev-phone.is-dark .exp-dev-pill,
+.exp-dev-phone.is-danger .exp-dev-pill {
+  background: rgba(30, 41, 59, 0.8);
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+}
+
+.exp-dev-phone.is-dark .exp-dev-pill.is-active {
+  background: #0ea5e9;
+  border-color: #38bdf8;
+  color: #082f49;
+}
+
+.exp-dev-phone.is-danger .exp-dev-pill.is-active {
+  background: #ef4444;
+  border-color: #fca5a5;
+  color: #ffffff;
+}
+
+.exp-dev-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 12px;
+}
+
+.exp-dev-stage.is-g61 {
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px;
+}
+
+.exp-dev-stage.is-g71 {
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 12px;
+}
+
+.exp-dev-stage.font-lg {
+  font-size: 19px;
+}
+
+/* ---------- G61 Mock Canvas Area ---------- */
+
+.exp-dev-canvas {
+  flex: 1;
+  min-height: 410px;
+  border-radius: 18px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: radial-gradient(
+      75% 60% at 50% 45%,
+      rgba(14, 165, 233, 0.22) 0%,
+      rgba(15, 23, 42, 0.4) 60%,
+      rgba(7, 18, 36, 0.9) 100%
+    ),
+    #071224;
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  color: #e2e8f0;
+  position: relative;
+  overflow: hidden;
+}
+
+.exp-dev-canvas.is-orchard {
+  background: linear-gradient(180deg, #0b3a4a 0%, #0f4c3a 55%, #163b2d 100%);
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.exp-dev-canvas.is-danger {
+  background: radial-gradient(
+      75% 60% at 50% 45%,
+      rgba(220, 38, 38, 0.26) 0%,
+      rgba(20, 7, 11, 0.94) 100%
+    ),
+    #14070b;
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+.exp-dev-canvas-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.exp-dev-canvas-tag {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.exp-dev-canvas-center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.exp-dev-canvas-note {
+  margin: 0;
+  font-size: 13px;
+  color: #cbd5e1;
+}
+
+.exp-dev-canvas-metrics {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #bae6fd;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(7, 18, 36, 0.65);
+}
+
+.exp-dev-view-switch {
+  appearance: none;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.75);
+  color: #e2e8f0;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ---------- Side Inspector (Desktop only) ---------- */
+
+.exp-dev-inspector {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+}
+
+.exp-dev-inspector h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.exp-dev-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.5;
+}
+
+.exp-dev-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.exp-dev-group-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.exp-dev-extra-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.exp-dev-toggle-row {
+  display: flex;
+  gap: 8px;
+}
+
+.exp-dev-btn-sm {
+  flex: 1;
+  appearance: none;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.exp-dev-btn-sm.is-active {
+  background: #0f172a;
+  color: #f8fafc;
+  border-color: #0f172a;
+}
+
+.exp-dev-log {
+  max-height: 280px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
+.exp-dev-log-empty {
+  color: #94a3b8;
+  text-align: center;
+  padding: 12px 6px;
+}
+
+.exp-dev-log-item {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.9);
+  border-left: 3px solid #38bdf8;
+  word-break: break-all;
+}
+
+.exp-dev-mobile-log-toggle {
+  appearance: none;
+  margin: 0 10px 8px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1px dashed #94a3b8;
+  background: transparent;
+  color: #475569;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.exp-dev-phone.is-dark .exp-dev-mobile-log-toggle,
+.exp-dev-phone.is-danger .exp-dev-mobile-log-toggle {
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+@media (max-width: 820px) {
+  .exp-dev-shell {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    gap: 0;
+    align-items: stretch;
+  }
+
+  .exp-dev-phone {
+    width: 100%;
+    min-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+  }
+
+  .exp-dev-inspector {
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+  }
+}

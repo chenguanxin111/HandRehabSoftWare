@@ -36,6 +36,7 @@ import com.handrehab.twin.bridge.CameraAccess
 import com.handrehab.twin.bridge.TwinBridgeDispatcher
 import com.handrehab.twin.bridge.VoiceCoach
 import com.handrehab.twin.bridge.VoiceEvents
+import com.handrehab.twin.bridge.RealtimeVoiceSession
 import com.handrehab.twin.data.source.BleGloveHandSource
 import com.handrehab.twin.data.source.HandSourceManager
 import com.handrehab.twin.data.source.MockGloveHandSource
@@ -66,6 +67,21 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
     private lateinit var manager: HandSourceManager
     private lateinit var dispatcher: TwinBridgeDispatcher
     private lateinit var hostBridge: AndroidHostBridge
+    private val realtime by lazy { RealtimeVoiceSession(::emitWebScript) }
+    private var rtPermission: Boolean? = null
+    private val realtimePermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        rtPermission = granted
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) publishRealtimePermission()
+    }
+
+    private fun publishRealtimePermission() {
+        val granted = rtPermission ?: return
+        rtPermission = null
+        emitWebScript("window.dispatchEvent(new CustomEvent('handrehab-permission',{detail:$granted}))")
+    }
+
     private lateinit var audioRecorder: AudioRecorderController
     private var permissionLauncher: ActivityResultLauncher<String>? = null
     private var recordPermissionLauncher: ActivityResultLauncher<String>? = null
@@ -126,6 +142,8 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
             voiceCoach = voiceCoach,
             audioRecorder = audioRecorder,
             audioAccess = this,
+            realtime = realtime,
+            requestRealtimePermission = { realtimePermission.launch(Manifest.permission.RECORD_AUDIO) },
             onOrientationModeChanged = { mode ->
                 requestedOrientation = when (mode) {
                     "auto" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
@@ -170,6 +188,7 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
 
     override fun onResume() {
         super.onResume()
+        publishRealtimePermission()
         TwinLog.i("activity.onResume immersive=${manager.immersiveWanted.value}")
         syncVisionRotation()
         dispatcher.setHostVisible(true)
@@ -188,6 +207,7 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
         TwinLog.i("activity.onPause immersive=${manager.immersiveWanted.value}")
         dispatcher.setHostVisible(false)
         // 退到后台不再持有麦克风，丢弃进行中的录音
+        realtime.stop(reason = "background")
         audioRecorder.cancelRecording()
         super.onPause()
     }
@@ -200,6 +220,7 @@ class MainActivity : ComponentActivity(), CameraAccess, AudioAccess {
         webView?.destroy()
         webView = null
         manager.release()
+        realtime.stop()
         voiceCoach.release()
         hostScope.cancel()
         super.onDestroy()

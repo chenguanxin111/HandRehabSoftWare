@@ -22,12 +22,13 @@ const SERVER_URL_KEY = "handrehab2027.server_url.v1";
 /** 显式自定义覆盖标识：仅当用户主动保存了非默认地址时写入，旧缓存迁移以它为准。 */
 const SERVER_URL_CUSTOM_KEY = "handrehab2027.server_url.custom.v1";
 const USER_ID_KEY = "handrehab2027.user_id.v1";
-export const DEFAULT_SERVER_URL = "http://134.175.40.66/handrehab";
+export const DEFAULT_SERVER_URL = "https://134.175.40.66:8443/handrehab";
 /** USB 本地调试地址（`adb reverse tcp:8000 tcp:8000`），作为备用快捷选项保留。 */
 export const USB_DEBUG_SERVER_URL = "http://127.0.0.1:8000";
 /** 旧版本默认地址：覆盖安装后若无显式自定义标识，自动升级为默认云服务器。 */
 const LEGACY_SERVER_URLS: ReadonlySet<string> = new Set([
   USB_DEBUG_SERVER_URL,
+  "http://134.175.40.66/handrehab",
   "http://134.175.40.66:8090",
 ]);
 
@@ -40,6 +41,8 @@ export interface BackendHealthStatus {
   llmConfigured: boolean;
   /** 云端语音（百炼 ASR/TTS）是否已配置；旧版后端不返回时为 undefined。 */
   voiceConfigured?: boolean;
+  voiceRealtimeConfigured?: boolean;
+  voiceCompanionMode?: "auto" | "realtime" | "cascade";
   voiceAsrModel?: string;
   voiceTtsModel?: string;
   voiceTtsVoice?: string;
@@ -66,6 +69,7 @@ export interface CloudGuideCard {
 }
 
 export interface CloudChatResponse {
+  card?: import("../types/experience").CoachCard;
   threadId?: string | null;
   reply: string;
   generatedBy: "llm_rag" | "offline_rules";
@@ -252,6 +256,8 @@ export async function checkBackendHealth(
     llmModel?: string;
     llmConfigured?: boolean;
     voiceConfigured?: boolean;
+    voiceRealtimeConfigured?: boolean;
+    voiceCompanionMode?: "auto" | "realtime" | "cascade";
     voiceAsrModel?: string;
     voiceTtsModel?: string;
     voiceTtsVoice?: string;
@@ -277,6 +283,8 @@ export async function checkBackendHealth(
     llmModel: data.llmModel ?? "LongCat-2.5",
     llmConfigured: Boolean(data.llmConfigured),
     voiceConfigured: data.voiceConfigured,
+    voiceRealtimeConfigured: data.voiceRealtimeConfigured,
+    voiceCompanionMode: data.voiceCompanionMode,
     voiceAsrModel: data.voiceAsrModel,
     voiceTtsModel: data.voiceTtsModel,
     voiceTtsVoice: data.voiceTtsVoice,
@@ -352,6 +360,7 @@ export async function requestCloudChat(params: {
   recentScores?: number[];
   latestAssessment?: FiveDimAssessment | null;
   fatigue?: number;
+  availableMinutes?: number | null;
   /** 语音播报模式：约束云端回复为 50~90 字口语化短答。 */
   voiceMode?: boolean;
 }): Promise<CloudChatResponse | null> {
@@ -367,6 +376,7 @@ export async function requestCloudChat(params: {
     recentScores: params.recentScores?.slice(0, 6) ?? null,
     latestAssessment: params.latestAssessment ?? null,
     fatigue: params.fatigue ?? 0,
+    availableMinutes: params.availableMinutes ?? null,
     voiceMode: params.voiceMode ?? false,
   };
 
@@ -405,6 +415,7 @@ export async function requestCloudChatStream(
     recentScores?: number[];
     latestAssessment?: FiveDimAssessment | null;
     fatigue?: number;
+    availableMinutes?: number | null;
     voiceMode?: boolean;
   },
   callbacks: {
@@ -423,6 +434,7 @@ export async function requestCloudChatStream(
     recentScores: params.recentScores?.slice(0, 6) ?? null,
     latestAssessment: params.latestAssessment ?? null,
     fatigue: params.fatigue ?? 0,
+    availableMinutes: params.availableMinutes ?? null,
     voiceMode: params.voiceMode ?? false,
   };
 
@@ -511,6 +523,7 @@ export async function requestCloudPrescription(params: {
   latestAssessment?: FiveDimAssessment | null;
   fingerRom?: number[] | null;
   fatigue?: number;
+  availableMinutes?: number | null;
   difficultyOverride?: 1 | 2 | 3 | null;
   userNote?: string;
 }): Promise<RehabPrescription | null> {
@@ -521,6 +534,7 @@ export async function requestCloudPrescription(params: {
     latestAssessment: params.latestAssessment ?? null,
     fingerRom: params.fingerRom ?? null,
     fatigue: params.fatigue ?? 0,
+    availableMinutes: params.availableMinutes ?? null,
     difficultyOverride: params.difficultyOverride ?? null,
     userNote: params.userNote ?? "",
   };

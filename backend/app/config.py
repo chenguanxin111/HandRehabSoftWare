@@ -74,7 +74,7 @@ class Settings:
     llm_mode: str = "openai_compat"
     llm_provider: str = "longcat"
     llm_base_url: str = "https://api.longcat.chat/openai/v1"
-    llm_model: str = "LongCat-2.5"
+    llm_model: str = "LongCat-2.6-Flash-Preview"
     llm_api_key: str = ""
     llm_enable_thinking: bool = False
     llm_fallback_provider: str = ""
@@ -93,6 +93,16 @@ class Settings:
     voice_tts_format: str = "mp3"
     voice_tts_sample_rate: int = 24000
     voice_timeout_sec: int = 20
+    voice_companion_mode: str = "cascade"
+    realtime_url: str = "wss://dashscope.aliyuncs.com/api-ws/v1/realtime"
+    realtime_model: str = "qwen-audio-3.1-realtime-flash"
+    realtime_voice: str = "longanqian_v3.1"
+    realtime_turns: int = 8
+    realtime_budget: int = 30000
+
+    @property
+    def realtime_configured(self) -> bool:
+        return self.voice_configured and self.realtime_url.startswith("wss://") and bool(self.realtime_model)
 
     @property
     def resolved_sqlite_path(self) -> Path:
@@ -144,7 +154,16 @@ class Settings:
 
 def load_settings() -> Settings:
     """Construct Settings snapshot from current process environment."""
+    mode = os.getenv("VOICE_COMPANION_MODE", "cascade").strip().lower()
+    workspace = os.getenv("DASHSCOPE_WORKSPACE_ID", "").strip()
+    host = f"{workspace}.cn-beijing.maas.aliyuncs.com" if workspace else "dashscope.aliyuncs.com"
     return Settings(
+        voice_companion_mode=mode if mode in ("realtime", "auto") else "cascade",
+        realtime_url=os.getenv("DASHSCOPE_REALTIME_URL") or f"wss://{host}/api-ws/v1/realtime",
+        realtime_model=os.getenv("VOICE_REALTIME_MODEL", Settings.realtime_model),
+        realtime_voice=os.getenv("VOICE_REALTIME_VOICE", Settings.realtime_voice),
+        realtime_turns=max(1, _get_int_env("VOICE_REALTIME_TURNS", 8)),
+        realtime_budget=max(1, _get_int_env("VOICE_REALTIME_TOKEN_BUDGET", 30000)),
         app_host=os.getenv("APP_HOST", "0.0.0.0"),
         app_port=_get_int_env("APP_PORT", 8000),
         sqlite_path=os.getenv("SQLITE_PATH", "./data/handrehab.db"),
@@ -153,7 +172,7 @@ def load_settings() -> Settings:
         llm_base_url=os.getenv(
             "LLM_BASE_URL", "https://api.longcat.chat/openai/v1"
         ),
-        llm_model=os.getenv("LLM_MODEL", "LongCat-2.5"),
+        llm_model=os.getenv("LLM_MODEL", "LongCat-2.6-Flash-Preview"),
         llm_api_key=os.getenv("LLM_API_KEY", ""),
         llm_enable_thinking=_get_bool_env("LLM_ENABLE_THINKING", False),
         llm_fallback_provider=os.getenv("LLM_FALLBACK_PROVIDER", ""),

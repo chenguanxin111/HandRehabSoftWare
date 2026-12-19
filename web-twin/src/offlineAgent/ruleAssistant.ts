@@ -1,8 +1,11 @@
+import { readMinutes, statedMinutes } from "../storage/coachPreferences";
+import { hasDiscomfort, wantsPause, pauseReply, careReply, careQuestion } from "../training/triage";
+import type { CoachCard } from "../types/experience";
 /**
  * 端侧确定性规则版康复助手与结构化知识库：
  * - 无网 / 云端超时时作为无缝降级引擎，保证 AI 康复管家 100% 可用；
  * - 支持按具体手指（拇指~小指）给出针对性指导、大白话解读五维报告、
- *   以及高疲劳/疼痛安全停练护栏和温水热敷计时卡。
+ *   以及高疲劳/疼痛安全停练护栏和校准卡。
  */
 
 import type {
@@ -23,10 +26,9 @@ export const OFFLINE_KNOWLEDGE_BASE: readonly KnowledgeCitation[] = [
       "先以五指伸展激活主动伸指肌群，再配合任务导向抓握，有助于降低异常屈曲代偿。",
   },
   {
-    docId: "kb_tcm_warm_soak_01",
-    title: "晨僵缓解与温水热敷指南",
-    snippet:
-      "训练前可用 38~40℃ 温水浸泡或热毛巾敷手 10 分钟，软化关节囊后再轻柔活动。",
+    docId: "local_visibility",
+    title: "镜头取景提示",
+    snippet: "让手腕和指尖完整入镜，避开逆光与遮挡。",
   },
   {
     docId: "kb_safety_load_03",
@@ -72,7 +74,7 @@ export function applySafetyGuard(
     planSummary: {
       ...rx.planSummary,
       cycles,
-      durationMin: Math.max(5, Math.round(durationSec / 60)),
+      durationMin: Math.max(3, Math.round(durationSec / 60)),
       intensityLabel,
     },
     safetyNotice: SAFETY_NOTICE_ZH,
@@ -87,6 +89,7 @@ export function generateOfflinePrescription(params: {
   difficultyOverride?: 1 | 2 | 3;
   focusFingerOverride?: number;
   fatigueOverride?: number;
+  availableMinutes?: number | null;
   now?: number;
 }): RehabPrescription {
   const {
@@ -138,7 +141,8 @@ export function generateOfflinePrescription(params: {
     targetFlexionDeg = difficulty === 1 ? 48 : difficulty === 2 ? 60 : 68;
   }
 
-  const durationSec = difficulty === 1 ? 600 : difficulty === 2 ? 900 : 1080;
+  const budget = params.availableMinutes ?? readMinutes(hand) ?? 20;
+  const durationSec = Math.min(Math.max(3, budget) * 60, difficulty === 1 ? 480 : difficulty === 2 ? 720 : 900);
   const cycles = difficulty === 1 ? 1 : difficulty === 2 ? 2 : 3;
   const intensityLabel =
     difficulty === 1 ? "轻柔" : difficulty === 2 ? "常规" : "进阶";
@@ -148,9 +152,8 @@ export function generateOfflinePrescription(params: {
     ? `${handZh} · ${focusName}伸展唤醒`
     : `${handZh} · 五指伸展与对指`;
 
-  const rationale = focusName
-    ? `${handZh}${focusName}主动屈伸幅度偏弱，建议先温水放松再做五指舒缓开合，配合抓取苹果与拇指对指巩固协同。`
-    : `${handZh}五指活动整体较均衡，建议以五指舒缓开合搭配抓取苹果与对指练习，稳步提升精细控制与流畅度。`;
+  const rationale = handZh + (focusName ? focusName + "的活动幅度来自同侧记录，可能受遮挡影响。" : "开合与对指练习候选。") +
+    "预计用时 " + Math.round(durationSec / 60) + " 分钟，先确认动作和时间是否合适。";
 
   const raw: RehabPrescription = {
     prescriptionId: `rx_offline_${hand}_${now}`,
@@ -174,9 +177,7 @@ export function generateOfflinePrescription(params: {
     },
     rationale,
     knowledgeCitations: [OFFLINE_KNOWLEDGE_BASE[0], OFFLINE_KNOWLEDGE_BASE[2]],
-    encouragement: focusName
-      ? `每天稳稳练习 10~15 分钟，${handZh}${focusName}会越来越灵活！`
-      : `保持轻松匀速的节奏，${handZh}的手感会一天比一天顺畅！`,
+    encouragement: "可以随时暂停，不必追求分数。",
     safetyNotice: SAFETY_NOTICE_ZH,
     generatedBy: "offline_rules",
     userConfirmed: false,
@@ -202,18 +203,8 @@ export interface AssistantMessage {
   guideCard?: CareGuideCard;
   citations?: readonly KnowledgeCitation[];
   safetyTriggered?: boolean;
+  card?: CoachCard;
 }
-
-export const MORNING_STIFFNESS_GUIDE: CareGuideCard = {
-  title: "晨僵缓解与温水热敷指南",
-  subtitle: "训练前热敷 10 分钟，手指更松软",
-  timerMinutes: 10,
-  steps: [
-    "准备 38~40℃ 温水（手感温热不烫），浸泡手掌与手腕 10 分钟；糖尿病或手部感觉迟钝者请先用温度计或请家人试温。",
-    "擦干后轻揉虎口（合谷穴）和掌心（劳宫穴）各 30 秒，再慢速张开五指 3 次。",
-    "训练中以“微酸不痛”为界，出现刺痛、麻木或抽筋立刻停下来休息。",
-  ],
-};
 
 export function createInitialAssistantMessages(
   hand: TrainingHand,
@@ -227,8 +218,8 @@ export function createInitialAssistantMessages(
       : null;
 
   const intro = latestAssessment
-    ? `您好！我已查看您最近一次${handZh}评估（综合 **${Math.round(latestAssessment.overall)} 分**）${weakName ? `，其中**${weakName}**略偏弱` : "，五指整体均衡"}。不用打字，直接点手部模型上的手指、左侧大字卡片，或点下方话筒说话就能问我。`
-    : `您好！我是您的 AI 康复管家。当前查看的是**${handZh}**方案，您可以直接点手部模型、左侧快捷卡片，或点下方话筒开口提问。`;
+    ? "已找到最近一次" + handZh + "记录。" + (weakName ? "可以回看" + weakName + "的动作。" : "") + "想看完成情况，还是按今天的时间调整方案？"
+    : "当前查看" + handZh + "。可以先校准，或告诉我你想了解的动作和可用时间。";
 
   return [
     {
@@ -236,7 +227,7 @@ export function createInitialAssistantMessages(
       role: "assistant",
       sourceLabel: plan.generatedBy === "offline_rules" ? "端侧方案" : "云端方案",
       text: intro,
-      planCard: plan,
+      planCard: latestAssessment && latestAssessment.userFeedback.fatigue < 4 && plan.userConfirmed ? plan : undefined,
       citations: [OFFLINE_KNOWLEDGE_BASE[0]],
     },
   ];
@@ -295,22 +286,23 @@ export function buildFingerSpecificOfflineReply(params: {
   baseline?: HandBaseline | null;
 }): AssistantMessage {
   const { hand, fingerIdx, romDeg, status, latestAssessment, baseline } = params;
-  const handZh = handLabelZh(hand);
   const name = FINGER_NAMES_ZH[fingerIdx] ?? "手指";
   const id = `msg_finger_${fingerIdx}_${Date.now()}`;
   const isThumb = fingerIdx === 0;
   const isWeak = status === "red" || status === "yellow";
 
+  if (romDeg == null || !Number.isFinite(romDeg) || romDeg <= 0) {
+    return { id, role: "assistant", sourceLabel: "端侧提示", text: "尚未测得这根手指的有效活动幅度，请先校准。",
+      card: { cardId: id, kind: "calibration", title: "先校准", summary: "缺少记录", evidence: [], actions: ["calibrate"], expiresAt: null } };
+  }
   const tip = isThumb
-    ? `**${handZh}拇指**是抓握的关键：建议先用 38~40℃ 温水泡手放松，再做「拇指依次轻触食指、中指指腹」的对指练习，每一下停顿 1 秒，不用使劲硬捏。`
-    : fingerIdx >= 3
-      ? `**${handZh}${name}**通常最容易发紧：训练时先把前臂轻托在桌面上，慢慢五指张开到微酸但不痛的位置停 1 秒，再结合对指训练单独唤醒${name}。`
-      : `**${handZh}${name}**配合拇指完成日常拿捏：可以先做 2 组五指舒缓开合，再玩一局《果园丰收》练抓握与放松。`;
+    ? "拇指对指时，镜头需要同时看清拇指和目标指的指尖。当前手套预览没有拇指驱动。"
+    : "回放时留意指尖有没有被遮挡。镜头估计的活动幅度不能代表单指力量。";
 
   const degText =
     romDeg !== null ? `（当前测得约 **${Math.round(romDeg)}°**）` : "";
 
-  const planCard = isWeak
+  const planCard = isWeak && (latestAssessment?.userFeedback.fatigue ?? 0) < 4
     ? generateOfflinePrescription({
         hand,
         latestAssessment,
@@ -343,44 +335,26 @@ export function buildOfflineReply(
   const handZh = handLabelZh(hand);
   const id = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
-  const hasPain = /疼|痛|刺痛|麻木|发麻|抽筋|痉挛|红肿/.test(q);
-  const hasFatigue = /太累|疲惫|疲劳|没力气|累/.test(q);
-
-  if (hasPain || hasFatigue) {
-    const safePlan = generateOfflinePrescription({
-      hand,
-      latestAssessment,
-      baseline,
-      difficultyOverride: 1,
-      fatigueOverride: 5,
-    });
-    return {
-      id,
-      role: "assistant",
-      sourceLabel: "安全护栏 · 离线",
-      safetyTriggered: true,
-      text: hasPain
-        ? `检测到您提到**${handZh}出现疼痛、麻木或抽筋**，请**立刻暂停训练**，把手自然放平放松；若不适持续请及时咨询康复医师。\n安全护栏已为您准备 1 级轻柔休养方案（目标角度 ≤ 50°），等完全舒服后再练。`
-        : `今天感觉比较累就别硬撑啦！安全护栏已自动把**${handZh}**方案降为 **1 级轻柔档**（10 分钟以内），建议先用温水泡手舒缓，明天精神好再恢复常规节奏。`,
-      planCard: safePlan,
-      guideCard: MORNING_STIFFNESS_GUIDE,
-      citations: [OFFLINE_KNOWLEDGE_BASE[2], OFFLINE_KNOWLEDGE_BASE[1]],
-    };
+  const base = { id, role: "assistant" as const, sourceLabel: "端侧提示" };
+  if (hasDiscomfort(q) || wantsPause(q) || (latestAssessment?.userFeedback.fatigue ?? 0) >= 4) {
+    return { ...base, safetyTriggered: true, text: pauseReply };
+  }
+  if (careQuestion(q)) return { ...base, text: careReply };
+  if (q.includes(hand === "left" ? "右手" : "左手")) {
+    return { ...base, text: "当前选中" + handZh + "，请先切换手别再查看记录。" };
+  }
+  if (/手套/.test(q)) return { ...base, text: "手套尚未连接，不能控制舵机，动作预览不计入个人档案。" };
+  if (/只(?:能|想|要)?(?:练|训练)|单独练|乒乓/.test(q)) {
+    return { ...base, text: "当前不能用整手开合或对指代替单指任务。该玩法尚未开放。" };
+  }
+  if (!latestAssessment && !baseline && /报告|评估|方案|计划|强度|训练|练什么|怎么练|调整/.test(q)) {
+    const text = "还没有可用的" + handZh + "记录，请先校准。";
+    return { ...base, text, card: { cardId: id, kind: "calibration", title: "先了解当前手别",
+      summary: text, evidence: [], actions: ["calibrate"], expiresAt: null } };
   }
 
   if (/报告|分数|几分|评估结果|读懂/.test(q)) {
     return buildReportExplainOfflineReply(hand, latestAssessment ?? null, plan);
-  }
-
-  if (/晨僵|热敷|僵硬|发紧|温水|放松|按摩|护理|饮食/.test(q)) {
-    return {
-      id,
-      role: "assistant",
-      sourceLabel: "离线规则",
-      text: `早上或天冷时${handZh}容易发僵，千万别一上来就用力掰手指。建议先按下方卡片做 **10 分钟 38~40℃ 温水热敷**（可以直接点按钮倒计时），手松软后再慢速活动。`,
-      guideCard: MORNING_STIFFNESS_GUIDE,
-      citations: [OFFLINE_KNOWLEDGE_BASE[1], OFFLINE_KNOWLEDGE_BASE[2]],
-    };
   }
 
   if (/方案|微调|强度|太难|调整|降低|轻柔|进阶|常规/.test(q)) {
@@ -389,7 +363,12 @@ export function buildOfflineReply(
       : /进阶|加强|挑战/.test(q)
         ? 3
         : 2;
+    const availableMinutes = statedMinutes(q);
+    if (availableMinutes !== null && availableMinutes < 3) {
+      return { ...base, text: "完整任务超出了当前可用时间，可以先看示范。" };
+    }
     const adjusted = generateOfflinePrescription({
+      availableMinutes,
       hand,
       latestAssessment,
       baseline,
@@ -399,7 +378,7 @@ export function buildOfflineReply(
       id,
       role: "assistant",
       sourceLabel: "离线规则",
-      text: `已为您的**${handZh}**整理好【${adjusted.planSummary.intensityLabel}档】训练方案（目标约 ${adjusted.targetFlexionDeg}° · 每日 ${adjusted.planSummary.durationMin} 分钟），可以直接点下方「一键采纳」同步到首页。`,
+      text: `已为您的**${handZh}**整理好【${adjusted.planSummary.intensityLabel}档】训练方案（目标约 ${adjusted.targetFlexionDeg}° · 预计 ${adjusted.planSummary.durationMin} 分钟），可以直接点下方「一键采纳」同步到首页。`,
       planCard: adjusted,
       citations: [OFFLINE_KNOWLEDGE_BASE[0], OFFLINE_KNOWLEDGE_BASE[2]],
     };
@@ -410,7 +389,7 @@ export function buildOfflineReply(
       id,
       role: "assistant",
       sourceLabel: "离线规则",
-      text: `居家训练 3 个小口诀：\n1. **前臂垫稳**：把小臂轻靠在桌面上，减少手腕和肩膀借力。\n2. **慢起慢落**：握拳和张开都保持匀速，到位后轻轻停顿 1 秒。\n3. **不痛优先**：有一点酸胀感正好，千万不要勉强硬掰。`,
+      text: `居家训练 3 个小口诀：\n1. **前臂垫稳**：把小臂轻靠在桌面上，减少手腕和肩膀借力。\n2. **慢起慢落**：握拳和张开都保持匀速，到位后轻轻停顿 1 秒。\n3. **不痛优先**：感到不适请停止，避免强行掰动。`,
       citations: [OFFLINE_KNOWLEDGE_BASE[0], OFFLINE_KNOWLEDGE_BASE[3]],
     };
   }

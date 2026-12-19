@@ -1200,7 +1200,12 @@
 }
 
 .p2v2-side-col.is-twin-col {
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.p2v2-side-col.is-twin-col .p2v2-col-box.is-realtime {
+  margin-top: auto;
 }
 
 .p2v2-col-box {
@@ -1329,16 +1334,17 @@
   transition: width 0.25s ease;
 }
 
-/* 右上「实况」占位槽（Android 原生 CameraPip 自动精准贴合至此矩形） */
+/* 右上「实况」占位槽（Android 原生 CameraPip 自动精准贴合至此矩形，竖屏 3:4 / 横屏 4:3 无裁剪） */
 .p2v2-live-slot {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  align-self: center;
   gap: 4px;
-  width: 104px;
-  height: 104px;
+  width: 96px;
+  height: 128px;
   padding: 6px;
   border-radius: 14px;
   border: 1px solid rgba(147, 197, 253, 0.45);
@@ -1350,7 +1356,8 @@
 }
 
 .p2v2-live-slot.is-collapsed {
-  height: 40px;
+  width: 100%;
+  height: 36px;
   flex-direction: row;
   border-color: rgba(148, 163, 184, 0.32);
   color: #94a3b8;
@@ -1370,23 +1377,39 @@
 }
 
 .p2v2-inline-alert {
-  flex-shrink: 0;
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 6;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 11px;
+  max-width: calc(100% - 16px);
+  padding: 6px 10px;
   border-radius: 10px;
-  background: rgba(245, 158, 11, 0.16);
-  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(24, 20, 10, 0.88);
+  border: 1px solid rgba(251, 191, 36, 0.55);
   color: #fde68a;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
+  backdrop-filter: blur(8px);
+  box-sizing: border-box;
+}
+
+.p2v2-inline-alert span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .p2v2-inline-alert button {
+  flex-shrink: 0;
+  white-space: nowrap;
   border: none;
-  background: rgba(245, 158, 11, 0.24);
+  background: rgba(245, 158, 11, 0.26);
   color: #fef3c7;
   padding: 3px 9px;
   border-radius: 8px;
@@ -1433,16 +1456,17 @@
 }
 
 .p2v2.is-landscape .p2v2-side-col {
-  width: 96px;
+  width: 108px;
   gap: 5px;
 }
 
 .p2v2.is-landscape .p2v2-live-slot {
-  width: 96px;
-  height: 74px;
+  width: 108px;
+  height: 81px;
 }
 
 .p2v2.is-landscape .p2v2-live-slot.is-collapsed {
+  width: 100%;
   height: 32px;
 }
 
@@ -1473,4 +1497,102 @@
 
 .p2v2.is-landscape .p2v2-guide-text span {
   font-size: 12.5px;
+}
+
+/* Keep critical controls separate from the voice menu and camera viewport. */
+.live-game-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px env(safe-area-inset-bottom);
+}
+.live-game-controls .exp-g61-controls { flex: 1; min-width: 0; }
+.live-game-controls .p3-btn { flex: 0 0 48px; min-height: 48px; }
+.live-voice-bar { flex: none; position: relative; z-index: 10; }
+.live-voice-bar .exp-g61-voice:not(.is-single-row) { padding: 3px 6px; gap: 3px; }
+.p2v2.is-portrait .exp-g61-topbar-btn { height: 28px; padding: 0 8px; font-size: 11.5px; }
+.p2v2.is-landscape .exp-g61-topbar-btn { height: 28px; padding: 0 9px; font-size: 12px; }
+.p2v2.is-landscape .live-voice-bar .exp-g61-voice.is-single-row {
+  min-height: 32px;
+  padding: 2px 8px 2px 4px;
+  gap: 6px;
+}
+.p2v2.is-landscape .exp-g61-mic-toggle {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+.p2v2.is-landscape .exp-g61-inline-text {
+  font-size: 12px;
+  -webkit-line-clamp: 1;
+}
+.p2v2.is-landscape .live-voice-bar .exp-g61-details-panel {
+  display: none;
+}
+
+/* v1.0 手套预览：视角切换小胶囊与阶段文案字号 */
+.p2v2-glove-views {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 6;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(7, 18, 38, 0.72);
+  border: 1px solid rgba(96, 165, 250, 0.24);
+  backdrop-filter: blur(6px);
+}
+
+.p2v2-glove-view-pill {
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: transparent;
+  color: #94a3b8;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.p2v2-glove-view-pill.is-active {
+  background: rgba(56, 189, 248, 0.24);
+  color: #e0f2fe;
+}
+
+.p2v2-stat strong.is-phase-text {
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.p2v2.is-landscape .p2v2-stat strong.is-phase-text {
+  font-size: 12px;
+}
+
+.p2v2-model-stage .exp-g81-glove-canvas-wrap {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.p2v2-model-stage .exp-g81-glove-canvas-wrap:active {
+  cursor: grabbing;
+}
+
+.p2v2-model-stage .exp-g81-loading {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #94a3b8;
 }

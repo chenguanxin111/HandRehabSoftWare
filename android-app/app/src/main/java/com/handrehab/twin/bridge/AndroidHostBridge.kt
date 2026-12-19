@@ -39,10 +39,29 @@ class AndroidHostBridge(
     private val voiceCoach: VoiceCoach,
     private val audioRecorder: AudioRecorderController,
     private val audioAccess: AudioAccess,
+    private val realtime: RealtimeVoiceSession,
+    private val requestRealtimePermission: () -> Unit,
     private val onOrientationModeChanged: (String) -> Unit = {},
     private val onPreviewRectChanged: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
 ) {
+
+    @JavascriptInterface
+    fun startRealtimeVoice(url: String, token: String, id: String): String {
+        if (audioRecorder.isActive || realtime.active) return BUSY
+        if (!audioAccess.hasRecordAudioPermission()) {
+            mainHandler.post { requestRealtimePermission() }
+            return PENDING_PERMISSION
+        }
+        voiceCoach.stop()
+        return if (realtime.start(url, token, id)) OK else UNSUPPORTED
+    }
+
+    @JavascriptInterface
+    fun sendRealtimeEvent(id: String, data: String) = realtime.send(id, data)
+
+    @JavascriptInterface
+    fun stopRealtimeVoice(id: String) = realtime.stop(id)
 
     /** 进入 P02/P03 时开启摄像头与 MediaPipe 推理，回到静态页自动暂停。 */
     @JavascriptInterface
@@ -118,7 +137,7 @@ class AndroidHostBridge(
     /** 可选：调用 Android 原生 TTS 播报提示语。 */
     @JavascriptInterface
     fun speak(text: String?) {
-        TwinLog.i("bridge.speak($text)")
+        TwinLog.i("bridge.speak")
         if (!text.isNullOrBlank()) voiceCoach.speak(text)
     }
 
@@ -140,7 +159,7 @@ class AndroidHostBridge(
                 "hasPermission=${audioAccess.hasRecordAudioPermission()}"
         )
         return when {
-            audioRecorder.isActive -> BUSY
+            audioRecorder.isActive || realtime.active -> BUSY
             !audioAccess.hasRecordAudioPermission() -> {
                 audioAccess.requestRecordAudioPermission(holdMode)
                 PENDING_PERMISSION
@@ -177,7 +196,7 @@ class AndroidHostBridge(
         )
         return when {
             audioRecorder.isHandsFreeActive -> OK
-            audioRecorder.isActive -> BUSY
+            audioRecorder.isActive || realtime.active -> BUSY
             !audioAccess.hasRecordAudioPermission() -> {
                 audioAccess.requestRecordAudioPermission(holdMode = false, continuous = true)
                 PENDING_PERMISSION

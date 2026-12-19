@@ -16,10 +16,12 @@ Safety invariants enforced deterministically by `PrescriptionSafetyGuard`:
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from typing import Any, Sequence
 
+from app.agent.triage import CARE, limits, has_pain_or_spasm_signal
 from app.agent.llm_client import OpenAICompatLLMClient, llm_client
 from app.agent.retriever import KnowledgeDoc, KnowledgeRetriever, retriever
 from app.models.schemas import (
@@ -33,19 +35,6 @@ from app.models.schemas import (
 
 FINGER_NAMES_ZH = ("拇指", "食指", "中指", "无名指", "小指")
 FINGER_REF_ROM = (40.0, 70.0, 73.0, 70.0, 67.0)
-PAIN_SPASM_KEYWORDS = (
-    "疼痛",
-    "刺痛",
-    "痛",
-    "疼",
-    "麻木",
-    "发麻",
-    "抽筋",
-    "痉挛",
-    "红肿",
-    "肿痛",
-    "僵痛",
-)
 ALLOWED_TARGET_MODES: set[str] = {
     "twin_extension",
     "twin_pinch",
@@ -56,13 +45,6 @@ ALLOWED_TARGET_MODES: set[str] = {
 }
 INTENSITY_LABELS = {1: "轻柔", 2: "常规", 3: "进阶"}
 NON_DIAGNOSTIC_NOTE = "本方案仅供居家辅助康复训练参考，不构成医疗诊断或临床处方替代。"
-
-
-def has_pain_or_spasm_signal(text: str) -> bool:
-    """Return True if user text mentions pain, numbness, spasm, or swelling."""
-    if not text:
-        return False
-    return any(kw in text for kw in PAIN_SPASM_KEYWORDS)
 
 
 def _hand_label(handedness: TrainingHandLiteral) -> str:
@@ -80,7 +62,7 @@ def _default_plan_summary(
 ) -> PlanSummary:
     hand_zh = _hand_label(handedness)
     focus_names = "与".join(FINGER_NAMES_ZH[i] for i in focus_fingers[:2])
-    duration_min = max(5, min(30, int(round(duration_sec / 60.0))))
+    duration_min = max(3, min(30, int(round(duration_sec / 60.0))))
     cycles = 1 if difficulty == 1 else (2 if difficulty == 2 else 3)
 
     if safety_downgraded:
@@ -176,7 +158,8 @@ class PrescriptionSafetyGuard:
             duration_sec = int(raw.get("durationSec", 600))
         except (TypeError, ValueError):
             duration_sec = 600
-        duration_sec = max(180, min(1200, duration_sec))
+        _, budget = limits(user_note)
+        duration_sec = max(180, min(1200, duration_sec, budget * 60 if budget else 1200))
 
         # 4. Mandatory downgrade when fatigue >= 4 or pain/spasm reported
         if safety_downgraded:
@@ -246,7 +229,7 @@ class PrescriptionSafetyGuard:
                 title=title or default_summary.title,
                 cycles=cycles,
                 gamesIncluded=games[:4],
-                durationMin=max(5, min(20, int(round(duration_sec / 60.0)))),
+                durationMin=max(3, min(20, int(round(duration_sec / 60.0)))),
                 intensityLabel=INTENSITY_LABELS.get(difficulty, "常规"),
             )
         else:
@@ -272,7 +255,7 @@ class PrescriptionSafetyGuard:
             )
         elif fatigue_flag:
             safety_parts.append(
-                f"当前疲劳度为 {fatigue}/5，系统安全护栏已自动降档至 1 级轻柔模式（目标角度 ≤ 50°、时长 ≤ 10 分钟），建议先温水热敷放松。"
+                f"当前疲劳度为 {fatigue}/5，系统安全护栏已自动降档至 1 级轻柔模式（目标角度 ≤ 50°、时长 ≤ 10 分钟），请暂停训练并反馈体感。"
             )
         raw_notice = str(raw.get("safetyNotice") or "").strip()
         if raw_notice and raw_notice not in " ".join(safety_parts):
@@ -314,10 +297,12 @@ class OfflineRulePrescriptionEngine:
         baseline_rom: Sequence[float] | None = None,
     ) -> dict[str, Any]:
         assessment = req.latestAssessment
+        if assessment is None and not any(req.fingerRom or baseline_rom or []):
+            raise ValueError("calibration_required")
         finger_rom = (
             list(assessment.fingerRom)
             if assessment is not None
-            else (list(req.fingerRom) if req.fingerRom is not None else list(baseline_rom or [30.0, 52.0, 54.0, 44.0, 40.0]))
+            else (list(req.fingerRom) if req.fingerRom is not None else list(baseline_rom or []))
         )
         ratios = [
             finger_rom[i] / FINGER_REF_ROM[i] for i in range(5)
@@ -363,6 +348,10 @@ class OfflineRulePrescriptionEngine:
             target_flex = min(target_flex, 48.0)
 
         duration_sec = 480 if difficulty == 1 else (720 if difficulty == 2 else 900)
+        _, explicit_minutes = limits(req.userNote)
+        minutes = explicit_minutes if explicit_minutes is not None else req.availableMinutes
+        if minutes is not None:
+            duration_sec = min(duration_sec, minutes * 60)
         hold_ms = 1000 if difficulty == 1 else (1400 if difficulty == 2 else 1800)
 
         hand_zh = _hand_label(req.handedness)
@@ -440,7 +429,8 @@ class CloudPrescriptionEngine:
             if req.latestAssessment.overall >= 72:
                 tags.append("果园丰收")
 
-        return self._kb.retrieve(" ".join(query_parts), tags=tags, top_k=3)
+        return [d for d in self._kb.retrieve(" ".join(query_parts), tags=tags, top_k=6)
+                if d.category not in ("tcm", "relaxation") and not CARE.search(d.snippet + d.guidance)][:3]
 
     async def generate(
         self,
@@ -461,7 +451,19 @@ class CloudPrescriptionEngine:
                 fallback_hint=offline_raw,
             )
             llm_json = await self._client.chat_json(messages, max_tokens=2400)
-            if llm_json is not None:
+            if isinstance(llm_json, dict):
+                # A language model may explain/select an allowed task, never override dose or IDs.
+                if not (req.fatigue >= 4 or has_pain_or_spasm_signal(req.userNote)):
+                    proposed = llm_json.get("targetMode")
+                    chosen = proposed if proposed in ("twin_extension", "twin_pinch", "game_orchard") else offline_raw["targetMode"]
+                    if offline_raw["difficulty"] == 1:
+                        chosen = "twin_extension"
+                    explanation = str(llm_json.get("rationale") or "").strip()
+                    llm_json = dict(offline_raw, targetMode=chosen)
+                    if explanation and len(explanation) <= 180 and not CARE.search(explanation) and not re.search(r"[0-9°℃]|用药|药物|康复期|治愈|诊断|加量|强忍|分钟|秒|组|次数|坚持|必须", explanation):
+                        llm_json["rationale"] = explanation
+                    elif chosen != offline_raw["targetMode"]:
+                        llm_json["rationale"] = "已参考同侧手的记录选择任务，确认前可调整或跳过。"
                 return self._guard.enforce(
                     llm_json,
                     handedness=req.handedness,

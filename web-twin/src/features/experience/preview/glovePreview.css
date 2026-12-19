@@ -1,0 +1,257 @@
+/* Clean two-pane styles for G81 / C82 GlovePreview.
+ * Builds directly on `.p2v2` dark-stage layout so visual language matches TwinTrainingPage.
+ */
+
+.exp-g81-root {
+  color: #f8fafc;
+}
+
+.exp-g81-status-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.exp-g81-hand-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(15, 31, 61, 0.85);
+  border: 1px solid rgba(96, 165, 250, 0.24);
+}
+
+.exp-g81-seg-btn {
+  appearance: none;
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #94a3b8;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.exp-g81-seg-btn.is-active {
+  background: rgba(56, 189, 248, 0.24);
+  color: #e0f2fe;
+}
+
+.exp-g81-stat-phase {
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  color: #bae6fd !important;
+  white-space: nowrap;
+}
+
+/* Glove 2.0C lower/right stage */
+.exp-g81-glove-stage {
+  position: relative;
+  overflow: hidden;
+}
+
+.exp-g81-glove-canvas-wrap {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.exp-g81-glove-canvas-wrap:active {
+  cursor: grabbing;
+}
+
+.exp-g81-loading {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.exp-g81-view-pills {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  z-index: 4;
+  display: inline-flex;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(7, 18, 38, 0.72);
+  border: 1px solid rgba(96, 165, 250, 0.22);
+  backdrop-filter: blur(6px);
+}
+
+.exp-g81-view-pill {
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: transparent;
+  color: #94a3b8;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.exp-g81-view-pill.is-active {
+  background: rgba(56, 189, 248, 0.24);
+  color: #e0f2fe;
+}
+
+.exp-g81-stage-foot {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 6px;
+  z-index: 3;
+  text-align: center;
+  font-size: 10.5px;
+  color: rgba(148, 163, 184, 0.85);
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.exp-g81-fallback-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+}
+
+.exp-g81-fallback-phase {
+  font-size: 12px;
+  font-weight: 600;
+  color: #bae6fd;
+}
+
+/* Right compact controls inside Glove pane */
+.exp-g81-ctrl-col {
+  justify-content: center;
+  gap: 8px;
+}
+
+.exp-g81-ctrl-box {
+  padding: 7px 6px;
+  gap: 5px;
+}
+
+.exp-g81-chip-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.exp-g81-mini-btn {
+  appearance: none;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 31, 61, 0.78);
+  color: #cbd5e1;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.exp-g81-mini-btn.is-wide {
+  grid-column: span 2;
+}
+
+.exp-g81-mini-btn.is-active {
+  background: rgba(14, 165, 233, 0.26);
+  border-color: rgba(56, 189, 248, 0.62);
+  color: #f0f9ff;
+}
+
+.exp-g81-action-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.exp-g81-act-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 31, 61, 0.78);
+  color: #e2e8f0;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.exp-g81-act-btn.is-active {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.6);
+  color: #d1fae5;
+}
+
+.exp-g81-act-btn.is-stop {
+  background: rgba(30, 41, 59, 0.65);
+  color: #cbd5e1;
+}
+
+.exp-g81-act-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Landscape compact fit (~345px tall) */
+.p2v2.is-landscape .exp-g81-ctrl-col {
+  width: 102px;
+  gap: 4px;
+}
+
+.p2v2.is-landscape .exp-g81-ctrl-box {
+  padding: 5px;
+  gap: 4px;
+}
+
+.p2v2.is-landscape .exp-g81-mini-btn {
+  height: 24px;
+  font-size: 11px;
+}
+
+.p2v2.is-landscape .exp-g81-act-btn {
+  height: 25px;
+  font-size: 11px;
+}
+
+.p2v2.is-landscape .exp-g81-status-chip {
+  font-size: 10.5px;
+  padding: 2px 7px;
+}

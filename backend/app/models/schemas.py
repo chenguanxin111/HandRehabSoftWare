@@ -309,6 +309,8 @@ class HealthResponse(BaseModel):
     llmModel: str = "LongCat-2.5"
     llmConfigured: bool = False
     voiceConfigured: bool = False
+    voiceRealtimeConfigured: bool = False
+    voiceCompanionMode: str = "cascade"
     voiceAsrModel: str = "qwen-audio-3.1-asr-flash"
     voiceTtsModel: str = "qwen-audio-3.1-tts-flash"
     voiceTtsVoice: str = "longanyan_v3.1"
@@ -430,9 +432,10 @@ class AgentPrescribeRequest(BaseModel):
     handedness: TrainingHandLiteral = "right"
     latestAssessment: FiveDimAssessment | None = None
     fingerRom: list[float] | None = Field(default=None, min_length=5, max_length=5)
+    availableMinutes: int | None = Field(default=None, ge=3, le=20)
     fatigue: int = Field(default=0, ge=0, le=5)
     difficultyOverride: Literal[1, 2, 3] | None = None
-    userNote: str = Field(default="", max_length=500)
+    userNote: str = Field(default="", max_length=1000)
 
 
 class AgentConfirmRequest(BaseModel):
@@ -471,6 +474,7 @@ class AgentChatRequest(BaseModel):
     activePlanSummary: str | None = Field(default=None, max_length=300)
     recentScores: list[float] | None = Field(default=None, max_length=10)
     latestAssessment: FiveDimAssessment | None = None
+    availableMinutes: int | None = Field(default=None, ge=3, le=20)
     fatigue: int = Field(default=0, ge=0, le=5)
     # 语音播报模式：约束大模型输出 50~90 字口语化短答（无表格/冗长列表）
     voiceMode: bool = False
@@ -485,7 +489,18 @@ class AgentGuideCard(BaseModel):
     docId: str
 
 
+class CoachCard(BaseModel):
+    cardId: str
+    kind: Literal["safety", "calibration", "task", "knowledge", "review"]
+    title: str
+    summary: str
+    evidence: list[str] = Field(default_factory=list)
+    actions: list[str] = Field(default_factory=list)
+    expiresAt: int | None = None
+
+
 class AgentChatResponse(BaseModel):
+    card: CoachCard | None = None
     """Structured response for POST /api/agent/chat."""
 
     threadId: str | None = None

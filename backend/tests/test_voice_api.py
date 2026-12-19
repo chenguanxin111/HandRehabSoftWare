@@ -365,7 +365,9 @@ def test_chat_stream_emits_sse_deltas_and_persists_thread(
     assert done_payload is not None
     assert done_payload["threadId"]
     assert done_payload["reply"] == "".join(deltas)
-    assert done_payload["guideCard"] is not None
+    assert done_payload["guideCard"] is None
+    assert done_payload["card"]["kind"] == "knowledge"
+    assert "咨询" in done_payload["reply"]
     thread = voice_api.client.get(f"/api/agent/threads/{done_payload['threadId']}")
     assert thread.status_code == 200
     assert len(thread.json()["messages"]) == 2
@@ -438,7 +440,7 @@ def test_voice_mode_offline_reply_is_short_and_spoken() -> None:
             )
         )
     ).reply
-    assert pain.startswith("您提到右手有疼痛、麻木或抽筋，请马上停下休息，别硬撑。")
+    assert pain.startswith("请先停止练习") and "就医" in pain
 
 
 def test_voice_mode_accepted_over_http(voice_api: _VoiceApi) -> None:
