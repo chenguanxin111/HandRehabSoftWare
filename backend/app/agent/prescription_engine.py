@@ -178,7 +178,7 @@ class PrescriptionSafetyGuard:
                     continue
                 doc_id = str(c.get("docId", "")).strip()
                 doc = self._kb.get_by_id(doc_id)
-                if doc is not None and doc.doc_id not in seen_ids:
+                if doc is not None and doc in retrieved_docs and doc.doc_id not in seen_ids:
                     verified_citations.append(doc.to_citation())
                     seen_ids.add(doc.doc_id)
 
@@ -190,16 +190,13 @@ class PrescriptionSafetyGuard:
                 seen_ids.add(doc.doc_id)
 
         if safety_downgraded:
-            safety_doc_id = (
-                "kb_safety_pain_stop_01" if pain_flag else "kb_safety_fatigue_02"
-            )
-            safety_doc = self._kb.get_by_id(safety_doc_id)
+            safety_doc = self._kb.get_by_id("app_safety")
             if safety_doc is not None and safety_doc.doc_id not in seen_ids:
                 verified_citations.insert(0, safety_doc.to_citation())
                 verified_citations = verified_citations[:3]
 
         if not verified_citations:
-            fallback_doc = self._kb.get_by_id("kb_safety_non_diagnostic_04")
+            fallback_doc = self._kb.get_by_id("app_report")
             if fallback_doc is not None:
                 verified_citations.append(fallback_doc.to_citation())
 
@@ -399,7 +396,7 @@ class CloudPrescriptionEngine:
         self, req: AgentPrescribeRequest, baseline_rom: Sequence[float] | None
     ) -> list[KnowledgeDoc]:
         tags: list[str] = [req.handedness, _hand_label(req.handedness)]
-        query_parts = [_hand_label(req.handedness), "手部康复 训练方案"]
+        query_parts = [_hand_label(req.handedness), "手部康复 伸展 跟练 训练方案"]
         if req.fatigue >= 4:
             tags.extend(["疲劳", "降档", "安全"])
             query_parts.append("高疲劳 降档 温和舒缓")
@@ -429,7 +426,8 @@ class CloudPrescriptionEngine:
             if req.latestAssessment.overall >= 72:
                 tags.append("果园丰收")
 
-        return [d for d in self._kb.retrieve(" ".join(query_parts), tags=tags, top_k=6)
+        return [d for d in self._kb.retrieve(" ".join(query_parts), tags=tags, top_k=6, purpose="plan",
+                exclusions=["discomfort"] if req.fatigue >= 4 or has_pain_or_spasm_signal(req.userNote) else [])
                 if d.category not in ("tcm", "relaxation") and not CARE.search(d.snippet + d.guidance)][:3]
 
     async def generate(

@@ -33,8 +33,9 @@ import type {
   TaskMode,
   TrainingHand,
 } from "../types/protocol";
-import { scopedStorageKey } from "./authStore";
+import { captureLogin, scopedStorageKey } from "./authStore";
 import {
+  discardPrescription,
   loadAdoptedPrescription,
   loadReplayFrames,
   loadSessionRecords,
@@ -114,7 +115,7 @@ export async function flushPendingPrescriptionConfirms(): Promise<{
   if (pending.length === 0 || isOfflineOnlySession()) {
     return { confirmed: 0, revokedIds: [] };
   }
-  const remaining: PendingPrescriptionConfirm[] = [];
+  const current = captureLogin();
   let confirmed = 0;
   const revokedIds: string[] = [];
   for (const item of pending) {
@@ -123,7 +124,12 @@ export async function flushPendingPrescriptionConfirms(): Promise<{
       item.prescription,
       item.clientEventId
     );
+    if (!current()) break;
+    const queue = loadPendingPrescriptionConfirms();
+    if (!queue.some(q => q.clientEventId === item.clientEventId)) continue;
     if (res.ok) {
+      savePendingPrescriptionConfirms(queue.filter(q => q.clientEventId !== item.clientEventId));
+      if (loadAdoptedPrescription(item.handedness)?.prescriptionId !== item.prescription.prescriptionId) continue;
       confirmed += 1;
       saveAdoptedPrescription(
         {
@@ -137,15 +143,36 @@ export async function flushPendingPrescriptionConfirms(): Promise<{
       );
     } else if (res.reason === "revoked") {
       revokedIds.push(item.prescription.prescriptionId);
-    } else {
-      remaining.push(item);
+      savePendingPrescriptionConfirms(queue.filter(q => q.clientEventId !== item.clientEventId));
+      discardPrescription(item.handedness, item.prescription.prescriptionId);
     }
   }
-  savePendingPrescriptionConfirms(remaining);
   return { confirmed, revokedIds };
 }
 
-let syncInFlight: Promise<FullSyncResult> | null = null;
+// A rejected confirmation never replaces the previous plan. Only transport
+// failure is eligible for an offline adoption.
+export async function adoptPlan(hand: TrainingHand, plan: RehabPrescription) {
+  const current = captureLogin();
+  if (plan.handedness !== hand || plan.status === "revoked" || plan.status === "superseded") return "revoked";
+  const id = `confirm_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  const res = await confirmCloudPrescription(hand, plan, id);
+  if (!current()) return "changed";
+  if (!res.ok && res.reason === "revoked") {
+    discardPrescription(hand, plan.prescriptionId);
+    return "revoked";
+  }
+  if (!res.ok && res.reason !== "network") return "error";
+  savePendingPrescriptionConfirms(loadPendingPrescriptionConfirms().filter(q => q.handedness !== hand));
+  const saved = saveAdoptedPrescription({
+    ...plan, handedness: hand, adoptedAt: res.ok ? res.adoptedAt : Date.now(),
+    version: res.ok ? res.version : undefined,
+  }, hand);
+  if (!res.ok) queuePendingPrescriptionConfirm(hand, saved, id);
+  return res.ok ? "synced" : "pending";
+}
+
+let syncInFlight: { current: () => boolean; run: Promise<FullSyncResult> } | null = null;
 
 export interface FullSyncResult {
   reachable: boolean;
@@ -229,13 +256,14 @@ function cloudItemToLocalRecord(item: CloudSessionItem): LocalSessionRecord | nu
 async function flushPendingDeletes(): Promise<Set<string>> {
   const pending = loadPendingDeletes();
   if (pending.length === 0) return new Set();
-  const remaining: string[] = [];
+  const current = captureLogin();
+  if (isOfflineOnlySession()) return new Set(pending);
   for (const sid of pending) {
     const ok = await deleteCloudSession(sid);
-    if (!ok) remaining.push(sid);
+    if (!current()) return new Set();
+    if (ok) savePendingDeletes(loadPendingDeletes().filter(id => id !== sid));
   }
-  savePendingDeletes(remaining);
-  return new Set(remaining);
+  return new Set(loadPendingDeletes());
 }
 
 /** 记录删除墓碑并立即尝试静默删除云端记录（断网时留待下次重连补删）。 */
@@ -252,6 +280,7 @@ export async function syncSingleRecordInBackground(
   record: LocalSessionRecord,
   frames: readonly HandStateFrame[]
 ): Promise<boolean> {
+  const current = captureLogin();
   if (isOfflineOnlySession()) return false;
   try {
     const compact = compactFramesForCloud(frames);
@@ -259,7 +288,7 @@ export async function syncSingleRecordInBackground(
     if (compact.length > 0) frameMap.set(record.sessionId, compact);
 
     const res = await syncLocalSessionsToCloud([record], frameMap);
-    if (!res) return false;
+    if (!current() || !res) return false;
     markSessionsSynced(res.syncedIds);
 
     const localBase = loadBaseline(record.handedness);
@@ -278,15 +307,17 @@ export async function syncSingleRecordInBackground(
 
 /** 执行一次完整双向静默同步（带单飞并发锁）：清墓碑 -> 推本地未同步 -> 拉云端新增记录/基线/处方。 */
 export function syncAllForCurrentUser(): Promise<FullSyncResult> {
-  if (syncInFlight) return syncInFlight;
-  const run = performFullSync().finally(() => {
-    syncInFlight = null;
+  if (syncInFlight?.current()) return syncInFlight.run;
+  const current = captureLogin();
+  const run = performFullSync(current).finally(() => {
+    if (syncInFlight?.run === run) syncInFlight = null;
   });
-  syncInFlight = run;
+  syncInFlight = { current, run };
   return run;
 }
 
-async function performFullSync(): Promise<FullSyncResult> {
+async function performFullSync(current: () => boolean): Promise<FullSyncResult> {
+  const stale: FullSyncResult = {reachable:false, uploadedCount:0, pulledCount:0, pendingCount:0, records:[]};
   if (isOfflineOnlySession()) {
     const localOnly = loadSessionRecords();
     return {
@@ -303,7 +334,9 @@ async function performFullSync(): Promise<FullSyncResult> {
 
   // 1. 先执行待删墓碑与待同步方案确认，防已删记录“复活”或离线采纳丢失
   const stillPendingDeletes = await flushPendingDeletes();
+  if (!current()) return stale;
   await flushPendingPrescriptionConfirms();
+  if (!current()) return stale;
 
   // 2. 推送本地未同步记录（含抽样回放帧）
   const localRecords = loadSessionRecords();
@@ -317,12 +350,14 @@ async function performFullSync(): Promise<FullSyncResult> {
     for (const rec of unsynced.slice(0, 10)) {
       if (rec.hasReplay) {
         const frames = await loadReplayFrames(rec.sessionId);
+        if (!current()) return stale;
         if (frames.length > 0) {
           frameMap.set(rec.sessionId, compactFramesForCloud(frames));
         }
       }
     }
     const pushRes = await syncLocalSessionsToCloud(unsynced, frameMap);
+    if (!current()) return stale;
     if (pushRes) {
       reachable = true;
       uploadedCount = pushRes.syncedIds.length;
@@ -332,6 +367,7 @@ async function performFullSync(): Promise<FullSyncResult> {
 
   // 3. 拉取云端会话列表并合并（过滤尚未删掉的墓碑）
   const cloudList = await fetchCloudSessions(60);
+  if (!current()) return stale;
   if (cloudList !== null) {
     reachable = true;
     const beforeIds = new Set(loadSessionRecords().map((r) => r.sessionId));
@@ -349,6 +385,7 @@ async function performFullSync(): Promise<FullSyncResult> {
     for (const hand of hands) {
       const localBase = loadBaseline(hand);
       const cloudBase = await fetchCloudBaseline(hand);
+      if (!current()) return stale;
       if (cloudBase && cloudBase.source !== "mock_glove" && (!localBase || cloudBase.createdAt > localBase.capturedAt)) {
         saveBaseline(
           buildBaseline(cloudBase.fingerRom, cloudBase.createdAt),
@@ -358,12 +395,15 @@ async function performFullSync(): Promise<FullSyncResult> {
         void pushCloudBaseline(hand, localBase.fingerRom, localBase.capturedAt);
       }
 
-      const localRx = loadAdoptedPrescription(hand);
+      const before = loadAdoptedPrescription(hand);
       const cloudRx = await fetchLatestCloudPrescription(hand);
-      if (
-        cloudRx &&
-        (!localRx || (cloudRx.adoptedAt ?? 0) > (localRx.adoptedAt ?? 0))
-      ) {
+      if (!current()) return stale;
+      const localRx = loadAdoptedPrescription(hand);
+      if (cloudRx === undefined || loadPendingPrescriptionConfirms().some(q => q.handedness === hand) ||
+          before?.prescriptionId !== localRx?.prescriptionId || before?.adoptedAt !== localRx?.adoptedAt) continue;
+      if (cloudRx === null) {
+        if (localRx) discardPrescription(hand, localRx.prescriptionId);
+      } else if (!localRx || (cloudRx.version ?? 0) >= (localRx.version ?? 0)) {
         saveAdoptedPrescription(cloudRx, hand);
       }
     }
@@ -386,13 +426,15 @@ async function performFullSync(): Promise<FullSyncResult> {
 export async function hydrateReplayFrames(
   sessionId: string
 ): Promise<HandStateFrame[]> {
+  const current = captureLogin();
   const local = await loadReplayFrames(sessionId);
+  if (!current()) return [];
   if (local.length > 0) return local;
 
   const remote = await fetchCloudReplayFrames(sessionId);
-  if (remote && remote.length > 0) {
+  if (current() && remote && remote.length > 0) {
     await saveReplayFrames(sessionId, remote);
-    return remote;
+    return current() ? remote : [];
   }
   return [];
 }

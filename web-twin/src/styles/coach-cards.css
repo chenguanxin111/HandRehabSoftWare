@@ -1,0 +1,31 @@
+.coach-prompts,.coach-actions,.coach-memory-heading,.coach-memory>label {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+}
+.coach-prompts { margin:4px 0 10px; }
+.coach-prompts button,.coach-link,.coach-memory button,.coach-actions button {
+  font:inherit; font-size:14px; font-weight:600; color:#12665e; border:1px solid #b8dfd8;
+  background:#f3fbf9; border-radius:14px; padding:9px 12px; min-height:42px;
+}
+.coach-prompts button { flex:1; padding-inline:6px; white-space:nowrap; }
+.coach-actions button:first-child { background:#126b63; color:white; border-color:#126b63; }
+.coach-link { background:transparent; border:0; align-self:flex-start; text-align:left; }
+.coach-title { display:flex; align-items:center; gap:8px; margin:4px 0 8px; line-height:1.4; }
+.coach-title strong { font-size:16px; color:#183445; }
+.coach-title span { color:#13685d; background:#d7f5ea; font-size:12px; border-radius:7px; padding:4px 7px; flex-shrink:0; }
+.coach-title.is-safety span { background:#ffe2dd; color:#9d301d; }
+.coach-title.is-calibration span,.coach-title.is-knowledge span { background:#e5efff; color:#22599a; }
+.coach-basis,.coach-memory small,.coach-save small { display:block; color:#50667a; line-height:1.6; font-size:13px; overflow-wrap:anywhere; }
+.coach-save,.coach-memory { display:grid; gap:8px; background:#f2faf8; color:#153c38;
+  border:1px solid #cce6df; padding:14px; border-radius:16px; font-size:15px; }
+.coach-memory-heading,.coach-memory>label { justify-content:space-between; }
+.coach-memory select { min-height:44px; padding:0 10px; border:1px solid #b3d6cd; background:white;
+  color:#1a453f; font:inherit; border-radius:10px; }
+.coach-memory input { accent-color:#147e70; width:18px; height:18px; vertical-align:middle; }
+.coach-actions,.coach-save { margin-top:6px; }
+.coach-actions button:disabled,.coach-link:disabled { opacity:.55; }
+@media(max-width:360px){.coach-prompts button{font-size:13px}.coach-prompts{gap:4px}}
+
+.p5a-msg .p5a-cite-pill { align-self:flex-start; border:1px solid #d6e4ee; background:#f7fafc;
+  color:#47617a; font-size:13px; font-weight:500; border-radius:12px; padding:8px 11px; }
+.p5a-msg.is-bot .coach-basis { margin:4px 0; }
+.coach-actions button,.coach-link,.coach-save,.coach-memory { line-height:1.45; }

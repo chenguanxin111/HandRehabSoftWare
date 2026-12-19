@@ -167,3 +167,14 @@ export function verifyOfflineAccount(
     role: "patient",
   };
 }
+
+// In-flight work belongs to one login, even when the same user signs in again.
+export function captureLogin() {
+  const initial = loadAuthSession();
+  return () => {
+    const current = loadAuthSession();
+    return current?.user.userId === initial?.user.userId &&
+      current?.token === initial?.token && current?.loginMode === initial?.loginMode &&
+      current?.loggedInAt === initial?.loggedInAt;
+  };
+}

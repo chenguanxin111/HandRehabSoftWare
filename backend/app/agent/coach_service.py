@@ -17,7 +17,7 @@ import re
 import time
 import uuid
 
-from app.agent.triage import CARE, CARE_REPLY, PAUSE_REPLY, STOP, has_observation, limits
+from app.agent.triage import ACTIVITY_LIMIT, CARE, CARE_REPLY, PAUSE_REPLY, STOP, has_observation, limits
 from app.models.schemas import CoachCard
 from typing import Any, AsyncIterator, Sequence
 
@@ -139,10 +139,11 @@ class RehabCoachService:
             return AgentChatResponse(
                 generatedBy="offline_rules", safetyTriggered=kind == "safety", reply=body,
                 card=CoachCard(cardId=uuid.uuid4().hex, kind=kind, title=title, summary=body,
-                               actions=list(actions), evidence=list(evidence)),
+                               actions=list(actions), evidence=list(evidence), hand=req.handedness),
             )
 
-        if has_pain_or_spasm_signal(text) or req.fatigue >= 4:
+        if (has_pain_or_spasm_signal(text) or req.fatigue >= 4
+                or (req.latestAssessment and req.latestAssessment.userFeedback.fatigue >= 4)):
             return reply("safety", "请先暂停练习", PAUSE_REPLY, ["feedback"])
         if STOP.search(text):
             return reply("safety", "暂停练习", "请暂停本轮，确认屏幕已停止计次。", ["pause"])
@@ -152,44 +153,120 @@ class RehabCoachService:
                          if req.voiceMode else CARE_REPLY)
         if ("左手" in text and hand == "右手") or ("右手" in text and hand == "左手"):
             return reply("knowledge", "确认手别", f"当前选中{hand}，请先切换到需要查看的手，避免混用记录。", ["change_hand"])
-        finger, minutes = limits(text)
-        if finger is not None:
-            budget = f"你今天有 {minutes} 分钟。" if minutes is not None else ""
-            return reply("knowledge", "确认可用动作", budget + f"你只想练{hand}{FINGER_NAMES_ZH[finger]}。当前还没有独立单指计次，不能用整手或对指任务替代。")
-        if "乒乓" in text:
-            return reply("knowledge", "回球玩法还未开放", "目前可选模型跟练或果园抓放。你更想安静跟练，还是用游戏练习？")
-        if "手套" in text and re.search("控制|连接|启动|弯|伸|舵机", text):
-            return reply("knowledge", "手套未连接", "当前无法控制实体手套。动作预览不能作为实际完成的练习。")
-        if _wants_plan(text) and any(has_pain_or_spasm_signal(t.content) for t in req.history[-4:] if t.role == "user"):
-            return reply("safety", "先复核近期不适", "你刚提到过不适，本轮不自动恢复或增加练习。请先确认是否适合继续。", ["feedback"])
+        if "手套" in text:
+            return reply("knowledge", "手套尚未连接", "当前只能预览四指动作，不能控制实体手套。预览不会计入档案。")
+        prefs = req.preferences if req.preferences and req.preferences.enabled else None
+        _, minutes = limits(text)
+        budget = minutes if minutes is not None else req.availableMinutes
         observed = has_observation(req.latestAssessment)
-        if req.voiceMode and not req.threadId and _wants_plan(text):
+        measured = observed or any(baseline_rom or [])
+        match = re.search("大拇指|拇指|食指|中指|无名指|小指", text)
+        finger = FINGER_NAMES_ZH.index(match[0].replace("大拇指", "拇指")) if match else None
+        play = bool(re.search("乒乓|打球|回球", text))
+        quiet = bool(re.search("跟练|安静|不想打球|不要打球", text))
+        task = _wants_plan(text) or play or quiet or bool(re.search("单指|只练|太快|时间不够|怎么练|取景失败", text))
+        if re.search("报告|评估结果|得分|进步|上次练|复盘", text) and not re.search("生成|调整", text):
+            result = req.review or req.latestAssessment
+            if not result:
+                return reply("calibration", f"先了解{hand}", "尚无可复盘的同侧有效记录。", ["calibrate"])
+            if result.mode == "twin_single_finger":
+                m = result.singleFinger
+                desc = "旧记录缺少目标指或有效范围，无法比较。"
+                if m and m.range:
+                    desc = (f"{FINGER_NAMES_ZH[m.targetFinger]}可见角度为 {m.range.minOpenDeg:.0f}° 至 "
+                            f"{m.range.maxFlexDeg:.0f}°。其他手指未评估。")
+                    if m.uncountedReasons:
+                        desc += "未计原因包括" + "、".join(x.label for x in m.uncountedReasons[:2]) + "。"
+            else:
+                values = [f"{name} {value:.0f}°" for name, value in zip(FINGER_NAMES_ZH, result.fingerRom) if value > 0]
+                desc = "本次画面中的屈伸幅度为" + "、".join(values) + "。"
+            return reply("review", f"{hand}训练记录", desc + "单次记录不能判断恢复程度。",
+                         ["archive"], [result.sessionId])
+        if task and (any(has_pain_or_spasm_signal(t.content) for t in req.history[-4:] if t.role == "user")
+                     or (prefs and prefs.reason == "discomfort")):
+            return reply("safety", "先复核近期不适", "近期有不适反馈，先暂停练习，向康复专业人员确认后再安排训练。", ["feedback"])
+        if req.voiceMode and not req.threadId and task:
             return reply("knowledge", "请在助手中调整", "训练过程中不切换方案。请结束后到助手页查看并确认新方案。")
-        if not observed and not any(baseline_rom or []) and (_wants_plan(text) or re.search("报告|评估|弱指|怎么练|进步", text)):
-            return reply("calibration", f"先了解{hand}", f"没有可用的{hand}测量记录，请先校准或查看动作示范。", ["calibrate"])
-        if minutes is not None and minutes < 3 and _wants_plan(text):
-            return reply("knowledge", "时间有限", "现有完整任务超出你的可用时间。可以先看示范，也可以稍后再练。")
-        if observed and re.search("报告|评估|得分|进步|上次练", text) and not _wants_plan(text):
-            result = req.latestAssessment
-            values = [f"{name} {value:.0f}°" for name, value in zip(FINGER_NAMES_ZH, result.fingerRom) if value > 0]
-            return reply("review", f"{hand}最近一次记录",
-                         f"最近一次任务完成度 {result.dimensions.completion:.0f} 分。可见屈伸幅度为" +
-                         "、".join(values) + "。仅反映本次画面，不能据此判断恢复程度。", evidence=[result.sessionId])
+        if ACTIVITY_LIMIT.search(text):
+            return reply("safety", "需要确认活动限制", "目前无法判断哪些动作适合你。先不要启动任务，请让康复专业人员确认。", ["feedback"])
+        if task and budget is not None and budget < 3:
+            return reply("knowledge", "时间有限", "完整任务可能超出本次可用时间。可以先了解玩法，稍后再练。")
+        if task and finger == 0:
+            return reply("knowledge", "拇指不支持单指屈伸", "单指跟练和乒乓仅支持食指到小指，不会自动改为整手任务。")
+        if re.search("取景失败|追踪不到|手出框|丢手", text) or (task and prefs and prefs.reason == "tracking" and not (match or quiet or play)):
+            return self._product_card(req, "tracking", "上次反馈取景困难" if prefs and prefs.reason == "tracking" else None)
+        if task and prefs and prefs.reason == "time" and budget is None:
+            return reply("knowledge", "先确认可用时间", "上次你反馈时间不够。今天大约有几分钟？")
+        generic = bool(re.search("今天|练什么|推荐|上次|下次", text)) and not _infer_difficulty_override(text)
+        if task and (play or quiet or finger or "单指" in text or (prefs and generic and (prefs.view or prefs.finger or prefs.reason == "pace"))):
+            if not finger and prefs:
+                finger = prefs.finger
+            if not finger:
+                intro = "根据上次的节奏反馈，建议选无倒计时回球或安静跟练。" if prefs and prefs.reason == "pace" else ""
+                return reply("knowledge", "选择目标指", intro + f"今天想用{hand}的食指、中指、无名指还是小指？")
+            label = hand + FINGER_NAMES_ZH[finger]
+            prefix = f"本次可用 {budget} 分钟。" if budget else ""
+            if prefs and prefs.reason == "pace":
+                prefix += "上次你觉得节奏太快，本次可以选择安静跟练或让球等你。"
+            if finger not in req.calibratedFingers:
+                response = reply("calibration", f"先了解{label}", prefix + "缺少该指的有效记录。可先打开单指跟练，完成一次可见的屈伸并结束，建立该指参考范围。", ["calibrate"])
+                response.card = response.card.model_copy(update={"hand": req.handedness, "finger": finger})
+                return response
+            tennis = not quiet and (play or (prefs and prefs.view == "table_tennis"))
+            name = "指尖乒乓" if tennis else "单指跟练"
+            basis = None
+            if prefs and prefs.reason == "pace":
+                basis = "上次反馈节奏太快"
+            elif prefs and prefs.view and not (quiet or play):
+                basis = "采用你保存的玩法偏好"
+            body = prefix + ("球在落点等你，漏接不加练。" if tennis else "按屏幕提示完成屈曲和伸回。") + "沿用该指当前目标，启动前可以改选玩法。"
+            result = reply("task", label + " · " + name, body, ["start", "decline"])
+            doc = self._kb.get_by_id("app_tennis" if tennis else "app_single")
+            if doc:
+                result.citations = [doc.to_citation()]
+            result.card = result.card.model_copy(update={
+                "hand": req.handedness, "finger": finger, "basis": basis,
+                "view": "table_tennis" if tennis else "guided", "evidence": [d.docId for d in result.citations],
+                "expiresAt": int(time.time()*1000) + 1800000,
+            })
+            return result
+        if not measured and (task or re.search("评估|弱指", text)):
+            return reply("calibration", f"先了解{hand}", f"没有可用的{hand}测量记录，请先校准。", ["calibrate"])
         if re.search("跟着动|一起动|联动|分不开|带着动", text):
             return reply("knowledge", "先看清是哪根手指在动",
                          "相邻手指可能一起活动，遮挡也可能影响画面。可以先看慢速回放，不必强行固定其他手指。仅凭画面无法判断原因。")
+        if not task or (not _wants_plan(text) and not play and not quiet):
+            known = self._kb.retrieve(text, purpose="chat", top_k=1)
+            if known and re.search("怎么计|不计|怎么操作|玩法|出框|怎么接|镜头|漏接|怎么练|怎么做|如何", text):
+                return self._product_card(req, known[0].doc_id.removeprefix("app_"))
+            if not known:
+                return reply("knowledge", "暂时缺少依据", "没有找到适用的已核实资料。我可以解释动作计次、取景或你的训练记录。")
         return None
 
+    def _product_card(self, req, key, basis=None):
+        doc = self._kb.get_by_id("app_" + key)
+        if not doc or doc.review_status != "product":
+            return None
+        return AgentChatResponse(
+            generatedBy="offline_rules", reply=doc.snippet, citations=[doc.to_citation()],
+            card=CoachCard(cardId=uuid.uuid4().hex, kind="knowledge", hand=req.handedness,
+                           title=doc.title, summary=doc.snippet, evidence=[doc.doc_id], basis=basis),
+        )
+
     @staticmethod
-    def _decorate(response):
+    def _decorate(response, req):
         if response.card is not None:
             return response
         plan = response.prescriptionCard
+        if plan:
+            response.citations = plan.knowledgeCitations
         title = (plan.planSummary.title if plan and plan.planSummary else
                  response.guideCard.title if response.guideCard else "动作与训练解答")
         response.card = CoachCard(
             cardId=plan.prescriptionId if plan else uuid.uuid4().hex,
-            kind="task" if plan else "knowledge", title=title, summary=response.reply[:240],
+            basis=("采用你保存的常用时间" if plan and req.preferences and req.preferences.minutes
+                   and limits(req.message)[1] is None else None),
+            hand=req.handedness, kind="task" if plan else "knowledge", title=title, summary=response.reply[:240],
             evidence=[item.docId for item in response.citations],
             actions=["adopt", "decline"] if plan else [],
             expiresAt=int(time.time() * 1000) + 86400000 if plan else None,
@@ -212,7 +289,7 @@ class RehabCoachService:
     ]:
         hand_zh = "左手" if req.handedness == "left" else "右手"
         pain_flag = safety_triggered = False  # risk turns exit before retrieval
-        docs = [doc for doc in self._kb.retrieve(req.message, tags=[hand_zh], top_k=6)
+        docs = [doc for doc in self._kb.retrieve(req.message, tags=[hand_zh], top_k=6, purpose="chat")
                 if doc.category not in ("relaxation", "tcm") and not CARE.search(doc.snippet + doc.guidance)][:3]
 
         prescription_card: RehabPrescription | None = None
@@ -251,7 +328,7 @@ class RehabCoachService:
         fixed = self._check_turn(req, baseline_rom)
         if fixed:
             return fixed
-        return self._decorate(await self._chat(req, baseline_rom=baseline_rom, recent_scores=recent_scores))
+        return self._decorate(await self._chat(req, baseline_rom=baseline_rom, recent_scores=recent_scores), req)
 
     async def _chat(
         self,
@@ -331,7 +408,7 @@ class RehabCoachService:
             return
         async for item in self._stream(req, baseline_rom=baseline_rom, recent_scores=recent_scores):
             if item["event"] == "done":
-                self._decorate(item["response"])
+                self._decorate(item["response"], req)
             yield item
 
     async def _stream(

@@ -166,7 +166,7 @@ export interface ClinicalRef {
 export interface UserFeedback {
   /** 主观疲劳度 1（轻松）~ 5（疲劳），0 表示跳过。 */
   fatigue: number;
-  mood: "great" | "calm" | "tired";
+  mood: "great" | "calm" | "tired" | "unknown";
   note: string;
 }
 
@@ -179,23 +179,28 @@ export interface DataHonesty {
 export type SyncStatus = "local_only" | "synced";
 
 /** 对齐 01-architecture-and-protocol.md §4.4 的五维结算报告。 */
+export interface SingleFingerMeasurement {
+  targetFinger: 1 | 2 | 3 | 4;
+  range: { minOpenDeg: number; maxFlexDeg: number } | null;
+  uncountedReasons: { code: string; label: string; count: number }[];
+  algorithm: "single-v1";
+  flexTargetDeg: number;
+  openMaxDeg: number;
+  holdMs: number;
+}
+
 export interface FiveDimAssessment {
+  singleFinger?: SingleFingerMeasurement | null;
   sessionId: string;
   mode: TaskMode;
   durationSec: number;
   overall: number;
   dimensions: FiveDimScores;
   fingerRom: [number, number, number, number, number];
-  fingerStatus: [
-    FingerStatus,
-    FingerStatus,
-    FingerStatus,
-    FingerStatus,
-    FingerStatus,
-  ];
+  fingerStatus: [FingerStatus, FingerStatus, FingerStatus, FingerStatus, FingerStatus] | null;
   /** 最弱手指下标（0~4），-1 表示五指均达标。 */
   weakestFinger: number;
-  clinicalRef: ClinicalRef;
+  clinicalRef?: ClinicalRef | null;
   evidence: AssessmentEvidence[];
   userFeedback: UserFeedback;
   dataHonesty: DataHonesty;
@@ -203,6 +208,8 @@ export interface FiveDimAssessment {
 }
 
 export interface KnowledgeCitation {
+  source?: string | null;
+  version?: string | null;
   docId: string;
   title: string;
   snippet: string;

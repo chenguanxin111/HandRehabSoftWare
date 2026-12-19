@@ -32,12 +32,18 @@ class KnowledgeDoc:
     tags: tuple[str, ...]
     snippet: str
     guidance: str
+    source: str = ""
+    version: str = ""
+    review_status: str = "pending"
+    applicable_to: tuple[str, ...] = ()
+    exclude_when: tuple[str, ...] = ()
+    action_refs: tuple[str, ...] = ()
 
     def to_citation(self) -> KnowledgeCitation:
         return KnowledgeCitation(
             docId=self.doc_id,
             title=self.title,
-            snippet=self.snippet,
+            snippet=self.snippet, source=self.source, version=self.version,
         )
 
 
@@ -98,6 +104,11 @@ class KnowledgeRetriever:
                             tags=tuple(str(t).lower() for t in item.get("tags", [])),
                             snippet=str(item.get("snippet", "")),
                             guidance=str(item.get("guidance", "")),
+                            source=item.get("source", ""), version=item.get("version", ""),
+                            review_status=item.get("reviewStatus", "pending"),
+                            applicable_to=tuple(item.get("applicableTo", [])),
+                            exclude_when=tuple(item.get("excludeWhen", [])),
+                            action_refs=tuple(item.get("actionRefs", [])),
                         )
                     )
 
@@ -135,6 +146,8 @@ class KnowledgeRetriever:
         tags: Iterable[str] | None = None,
         categories: Sequence[str] | None = None,
         top_k: int = 3,
+        purpose: str | None = None,
+        exclusions: Iterable[str] = (),
     ) -> list[KnowledgeDoc]:
         """Rank knowledge documents by BM25 + exact clinical tag match bonus."""
         if not self._docs:
@@ -155,6 +168,12 @@ class KnowledgeRetriever:
             if allowed_cats is not None and doc.category not in allowed_cats:
                 continue
 
+            if purpose and (
+                doc.review_status not in ("product", "reviewed") or not doc.source or not doc.version
+                or purpose not in doc.applicable_to or set(exclusions).intersection(doc.exclude_when)
+                or not any(t in query_lower or t in extra_tags for t in doc.tags)
+            ):
+                continue
             tf = self._doc_tfs[idx]
             dl = self._doc_lens[idx]
             score = 0.0
@@ -175,6 +194,8 @@ class KnowledgeRetriever:
                 scored.append((score, -idx, doc))
 
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        if not scored and purpose:
+            return []
         if not scored:
             # Always provide deterministic fallback citations from safety + assessment.
             fallback = [

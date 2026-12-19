@@ -16,6 +16,7 @@ import {
   ChevronLeft,
   Eye,
   Info,
+  Repeat,
   RotateCcw,
   Camera,
   CameraOff,
@@ -50,6 +51,7 @@ import {
   ScreenRotateIcon,
 } from "../components/TwinTrainingWidgets";
 import { evaluateFiveDim } from "../evaluator/fiveDimEvaluator";
+import { getActiveUserId } from "../storage/authStore";
 import { setPendingSettlement } from "../storage/localArchive";
 import { GuideHandCanvas } from "../twin/GuideHandCanvas";
 import {
@@ -87,6 +89,10 @@ import {
   DEFAULT_SINGLE_FINGER_CONFIG,
   type SingleFingerConfig,
 } from "../training/singleFingerTracker";
+import {
+  acquireSharedSingleFingerSession,
+  clearSharedSingleFingerSession,
+} from "../training/sharedSingleFingerSession";
 import {
   RealtimeCoachEngine,
   type ProactiveCoachCue,
@@ -142,6 +148,8 @@ export interface TwinTrainingPageProps {
   glovePreview?: boolean;
   onSwitchExpectedHand: (hand: TrainingHand) => void;
   onSwitchTargetFinger?: (finger: FourFinger) => void;
+  /** 单指主动训练无缝切到指尖乒乓（继承同一任务的已完成次数、有效时长与风险暂停态）。 */
+  onSwitchToTableTennis?: (hand: TrainingHand, finger: FourFinger) => void;
   onBack: () => void;
   /** 评估完成后直接开始跟练（切换到训练入口）。 */
   onStartTraining: () => void;
@@ -157,6 +165,7 @@ export function TwinTrainingPage({
   glovePreview = false,
   onSwitchExpectedHand,
   onSwitchTargetFinger,
+  onSwitchToTableTennis,
   onBack,
   onStartTraining,
   onCompleteToReport,
@@ -238,6 +247,29 @@ export function TwinTrainingPage({
       ...thresholds,
     };
   }, [expectedHand, initialFinger]);
+  const activeUserId = getActiveUserId();
+  const sharedSingleSession = useMemo(() => {
+    if (glovePreview || assessment || mode !== "single_finger") return null;
+    return acquireSharedSingleFingerSession({
+      userId: activeUserId,
+      hand: expectedHand,
+      config: singleFingerCfg,
+      initialView: "guided",
+    });
+  }, [glovePreview, assessment, mode, activeUserId, expectedHand, singleFingerCfg]);
+
+  // 若从指尖乒乓切回时处于暂停或风险暂停态，立即继承锁定
+  useEffect(() => {
+    if (!sharedSingleSession) return;
+    const s = sharedSingleSession.getSnapshot();
+    if (s.safetyLocked) {
+      setPaused(true);
+      setEmergencyPaused(true);
+    } else if (s.paused) {
+      setPaused(true);
+    }
+  }, [sharedSingleSession]);
+
   const { snapshot, feedback, reset } = useTwinTraining(
     source,
     mode,
@@ -249,6 +281,7 @@ export function TwinTrainingPage({
       paused: frozen,
       config: extCfg,
       singleFingerConfig: singleFingerCfg,
+      sharedSingleSession,
     }
   );
 
@@ -424,13 +457,14 @@ export function TwinTrainingPage({
     pauseAt.current ??= Date.now();
     setPaused(true);
     if (risk) setEmergencyPaused(true);
+    sharedSingleSession?.pause(risk);
     setCompanionEnabled(false);
     clearPlaybackTimers();
     streamSpeakerRef.current?.cancel();
     stopSpeaking();
     setAiReplyText(risk ? pauseReply : "已暂停，点击继续重新就位");
     setCompanionError(null);
-  }, [clearPlaybackTimers]);
+  }, [clearPlaybackTimers, sharedSingleSession]);
   useEffect(() => {
     if (!frozen && pauseAt.current !== null) {
       startedAtRef.current += Date.now() - pauseAt.current;
@@ -447,7 +481,7 @@ export function TwinTrainingPage({
           completed: gloveState.totalRepsCompleted,
           target: GLOVE_TOTAL_REPS,
         }
-      : { hand: expectedHand, mode, completed: mode === "pinch" ? snapshot.pinchTotal : snapshot.totalReps, target: mode === "pinch" ? DEFAULT_PINCH_CONFIG.repsPerFinger * 4 : snapshot.repsPerSet * snapshot.targetSets },
+      : { hand: expectedHand, mode, finger: mode === "single_finger" ? snapshot.singleFingerTarget : undefined, completed: mode === "pinch" ? snapshot.pinchTotal : snapshot.totalReps, target: mode === "pinch" ? DEFAULT_PINCH_CONFIG.repsPerFinger * 4 : snapshot.repsPerSet * snapshot.targetSets },
     disable: () => setCompanionEnabled(false),
     phase: setCompanionPhase, error: setCompanionError, pause: pauseSession,
     reply: setAiReplyText, user: setUserBubbleText
@@ -613,6 +647,7 @@ export function TwinTrainingPage({
   }, [assessment, mode, deliverProactiveCue, glovePreview]);
 
   const restartTraining = useCallback(() => {
+    if (emergencyPausedRef.current) return;
     handledRef.current = false;
     recordedFramesRef.current = [];
     lastRecordTsRef.current = 0;
@@ -666,16 +701,25 @@ export function TwinTrainingPage({
         ? DEFAULT_PINCH_CONFIG.repsPerFinger * 4
         : ctx.snapshot.repsPerSet * ctx.snapshot.targetSets;
 
+    const sharedFrames =
+      ctx.mode === "single_finger" && sharedSingleSession && sharedSingleSession.frames.length > 0
+        ? [...sharedSingleSession.frames]
+        : recordedFramesRef.current;
+    const effectiveDurationSec =
+      ctx.mode === "single_finger" && sharedSingleSession && sharedSingleSession.getSnapshot().activeMs > 0
+        ? Math.max(1, sharedSingleSession.getSnapshot().activeMs / 1000)
+        : durationSec;
+
     // 单指模式且全为真实视觉帧时，更新按手别、按指别个人校准
     if (
       ctx.mode === "single_finger" &&
       ctx.snapshot.singleFingerRom &&
-      recordedFramesRef.current.length > 0 &&
-      recordedFramesRef.current.every(
+      sharedFrames.length > 0 &&
+      sharedFrames.every(
         (f) => f.source === "vision_rear" || f.source === "vision_front"
       )
     ) {
-      const src = recordedFramesRef.current[0].source as "vision_rear" | "vision_front";
+      const src = sharedFrames[0].source as "vision_rear" | "vision_front";
       saveFingerCalibration({
         hand: ctx.expectedHand,
         finger: ctx.snapshot.singleFingerTarget,
@@ -687,11 +731,17 @@ export function TwinTrainingPage({
     }
 
     const assessmentObj = evaluateFiveDim({
-      sessionId: `${taskMode}_${Date.now()}`,
+      sessionId: sharedSingleSession?.sessionId ?? `${taskMode}_${Date.now()}`,
       mode: taskMode,
-      frames: recordedFramesRef.current,
+      singleFinger: sharedSingleSession ? {
+        targetFinger: sharedSingleSession.targetFinger, range: sharedSingleSession.getSnapshot().singleFingerRom,
+        uncountedReasons: sharedSingleSession.getSnapshot().uncountedReasons, algorithm: "single-v1",
+        flexTargetDeg: sharedSingleSession.config.flexTargetDeg, openMaxDeg: sharedSingleSession.config.openMaxDeg,
+        holdMs: sharedSingleSession.config.holdMs,
+      } : undefined,
+      frames: sharedFrames,
       baseline: ctx.baseline,
-      durationSec,
+      durationSec: effectiveDurationSec,
       taskMetrics: {
         completedReps,
         targetReps,
@@ -703,7 +753,7 @@ export function TwinTrainingPage({
       handedness: ctx.expectedHand,
       completedReps,
       targetReps,
-      frames: recordedFramesRef.current,
+      frames: sharedFrames,
       createdAt: Date.now(),
       targetFinger:
         ctx.mode === "single_finger" ? ctx.snapshot.singleFingerTarget : null,
@@ -711,8 +761,12 @@ export function TwinTrainingPage({
       singleFingerRom:
         ctx.mode === "single_finger" ? ctx.snapshot.singleFingerRom : null,
     });
+    if (ctx.mode === "single_finger") {
+      sharedSingleSession?.end();
+      clearSharedSingleFingerSession();
+    }
     onCompleteToReport();
-  }, [clearPlaybackTimers, onCompleteToReport]);
+  }, [clearPlaybackTimers, onCompleteToReport, sharedSingleSession]);
 
   const settleRef = useRef(goToSettlementReport);
   settleRef.current = goToSettlementReport;
@@ -720,6 +774,7 @@ export function TwinTrainingPage({
   /** Level 1 本地快捷指令执行器（0ms 响应，直接播放预制百炼 MP3，不走大模型）。 */
   const executeLocalCommand = useCallback(
     (cmd: LocalVoiceCommand, reply: string, clipId: string) => {
+      if (emergencyPausedRef.current) return;
       const ctx = liveCtxRef.current;
       setAiReplyText(reply);
       if (["reset", "switch_left", "switch_right", "mode_pinch", "mode_extension"].includes(cmd)
@@ -1227,10 +1282,17 @@ export function TwinTrainingPage({
     userCaption: userBubbleText,
     controlsVariant: "topbar",
     singleRowVoice: true,
-    resume: () => setPaused(false),
+    resume: () => {
+      if (sharedSingleSession && !sharedSingleSession.resume()) return;
+      setPaused(false);
+    },
     enable: () => setCompanionEnabled(true),
     end: () => {
-      if (glovePreview || emergencyPaused || assessment) return onBack();
+      if (emergencyPaused) {
+        if (sharedSingleSession) clearSharedSingleFingerSession();
+        return onBack();
+      }
+      if (glovePreview || assessment) return onBack();
       if (handledRef.current) return;
       handledRef.current = true;
       goToSettlementReport();
@@ -1269,6 +1331,21 @@ export function TwinTrainingPage({
         </div>
 
         <div className="p2v2-top-actions">
+          {!glovePreview && mode === "single_finger" && onSwitchToTableTennis && (
+            <button
+              type="button"
+              disabled={emergencyPaused || snapshot.done}
+              className="tt-switch-view-btn"
+              title="保留已完成次数与有效时长，切到 3D 指尖乒乓回球玩法"
+              onClick={() => {
+                sharedSingleSession?.switchView("table_tennis");
+                onSwitchToTableTennis(expectedHand, snapshot.singleFingerTarget);
+              }}
+            >
+              <Repeat size={14} />
+              <span>指尖乒乓</span>
+            </button>
+          )}
           <button
             type="button"
             className={`p2v2-iconbtn ${isLandscape ? "is-on" : ""}`}

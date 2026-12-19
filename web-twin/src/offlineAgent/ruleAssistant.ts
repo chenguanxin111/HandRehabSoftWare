@@ -1,3 +1,6 @@
+import productDocs from "../../../backend/knowledge/kb_product.json";
+import { fingerFromText, readMemory, type Preference } from "../storage/coachMemory";
+import { loadFingerCalibration } from "../training/baselineStore";
 import { readMinutes, statedMinutes } from "../storage/coachPreferences";
 import { hasDiscomfort, wantsPause, pauseReply, careReply, careQuestion } from "../training/triage";
 import type { CoachCard } from "../types/experience";
@@ -18,31 +21,13 @@ import type {
 import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import { handLabelZh, type HandBaseline } from "../training/baselineStore";
 
-export const OFFLINE_KNOWLEDGE_BASE: readonly KnowledgeCitation[] = [
-  {
-    docId: "kb_rom_ext_01",
-    title: "单指伸展与握持协同训练指南",
-    snippet:
-      "先以五指伸展激活主动伸指肌群，再配合任务导向抓握，有助于降低异常屈曲代偿。",
-  },
-  {
-    docId: "local_visibility",
-    title: "镜头取景提示",
-    snippet: "让手腕和指尖完整入镜，避开逆光与遮挡。",
-  },
-  {
-    docId: "kb_safety_load_03",
-    title: "居家康复安全边界与疲劳降载",
-    snippet:
-      "遵循无痛、循序渐进原则；主观疲劳达到 4 级以上或出现疼痛抽筋时立即停止并下调强度。",
-  },
-  {
-    docId: "kb_pinch_indep_04",
-    title: "拇指对指与手指独立分离练习",
-    snippet:
-      "食指至小指依次与拇指指腹轻触，其余三指保持自然伸直，减少非目标指伴随弯曲。",
-  },
-];
+function product(id: string): KnowledgeCitation {
+  const doc = productDocs.find(d => d.docId === "app_" + id && d.reviewStatus === "product");
+  if (!doc) throw new Error("Missing bundled product guide " + id);
+  const {docId, title, snippet, version, source} = doc;
+  return {docId, title, snippet, version, source};
+}
+export const OFFLINE_KNOWLEDGE_BASE = ["extension","tracking","safety","pinch"].map(product);
 
 export const SAFETY_NOTICE_ZH =
   "本建议仅供居家康复与手部日常养护参考，不构成医疗诊断；若出现刺痛、麻木或抽筋请立即停止休息。";
@@ -204,6 +189,11 @@ export interface AssistantMessage {
   citations?: readonly KnowledgeCitation[];
   safetyTriggered?: boolean;
   card?: CoachCard;
+  dismissed?: boolean;
+  preference?: Preference;
+  preferenceHandled?: boolean;
+  contextKey?: string;
+  pendingView?: "guided" | "table_tennis";
 }
 
 export function createInitialAssistantMessages(
@@ -227,8 +217,7 @@ export function createInitialAssistantMessages(
       role: "assistant",
       sourceLabel: plan.generatedBy === "offline_rules" ? "端侧方案" : "云端方案",
       text: intro,
-      planCard: latestAssessment && latestAssessment.userFeedback.fatigue < 4 && plan.userConfirmed ? plan : undefined,
-      citations: [OFFLINE_KNOWLEDGE_BASE[0]],
+
     },
   ];
 }
@@ -325,81 +314,91 @@ export function buildFingerSpecificOfflineReply(params: {
 }
 
 export function buildOfflineReply(
-  userText: string,
-  hand: TrainingHand,
-  plan: RehabPrescription,
-  latestAssessment?: FiveDimAssessment | null,
-  baseline?: HandBaseline | null
+  userText: string, hand: TrainingHand, _plan: RehabPrescription,
+  latestAssessment?: FiveDimAssessment | null, baseline?: HandBaseline | null,
+  recent = latestAssessment, blocked = false
 ): AssistantMessage {
   const q = userText.trim();
-  const handZh = handLabelZh(hand);
-  const id = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-
-  const base = { id, role: "assistant" as const, sourceLabel: "端侧提示" };
-  if (hasDiscomfort(q) || wantsPause(q) || (latestAssessment?.userFeedback.fatigue ?? 0) >= 4) {
-    return { ...base, safetyTriggered: true, text: pauseReply };
-  }
-  if (careQuestion(q)) return { ...base, text: careReply };
-  if (q.includes(hand === "left" ? "右手" : "左手")) {
-    return { ...base, text: "当前选中" + handZh + "，请先切换手别再查看记录。" };
-  }
-  if (/手套/.test(q)) return { ...base, text: "手套尚未连接，不能控制舵机，动作预览不计入个人档案。" };
-  if (/只(?:能|想|要)?(?:练|训练)|单独练|乒乓/.test(q)) {
-    return { ...base, text: "当前不能用整手开合或对指代替单指任务。该玩法尚未开放。" };
-  }
-  if (!latestAssessment && !baseline && /报告|评估|方案|计划|强度|训练|练什么|怎么练|调整/.test(q)) {
-    const text = "还没有可用的" + handZh + "记录，请先校准。";
-    return { ...base, text, card: { cardId: id, kind: "calibration", title: "先了解当前手别",
-      summary: text, evidence: [], actions: ["calibrate"], expiresAt: null } };
-  }
-
-  if (/报告|分数|几分|评估结果|读懂/.test(q)) {
-    return buildReportExplainOfflineReply(hand, latestAssessment ?? null, plan);
-  }
-
-  if (/方案|微调|强度|太难|调整|降低|轻柔|进阶|常规/.test(q)) {
-    const diff: 1 | 2 | 3 = /轻柔|降低|慢|简单/.test(q)
-      ? 1
-      : /进阶|加强|挑战/.test(q)
-        ? 3
-        : 2;
-    const availableMinutes = statedMinutes(q);
-    if (availableMinutes !== null && availableMinutes < 3) {
-      return { ...base, text: "完整任务超出了当前可用时间，可以先看示范。" };
-    }
-    const adjusted = generateOfflinePrescription({
-      availableMinutes,
-      hand,
-      latestAssessment,
-      baseline,
-      difficultyOverride: diff,
-    });
-    return {
-      id,
-      role: "assistant",
-      sourceLabel: "离线规则",
-      text: `已为您的**${handZh}**整理好【${adjusted.planSummary.intensityLabel}档】训练方案（目标约 ${adjusted.targetFlexionDeg}° · 预计 ${adjusted.planSummary.durationMin} 分钟），可以直接点下方「一键采纳」同步到首页。`,
-      planCard: adjusted,
-      citations: [OFFLINE_KNOWLEDGE_BASE[0], OFFLINE_KNOWLEDGE_BASE[2]],
-    };
-  }
-
-  if (/对指|伸展|苹果|动作|代偿|抖|怎么练/.test(q)) {
-    return {
-      id,
-      role: "assistant",
-      sourceLabel: "离线规则",
-      text: `居家训练 3 个小口诀：\n1. **前臂垫稳**：把小臂轻靠在桌面上，减少手腕和肩膀借力。\n2. **慢起慢落**：握拳和张开都保持匀速，到位后轻轻停顿 1 秒。\n3. **不痛优先**：感到不适请停止，避免强行掰动。`,
-      citations: [OFFLINE_KNOWLEDGE_BASE[0], OFFLINE_KNOWLEDGE_BASE[3]],
-    };
-  }
-
-  return {
-    id,
-    role: "assistant",
-    sourceLabel: "离线规则",
-    text: `收到！当前处于离线规则模式，为您推荐**${handZh}**的「${plan.planSummary.title}」。您也可以点顶部状态胶囊配置云端服务器地址，连接云端智能体获得更深入的个性化解答。`,
-    planCard: plan,
-    citations: [OFFLINE_KNOWLEDGE_BASE[0]],
+  const side = handLabelZh(hand);
+  const id = "msg_" + Date.now();
+  const mem = readMemory(hand);
+  const pref: Preference = mem.enabled ? mem : {};
+  const answer = (kind: CoachCard["kind"], title: string, text: string,
+    actions: CoachCard["actions"] = [], detail: Partial<CoachCard> = {},
+    citations: readonly KnowledgeCitation[] = []): AssistantMessage => ({
+    id, role: "assistant", text, sourceLabel: "端侧助手", safetyTriggered: kind === "safety", citations,
+    card: {cardId: id, hand, kind, title, summary:text, actions, evidence:citations.map(c => c.docId),
+      expiresAt: kind === "task" || kind === "calibration" ? Date.now()+1800000 : null, ...detail},
+  });
+  const explain = (key: string, basis?: string) => {
+    const doc = product(key);
+    return answer("knowledge", doc.title, doc.snippet, [], {basis}, [doc]);
   };
+  if (hasDiscomfort(q) || wantsPause(q) || (recent?.userFeedback.fatigue ?? 0) >= 4)
+    return answer("safety", "请先暂停练习", pauseReply, ["feedback"], {}, [product("safety")]);
+  if (careQuestion(q)) return answer("knowledge","需要先确认是否适用",careReply);
+  if (q.includes(hand === "left" ? "右手" : "左手"))
+    return answer("knowledge","确认手别","当前选中" + side + "，请先切换手别再查看记录。",["change_hand"]);
+  if (/手套/.test(q)) return answer("knowledge","手套尚未连接","当前只能预览四指动作，预览不计入训练记录。");
+  const calibration = () => answer("calibration", "先了解" + side, "还没有可用的同侧测量记录，请先校准。",["calibrate"]);
+  if (/报告|分数|评估结果|复盘|进步|上次练/.test(q) && !/调整|生成/.test(q)) {
+    if (!recent) return calibration();
+    const m = recent.singleFinger;
+    const text = recent.mode === "twin_single_finger"
+      ? m?.range ? FINGER_NAMES_ZH[m.targetFinger] + "可见角度 " + Math.round(m.range.minOpenDeg) +
+          "° 至 " + Math.round(m.range.maxFlexDeg) + "°。其他手指未评估。" +
+          (m.uncountedReasons.length ? "未计原因包括" + m.uncountedReasons.map(r => r.label).join("、") + "。" : "")
+        : "这条旧记录缺少目标指或可用范围，无法比较。"
+      : "本次任务完成度 " + Math.round(recent.dimensions.completion) + "%。画面中的屈伸幅度为" +
+        recent.fingerRom.map((v,i) => v > 0 ? FINGER_NAMES_ZH[i] + Math.round(v) + "°" : "").filter(Boolean).join("、") + "。";
+    return answer("review", side + "训练记录", text + "单次记录不能判断恢复程度。",["archive"],{evidence:[recent.sessionId]});
+  }
+  if (/术后|骨折|禁止|不能弯|不能伸|医嘱|限制活动/.test(q))
+    return answer("safety","需要确认活动限制","请先暂停训练，让康复专业人员确认可用动作。",["feedback"]);
+  const requested = fingerFromText(q);
+  const play = /乒乓|打球|回球/.test(q);
+  const quiet = /跟练|安静|不想打球|不要打球/.test(q);
+  const task = /推荐|安排|方案|调整|强度|轻柔|训练|计划|练什么|怎么练|练习|单指|只练|想练|太快|分钟|时间不够|取景失败/.test(q) || play || quiet;
+  if (task && (blocked || pref.reason === "discomfort"))
+    return answer("safety","先复核近期不适","近期有不适反馈。本轮先暂停，请向康复专业人员确认。",["feedback"]);
+  const budget = statedMinutes(q) ?? pref.minutes;
+  if (task && budget != null && budget < 3)
+    return answer("knowledge","时间有限","完整任务可能超出可用时间，可以先了解玩法。");
+  if (task && /拇指/.test(q)) return answer("knowledge","拇指不支持单指屈伸","单指跟练和乒乓仅支持食指到小指，不会改为整手任务。");
+  if (/取景失败|追踪不到|手出框|丢手/.test(q) || (task && pref.reason === "tracking" && !requested && !play && !quiet))
+    return explain("tracking", pref.reason === "tracking" ? "上次反馈取景困难" : undefined);
+  if (task && pref.reason === "time" && budget == null)
+    return answer("knowledge","先确认可用时间","上次反馈时间不足，今天大约有几分钟？");
+  const generic = /今天|练什么|推荐|上次|下次/.test(q) && !/常规|轻柔|进阶/.test(q);
+  if (task && (requested || play || quiet || /单指/.test(q) || (generic && (pref.view || pref.finger || pref.reason === "pace")))) {
+    const finger = requested ?? pref.finger;
+    const slow = pref.reason === "pace" ? "上次你觉得节奏太快，本次可选无倒计时回球或安静跟练。" : "";
+    if (!finger) return answer("knowledge","选择目标指",slow + "今天想用" + side + "的食指、中指、无名指还是小指？");
+    const label = side + FINGER_NAMES_ZH[finger];
+    const budgetText = budget ? "本次可用 " + budget + " 分钟。" : "";
+    if (!loadFingerCalibration(hand, finger)) return answer("calibration", "先了解" + label,
+      budgetText + slow + "缺少该指的有效记录。请打开单指跟练，完成可见的屈伸并结束，建立该指参考范围。",["calibrate"],{finger});
+    const tennis = !quiet && (play || pref.view === "table_tennis");
+    const basis = pref.reason === "pace" ? "上次反馈节奏太快" :
+      pref.view && !quiet && !play ? "采用你保存的玩法偏好" : undefined;
+    const doc = product(tennis ? "tennis" : "single");
+    return answer("task", label + (tennis ? " · 指尖乒乓" : " · 单指跟练"),
+      budgetText + doc.snippet + "沿用当前目标，不增加训练量。",["start","decline"],
+      {finger, view:tennis ? "table_tennis" : "guided", basis}, [doc]);
+  }
+  if (/怎么做|怎么练|如何|玩法/.test(q) && !/计划|方案/.test(q)) {
+    const known = productDocs.find(d => d.tags.some(t => q.includes(t)));
+    if (known) return explain(known.docId.slice(4));
+  }
+  if (task) {
+    if (!latestAssessment && !baseline) return calibration();
+    const level = /轻柔|降低|慢|简单/.test(q) ? 1 : /进阶|加强|挑战/.test(q) ? 3 : /常规/.test(q) ? 2 : undefined;
+    const rx = generateOfflinePrescription({availableMinutes:budget,hand,latestAssessment,baseline,difficultyOverride:level});
+    return {...answer("task",rx.planSummary.title,rx.rationale,["adopt","decline"],
+      {cardId:rx.prescriptionId, basis:pref.minutes && !statedMinutes(q) ? "使用已保存的常用时间" : null},
+      rx.knowledgeCitations),planCard:rx};
+  }
+  const doc = productDocs.find(d => d.tags.some(t => q.includes(t)));
+  if (doc) return explain(doc.docId.slice(4));
+  return answer("knowledge","暂时缺少依据","没有找到适用的资料。我可以解释动作计次、取景或你的训练记录。");
 }

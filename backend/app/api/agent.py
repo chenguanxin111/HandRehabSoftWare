@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from starlette.datastructures import UploadFile
 
 from app.api.auth import resolve_authorized_user
-from app.agent.triage import CARE, has_observation, has_pain_or_spasm_signal, limits
+from app.agent.triage import ACTIVITY_LIMIT, CARE, STOP, has_observation, has_pain_or_spasm_signal, limits
 from app.agent.coach_service import coach_service
 from app.agent.prescription_engine import prescription_engine
 from app.agent.retriever import retriever
@@ -26,6 +26,7 @@ from app.models.schemas import (
     AgentAsrResponse,
     AgentChatRequest,
     AgentChatResponse,
+    CoachPreferences,
     AgentConfirmRequest,
     AgentConfirmResponse,
     AgentPrescribeRequest,
@@ -68,6 +69,16 @@ def _voice_error(status_code: int, code: str, message: str) -> JSONResponse:
     )
 
 
+def _latest_observation(uid: str, hand: TrainingHandLiteral) -> FiveDimAssessment | None:
+    """Include single finger fatigue for safety, even though scores are not comparable."""
+    for row in db.list_sessions(user_id=uid, handedness=hand, limit=10):
+        if row["source"] in ("vision_front", "vision_rear") and row.get("assessment"):
+            result = FiveDimAssessment.model_validate(row["assessment"])
+            if "mock_glove" not in result.dataHonesty.sourcesUsed:
+                return result
+    return None
+
+
 def _load_hand_context(
     user_id: str, handedness: TrainingHandLiteral
 ) -> tuple[list[float] | None, list[float], FiveDimAssessment | None]:
@@ -76,13 +87,11 @@ def _load_hand_context(
     baseline_rom = baseline["fingerRom"] if baseline and baseline["source"] in ("vision_front", "vision_rear") else None
 
     recent = db.list_sessions(user_id=user_id, handedness=handedness, limit=6)
-    recent = [row for row in recent if row["source"] in ("vision_front", "vision_rear")
+    recent = [row for row in recent if row["mode"] != "twin_single_finger" and row["source"] in ("vision_front", "vision_rear")
               and "mock_glove" not in ((row.get("assessment") or {}).get("dataHonesty") or {}).get("sourcesUsed", [])]
-    recent_scores = [
-        float(s["overallScore"])
-        for s in recent
-        if s.get("overallScore") is not None
-    ]
+    # Historical rows do not carry a comparable scoring version. Never infer
+    # recovery by aggregating different exercises.
+    recent_scores: list[float] = []
     latest_assessment: FiveDimAssessment | None = None
     for s in recent:
         if s.get("assessment") is not None:
@@ -117,14 +126,20 @@ async def generate_prescription(
     )
     enriched_req = (
         payload
-        if payload.latestAssessment is not None or stored_assessment is None
+        if (payload.latestAssessment is not None and payload.latestAssessment.mode != "twin_single_finger")
         else payload.model_copy(update={"latestAssessment": stored_assessment})
     )
 
     finger, minutes = limits(payload.userNote)
-    if has_pain_or_spasm_signal(payload.userNote) or payload.fatigue >= 4 or CARE.search(payload.userNote):
+    latest = _latest_observation(effective_uid, payload.handedness)
+    if (ACTIVITY_LIMIT.search(payload.userNote) or STOP.search(payload.userNote)
+            or (latest and latest.userFeedback.fatigue >= 4)
+            or has_pain_or_spasm_signal(payload.userNote) or payload.fatigue >= 4 or CARE.search(payload.userNote)
+            or (payload.latestAssessment and payload.latestAssessment.userFeedback.fatigue >= 4)
+            or (authorization and db.coach_preferences(effective_uid, payload.handedness).get("reason") == "discomfort")):
         raise HTTPException(409, "safety_review_required")
-    if finger is not None or "乒乓" in payload.userNote or (minutes is not None and minutes < 3):
+    if (finger is not None or any(word in payload.userNote for word in ("单指", "打球", "乒乓", "手套"))
+            or (minutes is not None and minutes < 3)):
         raise HTTPException(409, "unsupported_request")
     if enriched_req.latestAssessment and not has_observation(enriched_req.latestAssessment):
         raise HTTPException(409, "calibration_required")
@@ -225,6 +240,51 @@ def get_latest_prescription(
     return RehabPrescription.model_validate(raw)
 
 
+def _memory_owner(authorization: str | None) -> str:
+    if not authorization:
+        raise HTTPException(401, "authentication_required")
+    return resolve_authorized_user(authorization)
+
+
+@router.get("/preferences/{hand}", response_model=CoachPreferences)
+def get_preferences(hand: TrainingHandLiteral, authorization: str | None = Header(default=None)):
+    return db.coach_preferences(_memory_owner(authorization), hand)
+
+
+@router.put("/preferences/{hand}", response_model=CoachPreferences)
+def put_preferences(hand: TrainingHandLiteral, payload: CoachPreferences,
+                    authorization: str | None = Header(default=None)):
+    try:
+        return db.coach_preferences(_memory_owner(authorization), hand, payload.model_dump())
+    except ValueError:
+        raise HTTPException(409, "memory_conflict")
+
+
+def _prepare_chat(payload: AgentChatRequest, uid: str, authorization: str | None):
+    if payload.threadId and not db.thread_matches(payload.threadId, uid, payload.handedness):
+        raise HTTPException(403, "thread_owner_mismatch")
+    baseline, scores, whole = _load_hand_context(uid, payload.handedness)
+    prefs = None
+    if authorization:
+        saved = CoachPreferences.model_validate(db.coach_preferences(uid, payload.handedness))
+        if saved.enabled and (payload.memoryRevision is None or saved.revision == payload.memoryRevision):
+            prefs = saved
+    incoming = payload.latestAssessment
+    if incoming and incoming.mode != "twin_single_finger" and has_observation(incoming):
+        whole = incoming
+    review = incoming if incoming and has_observation(incoming) else None
+    latest = _latest_observation(uid, payload.handedness)
+    if not review:
+        review = latest
+    fatigue = max(payload.fatigue, review.userFeedback.fatigue if review else 0,
+                  latest.userFeedback.fatigue if latest else 0)
+    req = payload.model_copy(update={
+        "userId": uid, "recentScores": [], "latestAssessment": whole, "review": review, "preferences": prefs, "fatigue": fatigue,
+        "availableMinutes": payload.availableMinutes or (prefs.minutes if prefs else None),
+    })
+    return req, baseline, scores
+
+
 @router.post("/chat", response_model=AgentChatResponse)
 async def chat_with_coach(
     payload: AgentChatRequest,
@@ -232,14 +292,8 @@ async def chat_with_coach(
 ) -> AgentChatResponse:
     """Conversational AI rehabilitation assistant with persistent thread & 3-layer context."""
     effective_uid = resolve_authorized_user(authorization, payload.userId)
-    baseline_rom, recent_scores, stored_assessment = _load_hand_context(
-        effective_uid, payload.handedness
-    )
-    enriched_req = (
-        payload
-        if payload.latestAssessment is not None or stored_assessment is None
-        else payload.model_copy(update={"latestAssessment": stored_assessment})
-    )
+    enriched_req, baseline_rom, recent_scores = _prepare_chat(payload, effective_uid, authorization)
+
     response = await coach_service.chat(
         enriched_req,
         baseline_rom=baseline_rom,
@@ -268,14 +322,7 @@ async def chat_with_coach_stream(
 ) -> StreamingResponse:
     """Server-Sent Events streaming chat endpoint for low-latency text + sentence-sliced TTS."""
     effective_uid = resolve_authorized_user(authorization, payload.userId)
-    baseline_rom, recent_scores, stored_assessment = _load_hand_context(
-        effective_uid, payload.handedness
-    )
-    enriched_req = (
-        payload
-        if payload.latestAssessment is not None or stored_assessment is None
-        else payload.model_copy(update={"latestAssessment": stored_assessment})
-    )
+    enriched_req, baseline_rom, recent_scores = _prepare_chat(payload, effective_uid, authorization)
 
     async def event_stream() -> AsyncIterator[str]:
         async for item in coach_service.chat_stream(

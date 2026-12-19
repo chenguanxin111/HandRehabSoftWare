@@ -1,3 +1,5 @@
+import { actionContext } from "../offlineAgent/cardActions";
+import { readMemory } from "../storage/coachMemory";
 /**
  * P05b 个性化康复方案详情页（图形化 + 精细矢量循环动图演示 + 竖排四周目标）：
  * 1. 顶部精简蓝卡：左/右手高亮小图 + 当前角度→渐进目标进度条（去冗长文本）；
@@ -20,10 +22,9 @@ import {
 } from "lucide-react";
 
 import {
-  confirmCloudPrescription,
   requestCloudPrescription,
 } from "../adapters/backendClient";
-import { queuePendingPrescriptionConfirm } from "../storage/cloudSync";
+import { adoptPlan } from "../storage/cloudSync";
 import { BottomSheet } from "../components/BottomSheet";
 import { HandIllustration } from "../components/HandIllustration";
 import {
@@ -35,7 +36,6 @@ import { readMinutes } from "../storage/coachPreferences";
 import {
   loadAdoptedPrescription,
   loadSessionRecords,
-  saveAdoptedPrescription,
 } from "../storage/localArchive";
 import { handLabelZh, loadBaseline } from "../training/baselineStore";
 import {
@@ -72,13 +72,14 @@ export function PlanDetailPage({
     () => allRecords.filter((r) => r.handedness === hand),
     [allRecords, hand]
   );
-  const latestAssessment = handRecords[0]?.assessment ?? null;
+  const latestAssessment = handRecords.find(r => r.mode !== "twin_single_finger")?.assessment ?? null;
   const baseline = useMemo(() => loadBaseline(hand), [hand]);
   const adoptedPlan = useMemo(() => loadAdoptedPrescription(hand), [hand]);
   const preferredMinutes = useMemo(() => readMinutes(hand), [hand]);
   const handZh = handLabelZh(hand);
-  const canPlan = Boolean((latestAssessment?.fingerRom ?? baseline?.fingerRom)?.some(v => v > 0)) &&
-    (latestAssessment?.userFeedback.fatigue ?? 0) < 4;
+  const [openedContext] = useState(() => actionContext(hand));
+  const canPlan = readMemory(hand).reason !== "discomfort" && Boolean((latestAssessment?.fingerRom ?? baseline?.fingerRom)?.some(v => v > 0)) &&
+    (handRecords[0]?.assessment.userFeedback.fatigue ?? 0) < 4;
 
   const initialPlan = useMemo(
     () =>
@@ -225,29 +226,17 @@ export function PlanDetailPage({
   };
 
   const handleAdopt = async () => {
-    const saved = saveAdoptedPrescription(activePlan, hand);
-    const clientEventId = `confirm_${saved.prescriptionId}_${Date.now()}`;
-    const res = await confirmCloudPrescription(hand, saved, clientEventId);
-    if (res.ok) {
-      saveAdoptedPrescription(
-        {
-          ...saved,
-          adoptedAt: res.adoptedAt,
-          version: res.version,
-          status: "adopted",
-        },
-        hand
-      );
-      onAdopted();
+    if (cloudBusy || !canPlan) return;
+    if (openedContext !== actionContext(hand)) {
+      setCloudTip("档案或方案已变化，请重新打开确认");
       return;
     }
-    if (res.reason === "revoked") {
-      setCloudTip("该方案已被撤回，无法采纳");
-      return;
-    }
-    queuePendingPrescriptionConfirm(hand, saved, clientEventId);
-    setCloudTip("已存本机生效，待联网同步");
-    onAdopted();
+    setCloudBusy(true);
+    const result = await adoptPlan(hand, activePlan);
+    setCloudBusy(false);
+    if (result === "synced" || result === "pending") onAdopted();
+    else if (result !== "changed") setCloudTip(result === "revoked"
+      ? "该方案已撤回或被替代，请刷新方案" : "无法确认方案，请检查登录状态后重试");
   };
 
   return (

@@ -1,3 +1,6 @@
+import { generateOfflinePrescription, buildOfflineReply } from "../src/offlineAgent/ruleAssistant";
+import { readMemory, updateMemory } from "../src/storage/coachMemory";
+import { saveFingerCalibration } from "../src/training/baselineStore";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -5,6 +8,7 @@ import {
   saveAuthSession,
 } from "../src/storage/authStore";
 import {
+  adoptPlan, flushPendingPrescriptionConfirms, loadPendingPrescriptionConfirms, queuePendingPrescriptionConfirm,
   compactFramesForCloud,
   hydrateReplayFrames,
   loadPendingDeletes,
@@ -12,6 +16,7 @@ import {
   syncAllForCurrentUser,
 } from "../src/storage/cloudSync";
 import {
+  saveAdoptedPrescription, loadAdoptedPrescription,
   loadReplayFrames,
   loadSessionRecords,
   saveCompletedSession,
@@ -127,6 +132,59 @@ describe("cloudSync bidirectional archive sync", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("discards a late response after switching logins without touching either queue", async () => {
+    const login = (id: string) => saveAuthSession({ token:id, loginMode:"cloud", loggedInAt:1,
+      user:{ userId:id, username:id, role:"patient", displayName:id } });
+    const plan = generateOfflinePrescription({hand:"right"});
+    login("a");
+    saveAdoptedPrescription(plan,"right");
+    queuePendingPrescriptionConfirm("right",plan,"evt-a");
+    let finish!: (r: Response) => void;
+    vi.stubGlobal("fetch",()=>new Promise<Response>(resolve=>{ finish=resolve; }));
+    const pending = flushPendingPrescriptionConfirms();
+    login("b");
+    queuePendingPrescriptionConfirm("right",{...plan,prescriptionId:"other"},"evt-b");
+    finish(Response.json({confirmed:true,version:2}));
+    await pending;
+    expect(loadAdoptedPrescription("right")).toBeNull();
+    expect(loadPendingPrescriptionConfirms().map(q=>q.clientEventId)).toEqual(["evt-b"]);
+    login("a");
+    expect(loadPendingPrescriptionConfirms().map(q=>q.clientEventId)).toEqual(["evt-a"]);
+  });
+
+  it("does not activate rejected plans or keep a revoked pending plan", async ()=>{
+    const plan = generateOfflinePrescription({hand:"right"});
+    const old = {...plan,prescriptionId:"old"};
+    saveAdoptedPrescription(old,"right");
+    vi.stubGlobal("fetch",async()=>new Response(null,{status:409}));
+    expect(await adoptPlan("right",plan)).toBe("revoked");
+    expect(loadAdoptedPrescription("right")?.prescriptionId).toBe("old");
+    saveAdoptedPrescription(plan,"right");
+    queuePendingPrescriptionConfirm("right",plan,"evt");
+    await flushPendingPrescriptionConfirms();
+    expect(loadAdoptedPrescription("right")).toBeNull();
+    expect(loadPendingPrescriptionConfirms()).toHaveLength(0);
+  });
+
+  it("offers only calibrated, consented finger tasks and forgets them on clear", ()=>{
+    saveAuthSession({ token:"",loginMode:"offline",loggedInAt:1,
+      user:{userId:"offline",username:"offline",displayName:"offline",role:"patient"} });
+    const plan = generateOfflinePrescription({hand:"right"});
+    const ask = (text:string)=>buildOfflineReply(text,"right",plan);
+    expect(ask("我只能练食指，今天只有3分钟").card?.kind).toBe("calibration");
+    updateMemory("right",{source:"chat",finger:1,view:"table_tennis",reason:"pace"});
+    expect(readMemory("left").view).toBeUndefined();
+    saveFingerCalibration({hand:"right",finger:1,minOpenDeg:12,maxFlexDeg:60,capturedAt:1,source:"vision_front"});
+    expect(ask("今天练什么").card).toMatchObject({kind:"task",finger:1,view:"table_tennis",basis:"上次反馈节奏太快"});
+    expect(ask("手麻，可以热敷吗").card?.kind).toBe("safety");
+    expect(ask("手麻，可以热敷吗").card?.actions).not.toContain("start");
+    updateMemory("right","clear");
+    expect(ask("今天练什么").card?.kind).toBe("calibration");
+    updateMemory("right","disable");
+    updateMemory("right",{view:"guided"});
+    expect(readMemory("right").view).toBeUndefined();
   });
 
   it("compacts replay frames and strips landmarks21 for lightweight cloud upload", () => {

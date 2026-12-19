@@ -31,7 +31,7 @@ describe("evaluateFiveDim", () => {
     expect(report.fingerStatus).toEqual(["green", "green", "green", "green", "green"]);
     expect(report.syncStatus).toBe("local_only");
     expect(report.dataHonesty.missingChannels).toEqual(["tension5", "imu"]);
-    expect(report.clinicalRef.fmaUeMax).toBe(66);
+    expect(report.clinicalRef?.fmaUeMax).toBe(66);
     expect(report.evidence).toHaveLength(5);
   });
 
@@ -45,9 +45,9 @@ describe("evaluateFiveDim", () => {
     });
 
     expect(report.weakestFinger).toBe(2);
-    expect(["red", "yellow"]).toContain(report.fingerStatus[2]);
-    expect(report.fingerStatus[1]).toBe("green");
-    expect(report.fingerStatus[3]).toBe("green");
+    expect(["red", "yellow"]).toContain(report.fingerStatus?.[2]);
+    expect(report.fingerStatus?.[1]).toBe("green");
+    expect(report.fingerStatus?.[3]).toBe("green");
     const recs = buildShortRecommendations(report);
     expect(recs).toHaveLength(3);
     expect(recs.some((tip) => tip.includes("中指"))).toBe(true);

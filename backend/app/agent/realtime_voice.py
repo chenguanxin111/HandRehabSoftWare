@@ -54,7 +54,7 @@ def context(raw: dict) -> dict:
     hand = raw.get("hand")
     mode = raw.get("mode")
     out = {"hand": hand if hand in ("left", "right") else "unknown",
-           "mode": mode if mode in ("extension", "pinch", "orchard", "single_finger") else "unknown"}
+           "mode": mode if mode in ("extension", "pinch", "orchard", "single_finger", "table_tennis") else "unknown"}
     for key in ("completed", "target", "finger"):
         value = raw.get(key)
         if type(value) is int and 0 <= value <= 10000:
@@ -153,7 +153,7 @@ class Relay:
         if name == "get_user_rehab_profile":
             return {"current": self.state, **profile(self.uid, self.state["hand"])}
         if name == "search_rehab_knowledge":
-            docs = retriever.retrieve(str(args.get("query", ""))[:120], top_k=4)
+            docs = retriever.retrieve(str(args.get("query", ""))[:120], top_k=4, purpose="chat")
             return {"references": [{"id": d.doc_id, "title": d.title, "text": d.guidance[:140]}
                                   for d in docs if d.category not in ("tcm", "relaxation")
                                   and not CARE.search(d.title + d.guidance)][:2]}

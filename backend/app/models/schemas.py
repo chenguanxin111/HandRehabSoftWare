@@ -234,6 +234,27 @@ class FiveDimDimensions(BaseModel):
     completion: float = Field(..., ge=0.0, le=100.0)
 
 
+class FingerRange(BaseModel):
+    minOpenDeg: float
+    maxFlexDeg: float
+
+
+class RejectionCount(BaseModel):
+    code: str
+    label: str
+    count: int = Field(ge=0)
+
+
+class SingleFingerMeasurement(BaseModel):
+    targetFinger: Literal[1, 2, 3, 4]
+    range: FingerRange | None = None
+    uncountedReasons: list[RejectionCount] = Field(default_factory=list)
+    algorithm: Literal["single-v1"]
+    flexTargetDeg: float
+    openMaxDeg: float
+    holdMs: int
+
+
 class FiveDimAssessment(BaseModel):
     """Complete deterministic 5-dimensional biomechanical assessment report."""
 
@@ -245,10 +266,11 @@ class FiveDimAssessment(BaseModel):
     overall: float = Field(..., ge=0.0, le=100.0)
     dimensions: FiveDimDimensions
     fingerRom: list[float] = Field(..., min_length=5, max_length=5)
-    fingerStatus: list[FingerStatusLiteral] = Field(
+    fingerStatus: list[FingerStatusLiteral] | None = Field(
         ..., min_length=5, max_length=5
     )
     weakestFinger: int | None = Field(default=None, ge=-1, le=4)
+    singleFinger: SingleFingerMeasurement | None = None
     clinicalRef: ClinicalRef | None = None
     evidence: list[EvidenceItem]
     userFeedback: UserFeedback
@@ -262,6 +284,8 @@ class KnowledgeCitation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     docId: str = Field(..., min_length=1)
+    source: str | None = None
+    version: str | None = None
     title: str = Field(..., min_length=1)
     snippet: str = Field(..., min_length=1)
 
@@ -469,6 +493,18 @@ class AgentChatTurn(BaseModel):
     content: str = Field(..., min_length=1, max_length=2000)
 
 
+class CoachPreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(default=0, ge=0)
+    updatedAt: int = Field(default=0, ge=0)
+    enabled: bool = True
+    minutes: Literal[3, 5, 10, 15] | None = None
+    view: Literal["guided", "table_tennis"] | None = None
+    reason: Literal["pace", "tracking", "time", "discomfort"] | None = None
+    finger: Literal[1, 2, 3, 4] | None = None
+    source: Literal["chat", "settings", "feedback"] | None = None
+
+
 class AgentChatRequest(BaseModel):
     """Request body for POST /api/agent/chat."""
 
@@ -485,6 +521,11 @@ class AgentChatRequest(BaseModel):
     fatigue: int = Field(default=0, ge=0, le=5)
     # 语音播报模式：约束大模型输出 50~90 字口语化短答（无表格/冗长列表）
     voiceMode: bool = False
+    memoryRevision: int | None = Field(default=None, ge=0)
+    calibratedFingers: list[Literal[1, 2, 3, 4]] = Field(default_factory=list, max_length=4)
+    # Set by the API from authenticated storage, never accepted as evidence from free text.
+    preferences: CoachPreferences | None = Field(default=None, exclude=True)
+    review: FiveDimAssessment | None = Field(default=None, exclude=True)
 
 
 class AgentGuideCard(BaseModel):
@@ -502,7 +543,11 @@ class CoachCard(BaseModel):
     title: str
     summary: str
     evidence: list[str] = Field(default_factory=list)
-    actions: list[str] = Field(default_factory=list)
+    actions: list[Literal["calibrate", "feedback", "pause", "change_hand", "adopt", "decline", "start", "archive"]] = Field(default_factory=list)
+    hand: TrainingHandLiteral | None = None
+    finger: Literal[1, 2, 3, 4] | None = None
+    view: Literal["guided", "table_tennis"] | None = None
+    basis: str | None = None
     expiresAt: int | None = None
 
 

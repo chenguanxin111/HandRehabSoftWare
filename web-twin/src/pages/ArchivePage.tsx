@@ -1,3 +1,4 @@
+import { singleFingerKey } from "../storage/localArchive";
 /**
  * P06 本地康复档案与 3D 动作回放（对齐 ai_raozhirou_p06_archive.svg）：
  * 顶部 3 格汇总卡 + 康复趋势曲线（近4周/全部）+ 临床量表参考卡（Brunnstrom & FMA-UE）+
@@ -168,7 +169,11 @@ export function ArchivePage({
 
   // 单指伸展角度随训练的变化（正向反馈用）
   const romSeries = useMemo(() => {
+    if (handFilter === "all" || modeFilter === "all") return [];
+    const key = filteredRecords.length ? singleFingerKey(filteredRecords[0].assessment) : null;
     const asc = [...filteredRecords]
+      .filter(r => modeFilter !== "twin_single_finger" || (key && singleFingerKey(r.assessment) === key &&
+        r.assessment.singleFinger?.targetFinger === romFinger && r.assessment.singleFinger.range))
       .filter((r) => Array.isArray(r.assessment.fingerRom))
       .sort((a, b) => a.createdAt - b.createdAt);
     return asc
@@ -177,7 +182,7 @@ export function ArchivePage({
         v: (r.assessment.fingerRom as number[])[romFinger],
       }))
       .filter((p) => typeof p.v === "number" && Number.isFinite(p.v));
-  }, [filteredRecords, romFinger]);
+  }, [filteredRecords, romFinger, modeFilter, handFilter]);
 
   const romDelta =
     romSeries.length >= 2
@@ -268,6 +273,12 @@ export function ArchivePage({
         reasonText: "当前筛选条件下暂无真实视觉训练记录。",
         points: [],
       };
+    }
+    if (modeFilter === "twin_single_finger" && (!singleFingerKey(inRange[0].assessment) ||
+        new Set(inRange.map(r => singleFingerKey(r.assessment) + "/" + r.targetReps)).size !== 1)) {
+      return {comparability: "incomparable" as const, metricLabel: "完成次数", unit: "次",
+        sourceLabel: visionSources, scopeLabel, points: [],
+        reasonText: "目标指、任务条件不同或旧记录缺少信息，暂不比较。"};
     }
     if (handFilter === "all" || modeFilter === "all") {
       return {
@@ -575,7 +586,7 @@ export function ArchivePage({
                     </div>
                     <div className="p6-day-head-right">
                       <span className="p6-day-stat">
-                        {group.items.length} 次 · 均分 {group.avgScore} 分
+                        {group.items.length} 次
                       </span>
                       <ChevronDown
                         size={16}
@@ -621,7 +632,10 @@ export function ArchivePage({
                                 </span>
                               </div>
                               <div className="p6-row-right">
-                                <span className="p6-row-score">{score} 分</span>
+                                <span className="p6-row-score">{rec.mode === "twin_single_finger"
+                                  ? (rec.assessment.singleFinger ? FINGER_NAMES_ZH[rec.assessment.singleFinger.targetFinger] : "单指") +
+                                    " " + rec.completedReps + "/" + rec.targetReps + " 次"
+                                  : score + " 分"}</span>
                                 <span className="p6-play-chip">
                                   <Play size={12} />
                                   {isLoading ? "..." : "回放"}
@@ -774,7 +788,6 @@ interface DayRecordGroup {
   key: string;
   title: string;
   subDate: string;
-  avgScore: number;
   items: LocalSessionRecord[];
 }
 
@@ -821,10 +834,7 @@ function groupRecordsByDay(records: LocalSessionRecord[]): DayRecordGroup[] {
   const now = Date.now();
   return Array.from(byKey.entries()).map(([key, items]) => {
     const { title, subDate } = formatDayHeading(items[0].createdAt, now);
-    const avgScore = Math.round(
-      items.reduce((sum, r) => sum + r.assessment.overall, 0) / items.length
-    );
-    return { key, title, subDate, avgScore, items };
+    return { key, title, subDate, items };
   });
 }
 

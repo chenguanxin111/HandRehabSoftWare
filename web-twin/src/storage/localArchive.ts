@@ -15,7 +15,7 @@ import type {
   TaskMode,
   TrainingHand,
 } from "../types/protocol";
-import { scopedStorageKey } from "./authStore";
+import { captureLogin, scopedStorageKey } from "./authStore";
 
 const REPORTS_KEY = "handrehab.m3.reports";
 const PRESCRIPTION_KEY = "handrehab.m3.prescription";
@@ -48,15 +48,17 @@ export interface PendingSettlement {
   singleFingerRom?: { minOpenDeg: number; maxFlexDeg: number } | null;
 }
 
+let settlementOwner = captureLogin();
 let pendingSettlementRef: PendingSettlement | null = null;
 const memoryReplayStore = new Map<string, HandStateFrame[]>();
 
 export function setPendingSettlement(pending: PendingSettlement | null): void {
+  settlementOwner = captureLogin();
   pendingSettlementRef = pending;
 }
 
 export function getPendingSettlement(): PendingSettlement | null {
-  return pendingSettlementRef;
+  return settlementOwner() ? pendingSettlementRef : null;
 }
 
 /** 均匀降采样录制帧至最多 MAX_REPLAY_FRAMES，兼顾流畅回放与轻量存储。 */
@@ -94,7 +96,12 @@ const isSimulation = (record: LocalSessionRecord) =>
   record.assessment?.dataHonesty?.sourcesUsed?.includes("mock_glove") === true;
 
 export function loadSessionRecords(): LocalSessionRecord[] {
-  return readStoredRecords().filter(item => !isSimulation(item));
+  return readStoredRecords().filter(item => !isSimulation(item)).map(record =>
+    record.mode === "twin_single_finger" ? {
+      ...record, assessment: { ...record.assessment, weakestFinger: -1, clinicalRef: null, fingerStatus: null,
+        evidence: (record.assessment.evidence ?? []).filter(e => e.dimension === "completion") },
+    } : record);
+
 }
 
 function writeSessionRecords(records: LocalSessionRecord[]): void {
@@ -181,10 +188,18 @@ export function loadAdoptedPrescription(
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RehabPrescription>;
     if (!parsed || typeof parsed.prescriptionId !== "string") return null;
+    if (parsed.status === "revoked" || parsed.status === "superseded" || !parsed.userConfirmed) return null;
     return parsed as RehabPrescription;
   } catch {
     return null;
   }
+}
+
+export function discardPrescription(hand: TrainingHand, id: string) {
+  if (loadAdoptedPrescription(hand)?.prescriptionId !== id) return;
+  // A tombstone also shadows the legacy right-hand fallback.
+  window.localStorage.setItem(prescriptionKeyFor(hand), JSON.stringify({ prescriptionId: id, status: "revoked" }));
+  window.dispatchEvent?.(new Event("handrehab-plan-change"));
 }
 
 export function saveAdoptedPrescription(
@@ -193,6 +208,7 @@ export function saveAdoptedPrescription(
 ): RehabPrescription {
   const confirmed: RehabPrescription = {
     ...rx,
+    status: "adopted",
     userConfirmed: true,
     adoptedAt: rx.adoptedAt ?? Date.now(),
   };
@@ -204,6 +220,7 @@ export function saveAdoptedPrescription(
   } catch {
     // 静默忽略
   }
+  window.dispatchEvent?.(new Event("handrehab-plan-change"));
   return confirmed;
 }
 
@@ -232,6 +249,7 @@ export async function saveReplayFrames(
   frames: readonly HandStateFrame[]
 ): Promise<number> {
   const compact = downsampleFramesForReplay(frames);
+  sessionId = scopedStorageKey(sessionId);
   memoryReplayStore.set(sessionId, compact);
   if (!hasIndexedDb()) return compact.length;
   try {
@@ -252,6 +270,7 @@ export async function saveReplayFrames(
 export async function loadReplayFrames(
   sessionId: string
 ): Promise<HandStateFrame[]> {
+  sessionId = scopedStorageKey(sessionId);
   const cached = memoryReplayStore.get(sessionId);
   if (cached && cached.length > 0) return cached;
   if (!hasIndexedDb()) return [];
@@ -285,12 +304,14 @@ export async function saveCompletedSession(params: {
   frames: readonly HandStateFrame[];
   createdAt?: number;
 }): Promise<LocalSessionRecord> {
+  const stillCurrent = captureLogin();
   const createdAt = params.createdAt ?? Date.now();
   const savedCount =
     params.frames.length > 0
       ? await saveReplayFrames(params.assessment.sessionId, params.frames)
       : 0;
 
+  if (!stillCurrent()) throw new Error("login_changed");
   const normalizedAssessment: FiveDimAssessment = {
     ...params.assessment,
     syncStatus: "local_only",
@@ -321,6 +342,7 @@ export async function deleteSessionRecord(
 ): Promise<LocalSessionRecord[]> {
   const next = loadSessionRecords().filter((item) => item.sessionId !== sessionId);
   writeSessionRecords(next);
+  sessionId = scopedStorageKey(sessionId);
   memoryReplayStore.delete(sessionId);
   if (hasIndexedDb()) {
     try {
@@ -341,10 +363,11 @@ export async function deleteSessionRecord(
 
 export async function clearLocalArchive(): Promise<void> {
   pendingSettlementRef = null;
-  memoryReplayStore.clear();
+  const replayKeys = readStoredRecords().map(r => scopedStorageKey(r.sessionId));
+  replayKeys.forEach(k => memoryReplayStore.delete(k));
   try {
-    window.localStorage.removeItem(REPORTS_KEY);
-    window.localStorage.removeItem(PRESCRIPTION_KEY);
+    window.localStorage.removeItem(scopedStorageKey(REPORTS_KEY));
+    window.localStorage.removeItem(scopedStorageKey(PRESCRIPTION_KEY));
     window.localStorage.removeItem(prescriptionKeyFor("left"));
     window.localStorage.removeItem(prescriptionKeyFor("right"));
   } catch {
@@ -355,7 +378,7 @@ export async function clearLocalArchive(): Promise<void> {
     const db = await openReplayDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(REPLAY_STORE, "readwrite");
-      tx.objectStore(REPLAY_STORE).clear();
+      for (const key of replayKeys) tx.objectStore(REPLAY_STORE).delete(key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -438,12 +461,12 @@ export function computeArchiveSummary(
   );
   const totalMinutes = totalSessions === 0 ? 0 : Math.max(1, Math.round(totalSec / 60));
   const latestRecord = sortedDesc[0] ?? null;
-  const latestScore = latestRecord ? Math.round(latestRecord.assessment.overall) : null;
+  const latestScore = latestRecord && latestRecord.mode !== "twin_single_finger" ? Math.round(latestRecord.assessment.overall) : null;
 
   const cutoff = range === "4w" ? now - FOUR_WEEKS_MS : 0;
   // 保留时间范围内全部记录，配合趋势图横向滚动查看单日多次及多日变化
   const filteredAsc = sortedDesc
-    .filter((r) => r.createdAt >= cutoff)
+    .filter((r) => r.createdAt >= cutoff && r.mode !== "twin_single_finger")
     .reverse();
 
   const trendPoints: TrendPoint[] = filteredAsc.map((r) => ({
@@ -472,4 +495,11 @@ export function computeArchiveSummary(
     improvementPct,
     latestRecord,
   };
+}
+
+export function singleFingerKey(a: FiveDimAssessment): string | null {
+  const m = a.singleFinger;
+  return m && a.mode === "twin_single_finger" && a.dataHonesty.sourcesUsed.length === 1
+    ? [m.algorithm, m.targetFinger, m.flexTargetDeg, m.openMaxDeg, m.holdMs, a.dataHonesty.sourcesUsed[0]].join("/")
+    : null;
 }

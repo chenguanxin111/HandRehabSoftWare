@@ -1,0 +1,502 @@
+/* M10 · 指尖乒乓 3D 康复球馆样式（竖屏 390×844 与横屏全适配，确保相机与字幕不遮挡落点） */
+
+.tt-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #081326;
+  color: #f8fafc;
+  position: relative;
+  overflow: hidden;
+}
+
+.tt-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(8, 19, 38, 0.92);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  flex-shrink: 0;
+  z-index: 6;
+}
+
+.tt-top-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tt-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tt-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tt-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tt-switch-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(14, 116, 144, 0.3);
+  color: #e0f2fe;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tt-switch-view-btn:hover {
+  background: rgba(14, 116, 144, 0.48);
+}
+
+.tt-voice-strip {
+  padding: 6px 10px 4px;
+  background: rgba(8, 19, 38, 0.86);
+  flex-shrink: 0;
+  z-index: 5;
+}
+
+.tt-voice-strip.with-pip {
+  padding-right: 132px;
+}
+
+/* 3D 球馆主舞台 */
+.tt-stage {
+  position: relative;
+  flex: 1;
+  min-height: 260px;
+  margin: 6px 10px 8px;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: #e8ebe4;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.tt-stage canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.tt-score-pill {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.tt-score-main strong {
+  font-size: 18px;
+  color: #fde047;
+}
+
+.tt-score-main small {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.tt-score-sep {
+  width: 1px;
+  height: 14px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.tt-score-hits {
+  font-size: 12px;
+  font-weight: 700;
+  color: #6ee7b7;
+}
+
+.tt-cue-pill {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: calc(100% - 140px);
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.8);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.tt-cue-pill.is-ready {
+  background: rgba(6, 95, 70, 0.9);
+  border-color: rgba(52, 211, 153, 0.75);
+  color: #ecfdf5;
+}
+
+.tt-cue-pill.is-hit {
+  background: rgba(29, 78, 216, 0.88);
+  border-color: rgba(147, 197, 253, 0.78);
+  color: #eff6ff;
+}
+
+.tt-cue-pill.is-frozen {
+  background: rgba(120, 53, 15, 0.88);
+  border-color: rgba(251, 191, 36, 0.7);
+  color: #fef3c7;
+}
+
+.tt-wait-bar {
+  display: block;
+  width: 120px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+
+.tt-wait-bar b {
+  display: block;
+  height: 100%;
+  background: #facc15;
+  transition: width 0.08s linear;
+}
+
+/* 右侧竖向实时屈伸能量条（对标康复产品直观幅度反馈） */
+.tt-gauge {
+  position: absolute;
+  right: 10px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 6px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.tt-gauge-top,
+.tt-gauge-finger {
+  font-size: 10px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.tt-gauge-track {
+  position: relative;
+  width: 14px;
+  height: 112px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.tt-gauge-target-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 12%;
+  height: 2px;
+  background: #fde047;
+  z-index: 2;
+}
+
+.tt-gauge-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #facc15 0%, #f59e0b 100%);
+  transition: height 0.09s ease-out;
+}
+
+.tt-gauge.is-reached .tt-gauge-fill {
+  background: linear-gradient(180deg, #34d399 0%, #10b981 100%);
+}
+
+.tt-gauge-deg {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #facc15;
+}
+
+.tt-gauge.is-reached .tt-gauge-deg {
+  color: #6ee7b7;
+}
+
+.tt-frozen-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.tt-frozen-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fef3c7;
+  text-align: center;
+}
+
+.tt-frozen-card strong {
+  font-size: 15px;
+}
+
+.tt-frozen-card span {
+  font-size: 12px;
+  color: #e2e8f0;
+}
+
+/* 底部紧凑 HUD 与操作条 */
+.tt-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 10px;
+  flex-shrink: 0;
+  z-index: 6;
+}
+
+.tt-sim-trigger {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  background: rgba(202, 138, 4, 0.24);
+  color: #fef08a;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  transition: background 0.12s ease, transform 0.1s ease;
+}
+
+.tt-sim-trigger.is-flexing {
+  border-color: rgba(52, 211, 153, 0.85);
+  background: rgba(16, 185, 129, 0.32);
+  color: #ecfdf5;
+  transform: scale(0.99);
+}
+
+.tt-hud-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.tt-hud-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: rgba(15, 28, 52, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.tt-hud-box span {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.tt-hud-box strong {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.tt-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tt-controls-row > .tc-root {
+  flex: 1;
+}
+
+.tt-finger-pills {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.tt-finger-pill {
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(30, 41, 59, 0.65);
+  color: #e2e8f0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tt-finger-pill.is-active {
+  background: rgba(37, 99, 235, 0.32);
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.tt-toggle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+
+.tt-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #f1f5f9;
+  font-size: 13px;
+}
+
+.tt-toggle-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
+/* 2D 无 WebGL 兜底视图 */
+.tt-fallback-2d {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: linear-gradient(180deg, #e8ebe4 0%, #dfc79d 100%);
+  color: #0f172a;
+}
+
+.tt-fallback-table {
+  position: relative;
+  width: 220px;
+  height: 180px;
+  background: #3c7bd6;
+  border: 4px solid #ffffff;
+  border-radius: 6px;
+}
+
+.tt-fallback-net {
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  top: 50%;
+  height: 4px;
+  background: #ffffff;
+}
+
+.tt-fallback-ball {
+  position: absolute;
+  left: 62%;
+  top: 66%;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fde047;
+}
+
+.tt-fallback-paddle {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #c83228;
+  border: 3px solid #ffffff;
+}
+
+/* 横屏适配：紧凑上下空间，最大化 3D 球馆视野 */
+@media (orientation: landscape) and (max-height: 520px) {
+  .tt-topbar {
+    padding: 5px 10px;
+  }
+  .tt-voice-strip {
+    padding: 3px 10px;
+  }
+  .tt-stage {
+    margin: 4px 10px;
+  }
+  .tt-hud-row {
+    display: none;
+  }
+  .tt-gauge-track {
+    height: 76px;
+  }
+  .tt-bottom {
+    padding: 0 10px 6px;
+  }
+}

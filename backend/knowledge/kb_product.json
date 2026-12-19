@@ -1,0 +1,219 @@
+[
+  {
+    "docId": "app_single",
+    "category": "product",
+    "title": "单指屈伸怎样计次",
+    "tags": [
+      "单指",
+      "食指",
+      "中指",
+      "无名指",
+      "小指",
+      "屈伸",
+      "计次",
+      "弯曲",
+      "伸直"
+    ],
+    "snippet": "镜头先看到目标指伸直，再识别屈曲和伸回。中途丢手、换手或没保持到位，半次动作不计。",
+    "guidance": "镜头先看到目标指伸直，再识别屈曲和伸回。中途丢手、换手或没保持到位，半次动作不计。",
+    "source": "应用功能说明 · training/singleFingerTracker.ts",
+    "version": "M9.1",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "chat"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "guided"
+    ]
+  },
+  {
+    "docId": "app_tennis",
+    "category": "product",
+    "title": "指尖乒乓怎样接球",
+    "tags": [
+      "乒乓",
+      "回球",
+      "蓄力",
+      "打球",
+      "球拍",
+      "太快"
+    ],
+    "snippet": "伸直目标指就位，弯曲蓄力，再伸直回球。无倒计时模式下球会等你。漏接不扣训练次数。",
+    "guidance": "伸直目标指就位，弯曲蓄力，再伸直回球。无倒计时模式下球会等你。漏接不扣训练次数。",
+    "source": "应用功能说明 · games/tableTennis/tableTennisEngine.ts",
+    "version": "M9.1",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "chat"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "table_tennis"
+    ]
+  },
+  {
+    "docId": "app_tracking",
+    "category": "product",
+    "title": "镜头看不全手怎么办",
+    "tags": [
+      "追踪",
+      "丢手",
+      "遮挡",
+      "摄像头",
+      "出框",
+      "取景",
+      "镜头"
+    ],
+    "snippet": "让手掌和指尖完整入框，避开逆光，核对画面上选择的左右手。看到追踪提示后再就位。",
+    "guidance": "让手掌和指尖完整入框，避开逆光，核对画面上选择的左右手。看到追踪提示后再就位。",
+    "source": "应用功能说明 · training/fingerMetrics.ts",
+    "version": "M9.1",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "chat"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "calibrate"
+    ]
+  },
+  {
+    "docId": "app_orchard",
+    "category": "product",
+    "title": "果园里的抓放",
+    "tags": [
+      "果园",
+      "抓取",
+      "苹果",
+      "果篮",
+      "握拳"
+    ],
+    "snippet": "掌心对准苹果，看到对准提示后握拳，抓住再张开。整手抓放与单指屈伸分别计次。",
+    "guidance": "掌心对准苹果，看到对准提示后握拳，抓住再张开。整手抓放与单指屈伸分别计次。",
+    "source": "应用功能说明 · games/OrchardHarvestGame.tsx",
+    "version": "M9.1",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "chat",
+      "plan"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "orchard"
+    ]
+  },
+  {
+    "docId": "app_extension",
+    "category": "product",
+    "title": "整手跟练的动作判定",
+    "tags": [
+      "伸展",
+      "握拳",
+      "开合",
+      "跟练",
+      "整手",
+      "保持"
+    ],
+    "snippet": "先张开就位，再按屏幕提示完成握拳和张开。只有达到本次任务的角度和保持要求才计一次。",
+    "guidance": "先张开就位，再按屏幕提示完成握拳和张开。只有达到本次任务的角度和保持要求才计一次。",
+    "source": "应用功能说明 · training/extensionTracker.ts",
+    "version": "M9.1",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "chat",
+      "plan"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "extension"
+    ]
+  },
+  {
+    "docId": "app_pinch",
+    "category": "product",
+    "title": "对指任务的取景",
+    "tags": [
+      "对指",
+      "拇指",
+      "指尖",
+      "捏合"
+    ],
+    "snippet": "对指任务需要同时看到拇指与目标指的指尖。画面丢失时先重新就位。",
+    "guidance": "对指任务需要同时看到拇指与目标指的指尖。画面丢失时先重新就位。",
+    "source": "应用功能说明 · training/pinchTracker.ts",
+    "version": "M9.1",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "chat",
+      "plan"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "pinch"
+    ]
+  },
+  {
+    "docId": "app_report",
+    "category": "product",
+    "title": "怎样读懂训练记录",
+    "tags": [
+      "报告",
+      "活动范围",
+      "评估",
+      "记录",
+      "完成次数"
+    ],
+    "snippet": "摄像头记录动作次数与画面中可见的角度。单指任务只说明目标指本次表现，不能推断其他手指的力量或恢复程度。",
+    "guidance": "摄像头记录动作次数与画面中可见的角度。单指任务只说明目标指本次表现，不能推断其他手指的力量或恢复程度。",
+    "source": "应用功能说明 · pages/SettlementReportPage.tsx",
+    "version": "M9.1",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "chat",
+      "plan"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "archive"
+    ]
+  },
+  {
+    "docId": "app_safety",
+    "category": "product",
+    "title": "暂停与停止",
+    "tags": [
+      "暂停",
+      "不适",
+      "停止",
+      "风险"
+    ],
+    "snippet": "风险暂停后，本轮仅可安全结束。关麦只会关闭语音，不能代替暂停训练。",
+    "guidance": "风险暂停后，本轮仅可安全结束。关麦只会关闭语音，不能代替暂停训练。",
+    "source": "应用功能说明 · adapters/useTrainingVoice.tsx",
+    "version": "M9.1",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "chat",
+      "plan"
+    ],
+    "excludeWhen": [],
+    "actionRefs": [
+      "feedback"
+    ]
+  }
+]

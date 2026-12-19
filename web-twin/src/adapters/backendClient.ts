@@ -213,6 +213,7 @@ async function fetchRawWithTimeout(
   init: RequestInit,
   timeoutMs: number
 ): Promise<Response | null> {
+  if (isOfflineOnlySession() && /\/api\/(agent\/(chat|prescribe|threads|confirm|preferences|prescription)|sessions|baseline)/.test(url)) return null;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -383,9 +384,12 @@ export async function requestCloudChat(params: {
   latestAssessment?: FiveDimAssessment | null;
   fatigue?: number;
   availableMinutes?: number | null;
+    memoryRevision?: number;
+    calibratedFingers?: number[];
   /** 语音播报模式：约束云端回复为 50~90 字口语化短答。 */
   voiceMode?: boolean;
 }): Promise<CloudChatResponse | null> {
+  if (isOfflineOnlySession()) return null;
   const serverUrl = loadServerUrl();
   const payload = {
     userId: loadUserId(),
@@ -399,6 +403,7 @@ export async function requestCloudChat(params: {
     latestAssessment: params.latestAssessment ?? null,
     fatigue: params.fatigue ?? 0,
     availableMinutes: params.availableMinutes ?? null,
+    memoryRevision: params.memoryRevision, calibratedFingers: params.calibratedFingers,
     voiceMode: params.voiceMode ?? false,
   };
 
@@ -438,12 +443,15 @@ export async function requestCloudChatStream(
     latestAssessment?: FiveDimAssessment | null;
     fatigue?: number;
     availableMinutes?: number | null;
+    memoryRevision?: number;
+    calibratedFingers?: number[];
     voiceMode?: boolean;
   },
   callbacks: {
     onDelta: (delta: string) => void;
   }
 ): Promise<CloudChatResponse | null> {
+  if (isOfflineOnlySession()) return null;
   const serverUrl = loadServerUrl();
   const payload = {
     userId: loadUserId(),
@@ -457,6 +465,7 @@ export async function requestCloudChatStream(
     latestAssessment: params.latestAssessment ?? null,
     fatigue: params.fatigue ?? 0,
     availableMinutes: params.availableMinutes ?? null,
+    memoryRevision: params.memoryRevision, calibratedFingers: params.calibratedFingers,
     voiceMode: params.voiceMode ?? false,
   };
 
@@ -533,6 +542,7 @@ export async function requestCloudChatStream(
 
 /** 同步删除云端会话记录（静默忽略离线失败）。 */
 export async function deleteCloudThread(threadId: string): Promise<boolean> {
+  if (isOfflineOnlySession()) return false;
   const serverUrl = loadServerUrl();
   const res = await fetchJsonWithTimeout<{ deleted?: boolean }>(
     `${serverUrl}/api/agent/threads/${encodeURIComponent(threadId)}`,
@@ -766,15 +776,20 @@ export async function pushCloudBaseline(
 }
 
 /** 拉取指定手别最新确认的云端处方。 */
+// undefined = unavailable. Only an explicit JSON null means no active plan.
 export async function fetchLatestCloudPrescription(
   handedness: TrainingHand
-): Promise<RehabPrescription | null> {
+): Promise<RehabPrescription | null | undefined> {
   const serverUrl = loadServerUrl();
   const userId = encodeURIComponent(loadUserId());
-  const raw = await fetchJsonWithTimeout<RehabPrescription | null>(
+  const response = await fetchRawWithTimeout(
     `${serverUrl}/api/agent/prescription/latest?userId=${userId}&handedness=${handedness}`,
-    { method: "GET" },
-    6000
+    { method: "GET" }, 6000
   );
+  if (!response?.ok) return undefined;
+  const raw = await response.json().catch(() => undefined);
+  if (raw === null) return null;
+  if (!raw?.userConfirmed || !raw.prescriptionId || raw.handedness !== handedness ||
+      (raw.status && raw.status !== "adopted")) return undefined;
   return raw ? normalizePrescription(raw) : null;
 }

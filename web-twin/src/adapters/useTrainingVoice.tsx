@@ -10,7 +10,7 @@ import type { TrainingHand } from "../types/protocol";
 
 type Mode = "auto" | "cascade" | "realtime";
 type Phase = "opening" | "listening" | "speaking_user" | "speaking_ai" | "unavailable";
-type Context = { hand: TrainingHand; mode: string; completed: number; target: number };
+type Context = { hand: TrainingHand; mode: string; finger?: number; completed: number; target: number };
 type Options = {
   enabled: boolean;
   context: Context;
@@ -171,7 +171,8 @@ export function useTrainingVoice(options: Options) {
     const { hand, mode: task, completed, target } = options.context;
     const { paused, risk, phase, tracked, wrongHand, source, caption, userCaption } = input;
     const snapshot: TrainingView = {
-      sessionId: panelId, revision, hand, finger: null, view: task === "orchard" ? "orchard" : "guided",
+      sessionId: panelId, revision, hand, finger: null,
+      view: task === "orchard" ? "orchard" : task === "table_tennis" ? "table_tennis" : "guided",
       phase: risk ? "safety_paused" : paused ? "paused" : !tracked || wrongHand ? "tracking_lost" : "running",
       tracking: wrongHand ? "wrong_hand" : tracked ? "ready" : "lost",
       sourceLabel: source, goalLabel: null, remainingMs: null, completedReps: completed, targetReps: target,

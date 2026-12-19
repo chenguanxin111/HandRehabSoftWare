@@ -46,6 +46,7 @@ export interface TaskEvaluationMetrics {
 }
 
 export interface EvaluateSessionInput {
+  singleFinger?: FiveDimAssessment["singleFinger"];
   sessionId: string;
   mode: TaskMode;
   frames: readonly HandStateFrame[];
@@ -541,6 +542,24 @@ export function evaluateFiveDim(input: EvaluateSessionInput): FiveDimAssessment 
           )
         : 0;
 
+  if (input.mode === "twin_single_finger") {
+    // Only completion and measured target travel are applicable. Legacy numeric
+    // slots remain wire compatible but are never used for scoring or planning.
+    const measured = input.singleFinger;
+    const spans: FiveDimAssessment["fingerRom"] = [0, 0, 0, 0, 0];
+    if (measured?.range) spans[measured.targetFinger] = round1(measured.range.maxFlexDeg - measured.range.minOpenDeg);
+    const completion = computeCompletionDimension(input.taskMetrics);
+    return {
+      sessionId: input.sessionId, mode: input.mode, singleFinger: measured,
+      durationSec: round1(computedDuration), overall: completion.score,
+      dimensions: { rom: 0, smoothness: 0, synergy: 0, compensation: 0, completion: completion.score },
+      fingerRom: spans, fingerStatus: null,
+      weakestFinger: -1, clinicalRef: null, evidence: [completion.evidence],
+      userFeedback: {fatigue: 0, mood: "unknown", note: "", ...input.userFeedback},
+      dataHonesty: buildDataHonesty(validFrames), syncStatus: "local_only",
+    };
+  }
+
   const romRes = computeRomDimension(validFrames, input.baseline, input.mode);
   const smoothRes = computeSmoothnessDimension(validFrames);
   const synergyRes = computeSynergyDimension(
@@ -605,6 +624,14 @@ export function evaluateFiveDim(input: EvaluateSessionInput): FiveDimAssessment 
 export function buildShortRecommendations(
   assessment: FiveDimAssessment
 ): [string, string, string] {
+  if (assessment.mode === "twin_single_finger") {
+    const info = assessment.singleFinger;
+    return [
+      info ? `本次只记录${FINGER_NAMES_ZH[info.targetFinger]}屈伸` : "旧记录未注明目标指",
+      info?.uncountedReasons.length ? "查看未计次原因后再调整取景" : "其他手指未评估，不做强弱比较",
+      "记录练后感受，出现不适先暂停",
+    ];
+  }
   const tips: string[] = [];
 
   if (assessment.userFeedback.fatigue >= 4) {

@@ -203,7 +203,7 @@ export function loadFingerCalibration(
       typeof parsed.minOpenDeg !== "number" ||
       typeof parsed.maxFlexDeg !== "number" ||
       !Number.isFinite(parsed.minOpenDeg) ||
-      !Number.isFinite(parsed.maxFlexDeg)
+      !Number.isFinite(parsed.maxFlexDeg) || parsed.maxFlexDeg - parsed.minOpenDeg < 15
     ) {
       return null;
     }

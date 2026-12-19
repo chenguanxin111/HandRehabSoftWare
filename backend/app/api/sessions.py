@@ -62,15 +62,29 @@ def sync_sessions(
             entry.assessment and "mock_glove" in entry.assessment.dataHonesty.sourcesUsed
         ):
             raise HTTPException(422, "simulation_excluded")
-        if entry.userId and entry.userId != "default_user":
-            resolve_authorized_user(authorization, entry.userId)
+        if entry.userId != "default_user" and resolve_authorized_user(authorization, entry.userId) != top_uid:
+            raise HTTPException(403, "cross_account_forbidden")
+        if entry.assessment and (entry.assessment.sessionId != entry.sessionId or entry.assessment.mode != entry.mode):
+            raise HTTPException(422, "assessment_mismatch")
+        existing = db.get_session(entry.sessionId)
+        if existing and existing["userId"] != top_uid:
+            raise HTTPException(403, "cross_account_forbidden")
     results: list[SyncedSessionResult] = []
     for item in payload.sessions:
-        uid = resolve_authorized_user(authorization, item.userId or top_uid)
+        uid = top_uid
         assessment = item.assessment
         re_evaluated = False
 
-        if assessment is None and item.frames:
+        if item.mode == "twin_single_finger":
+            # Without the target and tracker metadata we cannot reconstruct a
+            # single-finger assessment from a sparse replay. Never score a hand.
+            if assessment:
+                assessment = assessment.model_copy(update={
+                    "mode": item.mode, "fingerStatus": None, "weakestFinger": -1, "clinicalRef": None,
+                    "evidence": [e for e in assessment.evidence if e.dimension == "completion"],
+                    "syncStatus": "synced",
+                })
+        elif assessment is None and item.frames:
             baseline = db.get_latest_baseline(uid, item.handedness)
             assessment = evaluate_five_dim(
                 session_id=item.sessionId,
@@ -96,20 +110,24 @@ def sync_sessions(
         frames_dicts = [f.model_dump() for f in item.frames]
         assessment_dict = assessment.model_dump() if assessment is not None else None
 
-        status, frame_count = db.upsert_synced_session(
-            session_id=item.sessionId,
-            user_id=uid,
-            mode=item.mode,
-            handedness=item.handedness,
-            source=source,
-            created_at=item.createdAt,
-            completed_reps=item.completedReps,
-            target_reps=item.targetReps,
-            assessment_dict=assessment_dict,
-            frames=frames_dicts,
-        )
+        try:
+            status, frame_count = db.upsert_synced_session(
+                session_id=item.sessionId,
+                user_id=uid,
+                mode=item.mode,
+                handedness=item.handedness,
+                source=source,
+                created_at=item.createdAt,
+                completed_reps=item.completedReps,
+                target_reps=item.targetReps,
+                assessment_dict=assessment_dict,
+                frames=frames_dicts,
+            )
 
-        # Keep per-hand baseline table in sync when a baseline_rom assessment lands
+            # Keep per-hand baseline table in sync when a baseline_rom assessment lands
+        except PermissionError as exc:
+            raise HTTPException(403, "cross_account_forbidden") from exc
+
         if item.mode == "baseline_rom" and assessment is not None:
             db.save_baseline(
                 user_id=uid,
@@ -126,7 +144,7 @@ def sync_sessions(
                 status=status,  # type: ignore[arg-type]
                 frameCount=frame_count,
                 reEvaluated=re_evaluated,
-                overallScore=assessment.overall if assessment else None,
+                overallScore=assessment.overall if assessment and assessment.mode != "twin_single_finger" else None,
             )
         )
 
@@ -141,11 +159,7 @@ def list_sessions(
     authorization: str | None = Header(default=None),
 ) -> list[SessionSummary]:
     """List recent training sessions ordered newest first with optional hand filter."""
-    effective_uid = (
-        resolve_authorized_user(authorization, userId)
-        if authorization or userId is not None
-        else None
-    )
+    effective_uid = resolve_authorized_user(authorization, userId)
     rows = db.list_sessions(user_id=effective_uid, handedness=handedness, limit=limit)
     return [SessionSummary.model_validate(row) for row in rows]
 

@@ -40,6 +40,7 @@ import {
   type SingleFingerConfig,
   type SingleFingerRejectReason,
 } from "./singleFingerTracker";
+import type { SharedSingleFingerSession } from "./sharedSingleFingerSession";
 import {
   SmoothnessEstimator,
   SynergyEstimator,
@@ -176,6 +177,8 @@ export function useTwinTraining(
     paused: boolean;
     config: ExtensionConfig;
     singleFingerConfig?: SingleFingerConfig;
+    /** 可选共享单指会话（M10 / C101）：与指尖乒乓无缝继承已完成次数与有效时长。 */
+    sharedSingleSession?: SharedSingleFingerSession | null;
   }
 ): {
   snapshot: TrainingSnapshot;
@@ -187,6 +190,7 @@ export function useTwinTraining(
   const expectedHand = options.expectedHand;
   const activeExtConfig = options.config;
   const singleOpt = options.singleFingerConfig;
+  const sharedSingleSession = options.sharedSingleSession ?? null;
   const sfTargetFinger = singleOpt?.targetFinger ?? 1;
   const sfExpectedHand = singleOpt ? singleOpt.expectedHand : expectedHand;
   const sfFlexTargetDeg = singleOpt?.flexTargetDeg ?? DEFAULT_SINGLE_FINGER_CONFIG.flexTargetDeg;
@@ -256,6 +260,9 @@ export function useTwinTraining(
     const cfg = activeExtConfig;
     extensionRef.current = new ExtensionTracker(cfg);
     singleRef.current = new SingleFingerTracker(activeSingleConfig);
+    if (mode === "single_finger" && sharedSingleSession) {
+      sharedSingleSession.reset();
+    }
     pinchRef.current.reset();
     synergyRef.current.reset();
     smoothnessRef.current.reset();
@@ -274,12 +281,36 @@ export function useTwinTraining(
       targetSets:
         mode === "single_finger" ? activeSingleConfig.targetSets : cfg.targetSets,
     });
-  }, [mode, activeExtConfig, activeSingleConfig]);
+  }, [mode, activeExtConfig, activeSingleConfig, sharedSingleSession]);
 
-  // 模式或目标手别切换即开始新一轮动作统计
+  // 模式或目标手别切换即开始新一轮动作统计；但单指共享会话存在时只同步继承快照，绝不清空进度
   useEffect(() => {
+    if (mode === "single_finger" && sharedSingleSession) {
+      const s = sharedSingleSession.getSnapshot();
+      const mappedPhase: ExtensionPhase =
+        s.trackerPhase === "resting" ? "open" : s.trackerPhase;
+      setSnapshot((prev) => ({
+        ...prev,
+        mode: "single_finger",
+        phase: mappedPhase,
+        isArmed: s.isArmed,
+        reps: s.reps,
+        sets: s.sets,
+        totalReps: s.completedReps,
+        repsPerSet: s.repsPerSet,
+        targetSets: s.targetSets,
+        progress: s.progress,
+        done: s.done,
+        singleFingerTarget: s.targetFinger,
+        singleFingerReject: s.lastRejectReason,
+        neighborCoupledReps: s.neighborCoupledReps,
+        uncountedReasons: s.uncountedReasons,
+        singleFingerRom: s.singleFingerRom,
+      }));
+      return;
+    }
     reset();
-  }, [reset, expectedHand]);
+  }, [reset, expectedHand, mode, sharedSingleSession]);
 
   useEffect(() => {
     if (paused) {
@@ -300,6 +331,7 @@ export function useTwinTraining(
       previousTs = frame.ts;
       latestFrameRef.current = frame;
       if (!isFrameTrackable(frame)) {
+        if (mode === "single_finger") sharedSingleSession?.pushFrame(frame);
         extensionRef.current.interrupt();
         singleRef.current.interrupt();
         pinchRef.current.interrupt();
@@ -316,6 +348,7 @@ export function useTwinTraining(
         (frame.handedness === "left" || frame.handedness === "right") &&
         frame.handedness !== expectedHand;
       if (mismatch) {
+        if (mode === "single_finger") sharedSingleSession?.pushFrame(frame);
         extensionRef.current.interrupt();
         singleRef.current.interrupt();
         pinchRef.current.interrupt();
@@ -358,14 +391,32 @@ export function useTwinTraining(
           else emitFeedback("done", null, event.totalReps);
         });
       } else if (mode === "single_finger") {
-        singleRef.current.push(frame).forEach((event) => {
-          if (event.type === "ready") emitFeedback("ready", singleRef.current.targetFinger);
-          else if (event.type === "flexed") emitFeedback("flexed", singleRef.current.targetFinger);
-          else if (event.type === "rep_valid")
-            emitFeedback("rep", singleRef.current.targetFinger, event.totalReps);
-          else if (event.type === "set") emitFeedback("set", singleRef.current.targetFinger, event.sets);
-          else if (event.type === "done") emitFeedback("done", singleRef.current.targetFinger, event.totalReps);
-        });
+        if (sharedSingleSession) {
+          const prevSets = sharedSingleSession.getSnapshot().sets;
+          const gameEvents = sharedSingleSession.pushFrame(frame);
+          const after = sharedSingleSession.getSnapshot();
+          gameEvents.forEach((ev) => {
+            if (ev.kind === "ready") emitFeedback("ready", after.targetFinger);
+            else if (ev.kind === "flexed") emitFeedback("flexed", after.targetFinger);
+            else if (ev.kind === "rep_valid")
+              emitFeedback("rep", after.targetFinger, after.completedReps);
+          });
+          if (after.sets > prevSets) {
+            emitFeedback("set", after.targetFinger, after.sets);
+          }
+          if (after.done) {
+            emitFeedback("done", after.targetFinger, after.completedReps);
+          }
+        } else {
+          singleRef.current.push(frame).forEach((event) => {
+            if (event.type === "ready") emitFeedback("ready", singleRef.current.targetFinger);
+            else if (event.type === "flexed") emitFeedback("flexed", singleRef.current.targetFinger);
+            else if (event.type === "rep_valid")
+              emitFeedback("rep", singleRef.current.targetFinger, event.totalReps);
+            else if (event.type === "set") emitFeedback("set", singleRef.current.targetFinger, event.sets);
+            else if (event.type === "done") emitFeedback("done", singleRef.current.targetFinger, event.totalReps);
+          });
+        }
       } else {
         pinchRef.current.push(frame).forEach((event) => {
           if (event.type === "pinch") emitFeedback("pinch", event.finger, event.count);
@@ -378,7 +429,7 @@ export function useTwinTraining(
       dirtyRef.current = true;
     });
     return unsubscribe;
-  }, [source, mode, expectedHand, emitFeedback, paused]);
+  }, [source, mode, expectedHand, emitFeedback, paused, sharedSingleSession]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -388,6 +439,10 @@ export function useTwinTraining(
       const tracked = frame !== null && isFrameTrackable(frame);
       const extension = extensionRef.current;
       const single = singleRef.current;
+      const sharedSnap =
+        mode === "single_finger" && sharedSingleSession
+          ? sharedSingleSession.getSnapshot()
+          : null;
       const pinch = pinchRef.current;
 
       const fingerStatus: FingerStatus[] = ["green", "green", "green", "green", "green"];
@@ -404,8 +459,9 @@ export function useTwinTraining(
       }
 
       const isSingle = mode === "single_finger";
+      const rawSinglePhase = sharedSnap ? sharedSnap.trackerPhase : single.phase;
       const mappedSinglePhase: ExtensionPhase =
-        single.phase === "resting" ? "open" : single.phase;
+        rawSinglePhase === "resting" ? "open" : rawSinglePhase;
 
       setSnapshot({
         mode,
@@ -414,19 +470,35 @@ export function useTwinTraining(
         detectedHand: tracked ? frame.handedness : "unknown",
         frameSource: tracked ? frame.source : null,
         phase: isSingle ? mappedSinglePhase : extension.phase,
-        isArmed: isSingle ? single.isArmed : extension.isArmed,
-        reps: isSingle ? single.reps : extension.reps,
-        sets: isSingle ? single.sets : extension.sets,
-        totalReps: isSingle ? single.totalReps : extension.totalReps,
-        repsPerSet: isSingle ? activeSingleConfig.repsPerSet : activeExtConfig.repsPerSet,
-        targetSets: isSingle ? activeSingleConfig.targetSets : activeExtConfig.targetSets,
+        isArmed: isSingle ? (sharedSnap ? sharedSnap.isArmed : single.isArmed) : extension.isArmed,
+        reps: isSingle ? (sharedSnap ? sharedSnap.reps : single.reps) : extension.reps,
+        sets: isSingle ? (sharedSnap ? sharedSnap.sets : single.sets) : extension.sets,
+        totalReps: isSingle
+          ? sharedSnap
+            ? sharedSnap.completedReps
+            : single.totalReps
+          : extension.totalReps,
+        repsPerSet: isSingle
+          ? sharedSnap
+            ? sharedSnap.repsPerSet
+            : activeSingleConfig.repsPerSet
+          : activeExtConfig.repsPerSet,
+        targetSets: isSingle
+          ? sharedSnap
+            ? sharedSnap.targetSets
+            : activeSingleConfig.targetSets
+          : activeExtConfig.targetSets,
         progress: isSingle
-          ? single.progress
+          ? sharedSnap
+            ? sharedSnap.progress
+            : single.progress
           : mode === "extension"
             ? extension.progress
             : pinch.targetProgress,
         done: isSingle
-          ? single.isDone
+          ? sharedSnap
+            ? sharedSnap.done
+            : single.isDone
           : mode === "extension"
             ? extension.isDone
             : pinch.rounds >= 1,
@@ -443,7 +515,12 @@ export function useTwinTraining(
         targetAngle: !tracked
           ? null
           : isSingle
-            ? Math.round(fingerMeanAngle(frame.angles15, single.targetFinger))
+            ? Math.round(
+                fingerMeanAngle(
+                  frame.angles15,
+                  sharedSnap ? sharedSnap.targetFinger : single.targetFinger
+                )
+              )
             : mode === "pinch"
               ? Math.round(fingerMeanAngle(frame.angles15, pinch.targetFinger))
               : Math.round(handFlexion(frame.angles15)),
@@ -457,13 +534,27 @@ export function useTwinTraining(
                 romRef.current[finger].span(ASSESS_MIN_SPAN_MS) ?? 0
               ) as number[])
             : null,
-        singleFingerTarget: single.targetFinger,
-        singleFingerReject: isSingle ? single.lastRejectReason : null,
-        neighborCoupledReps: isSingle ? single.neighborCoupledReps : 0,
+        singleFingerTarget: sharedSnap ? sharedSnap.targetFinger : single.targetFinger,
+        singleFingerReject: isSingle
+          ? sharedSnap
+            ? sharedSnap.lastRejectReason
+            : single.lastRejectReason
+          : null,
+        neighborCoupledReps: isSingle
+          ? sharedSnap
+            ? sharedSnap.neighborCoupledReps
+            : single.neighborCoupledReps
+          : 0,
         uncountedReasons: isSingle
-          ? single.uncountedReasons()
+          ? sharedSnap
+            ? sharedSnap.uncountedReasons
+            : single.uncountedReasons()
           : extension.uncountedReasons(),
-        singleFingerRom: isSingle ? single.fingerRomRange() : null,
+        singleFingerRom: isSingle
+          ? sharedSnap
+            ? sharedSnap.singleFingerRom
+            : single.fingerRomRange()
+          : null,
       });
     }, UI_REFRESH_MS);
     return () => window.clearInterval(timer);
@@ -475,6 +566,7 @@ export function useTwinTraining(
     activeExtConfig,
     activeSingleConfig.repsPerSet,
     activeSingleConfig.targetSets,
+    sharedSingleSession,
   ]);
 
   return { snapshot, feedback, fingerPeaks: extensionRef.current.fingerPeaks, reset };

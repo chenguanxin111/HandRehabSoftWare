@@ -349,7 +349,7 @@ export function SessionReplayModal({
               {handLabelZh(record.handedness)} · {record.modeLabel} · 3D 回放
             </h3>
             <span>
-              综合 {Math.round(record.assessment.overall)} 分 · {frames.length} 帧
+              {record.mode === "twin_single_finger" ? record.completedReps + " 次" : "综合 " + Math.round(record.assessment.overall) + " 分"} · {frames.length} 帧
             </span>
           </div>
           <button

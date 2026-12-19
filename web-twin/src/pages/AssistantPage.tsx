@@ -1,4 +1,12 @@
-import { choices, readMinutes, rememberMinutes } from "../storage/coachPreferences";
+import { adoptPlan, syncAllForCurrentUser } from "../storage/cloudSync";
+import { readMemory, updateMemory, syncMemory, preferenceFromText, memoryLabel, fingerFromText } from "../storage/coachMemory";
+import { actionContext, canActivate, invalidateCards } from "../offlineAgent/cardActions";
+import { CoachMemoryPanel } from "../components/CoachMemoryPanel";
+import { captureLogin } from "../storage/authStore";
+import { navigate } from "../app/routes";
+import { isAndroidHostAvailable } from "../adapters/androidBridge";
+import { loadAllFingerCalibrations } from "../training/baselineStore";
+import "../styles/coach-cards.css";
 import { hasDiscomfort, careQuestion } from "../training/triage";
 /**
  * P05a AI 康复管家（手指康复主题 + 适老化交互 + 左侧滑会话侧边栏 + 三层上下文记忆）：
@@ -39,15 +47,13 @@ import {
 
 import {
   checkBackendHealth,
-  confirmCloudPrescription,
+  isOfflineOnlySession,
   DEFAULT_SERVER_URL,
   deleteCloudThread,
   loadServerUrl,
   requestCloudChat,
   requestCloudChatStream,
-  requestCloudPrescription,
   saveServerUrl,
-  syncLocalSessionsToCloud,
   type BackendHealthStatus,
   USB_DEBUG_SERVER_URL,
 } from "../adapters/backendClient";
@@ -72,9 +78,7 @@ import {
 import { BottomSheet } from "../components/BottomSheet";
 import { VoiceWaveStage } from "../components/VoiceWaveStage";
 import {
-  buildFingerSpecificOfflineReply,
   buildOfflineReply,
-  buildReportExplainOfflineReply,
   createInitialAssistantMessages,
   generateOfflinePrescription,
   type AssistantMessage,
@@ -97,8 +101,6 @@ import {
 import {
   loadAdoptedPrescription,
   loadSessionRecords,
-  markSessionsSynced,
-  saveAdoptedPrescription,
 } from "../storage/localArchive";
 import { handLabelZh, loadBaseline } from "../training/baselineStore";
 import type { RehabPrescription, TrainingHand } from "../types/protocol";
@@ -143,13 +145,14 @@ const DIFFICULTY_TIERS: readonly {
 ];
 
 export function AssistantPage({
-  hand,
+  hand, reviewOnOpen = false,
   currentUser,
   onLogout,
   onSelectHand,
   onOpenPlanDetail,
   onStartAssessment,
 }: {
+  reviewOnOpen?: boolean;
   hand: TrainingHand;
   currentUser?: AuthUserProfile;
   onLogout?: () => void;
@@ -163,16 +166,31 @@ export function AssistantPage({
     [allRecords, hand]
   );
   const latestRecord = handRecords[0] ?? null;
-  const latestAssessment = latestRecord?.assessment ?? null;
+  const latestAssessment = handRecords.find(r => r.mode !== "twin_single_finger")?.assessment ?? null;
   const recentScores = useMemo(
-    () => handRecords.slice(0, 6).map((r) => r.assessment.overall),
+    () => handRecords.filter(r => r.mode !== "twin_single_finger").slice(0, 6).map((r) => r.assessment.overall),
     [handRecords]
   );
   const baseline = useMemo(() => loadBaseline(hand), [hand]);
 
   const [, refreshPreferences] = useState(0);
   const [expandedCiteKey, setExpandedCiteKey] = useState<string | null>(null);
-  const availableMinutes = readMinutes(hand);
+  const memory = readMemory(hand);
+  const availableMinutes = memory.enabled ? memory.minutes ?? null : null;
+  const login = useMemo(() => captureLogin(), []);
+  useEffect(() => {
+    const refresh = () => refreshPreferences(v => v + 1);
+    const sync = () => { void syncMemory(hand); };
+    window.addEventListener("coach-memory", refresh);
+    window.addEventListener("online", sync);
+    window.addEventListener("handrehab-plan-change", refresh);
+    sync();
+    return () => {
+      window.removeEventListener("coach-memory", refresh);
+      window.removeEventListener("online", sync);
+      window.removeEventListener("handrehab-plan-change", refresh);
+    };
+  }, [hand]);
   const adopted = loadAdoptedPrescription(hand);
   const currentPlan = useMemo(
     () =>
@@ -225,7 +243,8 @@ export function AssistantPage({
   const [streamingText, setStreamingText] = useState("");
   const [autoSpeakEnabled, setAutoSpeakEnabled] = useState(true);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const [adoptedIds, setAdoptedIds] = useState<Record<string, boolean>>({});
+  const visibleThread = useRef(activeThreadId);
+  visibleThread.current = activeThreadId;
   const streamSpeakerRef = useRef<StreamingSpeaker | null>(null);
   const revealCleanupRef = useRef<(() => void) | null>(null);
 
@@ -277,6 +296,7 @@ export function AssistantPage({
   // 统一更新消息并立刻落盘到当前会话
   const commitMessages = useCallback(
     (nextMessages: AssistantMessage[], targetThreadId = activeThreadId, targetHand = hand) => {
+      if (!login() || visibleThread.current !== targetThreadId || prevHandRef.current !== targetHand) return;
       setMessages(nextMessages);
       const { threads: refreshed } = saveThreadMessages(
         targetThreadId,
@@ -285,7 +305,7 @@ export function AssistantPage({
       );
       setThreads(refreshed);
     },
-    [activeThreadId, hand]
+    [activeThreadId, hand, login]
   );
 
   // 切换左右手时，恢复该手别上次活跃会话（不会清空旧对话）
@@ -329,17 +349,7 @@ export function AssistantPage({
     const cloudVoiceReady = status.reachable && (status.voiceConfigured ?? true);
     setCloudTtsAvailable(cloudVoiceReady);
     setCheckingHealth(false);
-    if (status.reachable) {
-      const unsynced = loadSessionRecords().filter(
-        (r) => r.assessment.syncStatus !== "synced"
-      );
-      if (unsynced.length > 0) {
-        const synced = await syncLocalSessionsToCloud(unsynced);
-        if (synced && synced.syncedIds.length > 0) {
-          markSessionsSynced(synced.syncedIds);
-        }
-      }
-    }
+    if (status.reachable && !isOfflineOnlySession()) void syncAllForCurrentUser();
     return status;
   }, []);
 
@@ -465,15 +475,20 @@ export function AssistantPage({
     }
   };
 
-  const planBlocked = messages.some(m => m.safetyTriggered) || (latestAssessment?.userFeedback.fatigue ?? 0) >= 4;
-  const handleAdoptInline = (rx: RehabPrescription) => {
-    if (planBlocked || (!latestAssessment && !baseline) || rx.handedness !== hand) return;
-    const saved = saveAdoptedPrescription(rx, hand);
-    setAdoptedIds((prev) => ({ ...prev, [rx.prescriptionId]: true }));
-    if (health.reachable) {
-      void confirmCloudPrescription(hand, saved);
+  const planBlocked = memory.reason === "discomfort" || messages.some(m => m.safetyTriggered) ||
+    (latestRecord?.assessment.userFeedback.fatigue ?? 0) >= 4;
+  const handleAdoptInline = async (rx: RehabPrescription) => {
+    if (planBlocked || (!latestAssessment && !baseline) || rx.handedness !== hand || busy) return;
+    setBusy(true);
+    const result = await adoptPlan(hand, rx);
+    setBusy(false);
+    if (result === "changed") return;
+    if (result !== "pending" && result !== "synced") {
+      setVoiceToast(result === "revoked" ? "该方案已撤回或被替代" : "方案未确认，请检查登录状态");
+      return;
     }
-    setVoiceToast(`已采纳并同步到${handLabelZh(hand)}首页`);
+    refreshPreferences(v => v + 1);
+    setVoiceToast(result === "pending" ? "已保存到本机" : "方案已同步到首页");
   };
 
   // ---------- 发起问答（携带三层上下文记忆） ----------
@@ -482,7 +497,6 @@ export function AssistantPage({
     userText: string,
     options?: {
       fatigue?: number;
-      offlineFallback?: () => AssistantMessage;
       autoSpeak?: boolean;
       /** 由语音发起的提问：云端回复为 50~90 字口语化短答，适合直接播报。 */
       voiceMode?: boolean;
@@ -499,8 +513,29 @@ export function AssistantPage({
       text: trimmed,
     };
 
-    const historyTurns = extractRecentHistoryTurns(messages);
-    const rollingSummary = buildRollingSummary(messages);
+    const last = messages.at(-1);
+    const nextView = last?.pendingView;
+    const query = nextView && /^(左手|右手)?(食指|中指|无名指|小指)[。！]?$/.test(trimmed)
+      ? "我想练" + trimmed + (nextView === "table_tennis" ? "指尖乒乓" : "单指跟练") : trimmed;
+    const history = messages.filter(m => !m.preference && !m.card?.basis && !m.preferenceHandled &&
+      !(m.role === "user" && preferenceFromText(m.text)));
+    const historyTurns = extractRecentHistoryTurns(history);
+    const rollingSummary = buildRollingSummary(history);
+    const contextKey = actionContext(hand);
+    const calibratedFingers = Object.keys(loadAllFingerCalibrations(hand)).map(Number);
+    const local = buildOfflineReply(query,hand,currentPlan,latestAssessment,baseline,latestRecord?.assessment,planBlocked);
+    const decorate = (value: AssistantMessage): AssistantMessage => {
+      if (value.safetyTriggered) invalidateCards(hand);
+      const candidate = memory.enabled ? preferenceFromText(query) : null;
+      const pref = candidate && !(value.safetyTriggered && candidate.reason !== "discomfort") ? candidate : undefined;
+      const pendingView = value.card?.kind === "knowledge" && !fingerFromText(query) && !/拇指|手套/.test(query)
+        && /单指|跟练|乒乓|打球|练什么/.test(query)
+        ? (/乒乓|打球/.test(query) || memory.view === "table_tennis" ? "table_tennis" : "guided") : undefined;
+      return { ...value, preference: pref, pendingView, contextKey, card: value.card ? {
+        ...value.card, hand: value.card.hand ?? hand,
+        expiresAt: value.card.expiresAt ?? (value.card.kind === "calibration" ? Date.now()+1800000 : null),
+      } : undefined };
+    };
     const withUser = [...messages, userMsg];
 
     commitMessages(withUser, tid, currentHand);
@@ -513,11 +548,10 @@ export function AssistantPage({
     const replyId = `cloud_${Date.now()}`;
     let usedStreamSpeaker = false;
 
-    if (planBlocked && /方案|计划|强度|调整|加量|接着练|继续练/.test(trimmed)) {
-      replyMsg = { id: replyId, role: "assistant", safetyTriggered: true, sourceLabel: "端侧提示",
-        text: "当前有不适或高疲劳记录，先暂停练习，本轮不生成新方案。" };
+    if (local.safetyTriggered || careQuestion(query) || (memory.dirty && !isOfflineOnlySession()) || (planBlocked && local.card?.kind !== "review")) {
+      replyMsg = local;
     }
-    if (!replyMsg && health.reachable && !hasDiscomfort(trimmed) && !careQuestion(trimmed)) {
+    if (!replyMsg && !isOfflineOnlySession() && health.reachable && !hasDiscomfort(query)) {
       let fullStreamed = "";
       let revealStarted = !shouldAutoSpeak;
       let revealedLen = 0;
@@ -600,18 +634,20 @@ export function AssistantPage({
         {
           handedness: currentHand,
           threadId: tid,
-          message: trimmed,
+          message: query,
+          calibratedFingers, memoryRevision: memory.enabled ? memory.revision : 0,
           history: historyTurns,
           rollingSummary: rollingSummary || null,
           activePlanSummary: activePlanSummaryText,
           availableMinutes,
           recentScores,
-          latestAssessment,
-          fatigue: options?.fatigue ?? latestAssessment?.userFeedback.fatigue ?? 0,
+          latestAssessment: latestRecord?.assessment,
+          fatigue: options?.fatigue ?? latestRecord?.assessment.userFeedback.fatigue ?? 0,
           voiceMode: options?.voiceMode,
         },
         {
           onDelta: (delta) => {
+            if (!login() || visibleThread.current !== tid || prevHandRef.current !== currentHand) return;
             fullStreamed += delta;
             if (!shouldAutoSpeak) {
               setStreamingText(fullStreamed);
@@ -627,6 +663,9 @@ export function AssistantPage({
         }
       );
 
+      if (!login() || visibleThread.current !== tid || prevHandRef.current !== currentHand) {
+        clearSyncTimers(); speaker?.cancel(); setBusy(false); return;
+      }
       if (cloud && speaker && usedStreamSpeaker) {
         speaker.finish();
       } else if (!cloud) {
@@ -636,14 +675,15 @@ export function AssistantPage({
         cloud = await requestCloudChat({
           handedness: currentHand,
           threadId: tid,
-          message: trimmed,
+          message: query,
+          calibratedFingers, memoryRevision: memory.enabled ? memory.revision : 0,
           history: historyTurns,
           rollingSummary: rollingSummary || null,
           activePlanSummary: activePlanSummaryText,
           availableMinutes,
           recentScores,
-          latestAssessment,
-          fatigue: options?.fatigue ?? latestAssessment?.userFeedback.fatigue ?? 0,
+          latestAssessment: latestRecord?.assessment,
+          fatigue: options?.fatigue ?? latestRecord?.assessment.userFeedback.fatigue ?? 0,
           voiceMode: options?.voiceMode,
         });
       }
@@ -673,7 +713,7 @@ export function AssistantPage({
         };
         fullStreamed = cloud.reply;
         streamDone = true;
-        pendingFinalizeMsg = replyMsg;
+        pendingFinalizeMsg = shouldAutoSpeak && usedStreamSpeaker ? decorate(replyMsg) : null;
 
         if (shouldAutoSpeak && usedStreamSpeaker) {
           // 若文字已等语音同步展开完毕则立即落定，否则交由同步打字机/语音结束自动落定
@@ -689,18 +729,10 @@ export function AssistantPage({
       streamSpeakerRef.current = null;
     }
 
-    if (!replyMsg) {
-      replyMsg = options?.offlineFallback && !hasDiscomfort(trimmed) && !careQuestion(trimmed) && (latestAssessment?.userFeedback.fatigue ?? 0) < 4
-        ? options.offlineFallback()
-        : buildOfflineReply(
-            trimmed,
-            currentHand,
-            currentPlan,
-            latestAssessment,
-            baseline
-          );
+    if (!login() || visibleThread.current !== tid || prevHandRef.current !== currentHand) {
+      setBusy(false); return;
     }
-
+    replyMsg = decorate(replyMsg ?? local);
     setBusy(false);
     setStreamingText("");
     commitMessages([...withUser, replyMsg], tid, currentHand);
@@ -721,26 +753,7 @@ export function AssistantPage({
   const askFingerViaAi = (finger: FingerTileItem) => {
     setFingerSheet(null);
     const handZh = handLabelZh(hand);
-    const degLabel =
-      finger.romDeg !== null ? `（约 ${Math.round(finger.romDeg)}°）` : "";
-    const statusHint =
-      finger.status === "red"
-        ? "明显受限"
-        : finger.status === "yellow"
-          ? "有待加强"
-          : "日常养护";
-    const prompt = `我的${handZh}${finger.name}${degLabel}${statusHint}，怎么温和安全地练习？`;
-    void appendAndQuery(prompt, {
-      offlineFallback: () =>
-        buildFingerSpecificOfflineReply({
-          hand,
-          fingerIdx: finger.index,
-          romDeg: finger.romDeg,
-          status: finger.status,
-          latestAssessment,
-          baseline,
-        }),
-    });
+    void appendAndQuery(`我想练${handZh}${finger.name}，有哪些可用的单指练习？`);
   };
 
   // 本次训练感受 → 联动训练强度
@@ -775,64 +788,47 @@ export function AssistantPage({
       return;
     }
     const tierLabel = level === 1 ? "轻柔" : level === 2 ? "常规" : "进阶";
-    const handZh = handLabelZh(hand);
-    const tid = activeThreadId;
-    const currentHand = hand;
-    const userMsg: AssistantMessage = {
-      id: `u_${Date.now()}`,
-      role: "user",
-      text: `请把${handZh}训练方案调整为【${tierLabel}档】`,
-    };
-    const withUser = [...messages, userMsg];
-    commitMessages(withUser, tid, currentHand);
-    setBusy(true);
-
-    let rx: RehabPrescription | null = null;
-    if (health.reachable) {
-      rx = await requestCloudPrescription({
-        handedness: currentHand,
-        latestAssessment,
-        fingerRom: latestAssessment?.fingerRom ?? baseline?.fingerRom ?? null,
-        fatigue: latestAssessment?.userFeedback.fatigue ?? 0,
-        difficultyOverride: level,
-        availableMinutes,
-        userNote: `用户手动选择${tierLabel}档训练强度`,
-      });
-    }
-    if (!rx) {
-      rx = generateOfflinePrescription({
-        hand: currentHand,
-        latestAssessment,
-        baseline,
-        difficultyOverride: level,
-        availableMinutes,
-      });
-    }
-
-    const isCloud = rx.generatedBy !== "offline_rules";
-    const botMsg: AssistantMessage = {
-      id: `rx_${Date.now()}`,
-      role: "assistant",
-      sourceLabel: isCloud ? `云端处方 · ${health.llmModel}` : "端侧处方",
-      text: `已为您的**${handZh}**重新生成【${rx.planSummary.intensityLabel}档】方案：${rx.rationale}`,
-      planCard: rx,
-      citations: rx.knowledgeCitations,
-    };
-
-    setBusy(false);
-    commitMessages([...withUser, botMsg], tid, currentHand);
+    await appendAndQuery(`把${handLabelZh(hand)}训练方案调整为${tierLabel}档`);
   };
 
   const handleExplainReport = () => {
-    const handZh = handLabelZh(hand);
-    void appendAndQuery(
-      `请用通俗大白话帮我解读最近一次${handZh}的五维评估报告，并告诉我下一步最该练什么`,
-      {
-        offlineFallback: () =>
-          buildReportExplainOfflineReply(hand, latestAssessment, currentPlan),
-      }
-    );
+    void appendAndQuery(`请帮我解读最近一次${handLabelZh(hand)}训练报告`);
   };
+
+  const updateMessage = (msg: AssistantMessage, patch: Partial<AssistantMessage>) =>
+    commitMessages(messages.map(m => m.id === msg.id ? {...m, ...patch} : m));
+
+  const activate = (msg: AssistantMessage, action: "start" | "detail" | "adopt", alternate = false) => {
+    if (busy || !login() || !canActivate(msg, hand, planBlocked)) {
+      setVoiceToast("当前状态已变化，请重新询问后确认");
+      return;
+    }
+    if (msg.planCard) {
+      if (action === "adopt") void handleAdoptInline(msg.planCard);
+      if (action === "detail") onOpenPlanDetail(msg.planCard);
+      return;
+    }
+    if (!isAndroidHostAvailable()) {
+      setVoiceToast("需要在手机端使用摄像头，桌面仿真不能建立个人记录");
+      return;
+    }
+    if (!msg.card?.finger) return onStartAssessment?.();
+    const tennis = msg.card.kind === "task" && ((msg.card.view === "table_tennis") !== alternate);
+    const route = tennis ? "/table-tennis?wait=1" : "/twin?mode=single_finger&entry=train";
+    navigate(route + "&hand=" + hand + "&finger=" + msg.card.finger);
+  };
+
+  // Open the report for the same hand without uploading a new message or
+  // asking the patient to type the question again.
+  const openedReport = useRef(false);
+  useEffect(() => {
+    if (!reviewOnOpen || openedReport.current || !latestRecord) return;
+    openedReport.current = true;
+    const report = buildOfflineReply("查看报告", hand, currentPlan, latestAssessment, baseline, latestRecord.assessment);
+    if (report.safetyTriggered) invalidateCards(hand);
+    commitMessages([...messages, report]);
+    navigate("/assistant", {replace:true});
+  }, [reviewOnOpen, latestRecord, hand, currentPlan, latestAssessment, baseline, commitMessages, messages]);
 
   const resetVoiceInput = () => {
     setVoicePhase("idle");
@@ -966,18 +962,12 @@ export function AssistantPage({
   const handleManualSync = async () => {
     setSyncingArchive(true);
     setSyncFeedback(null);
-    const records = loadSessionRecords();
-    const res = await syncLocalSessionsToCloud(records);
+    const res = await syncAllForCurrentUser();
     setSyncingArchive(false);
-    if (!res) {
-      setSyncFeedback("同步失败：当前无法连接云端服务器，数据仍安全保存在本机");
-      return;
-    }
-    markSessionsSynced(res.syncedIds);
-    setSyncFeedback(`已完成同步：共处理 ${res.syncedIds.length} 条本地康复档案`);
+    setSyncFeedback(res.reachable ? `已上传 ${res.uploadedCount} 条，下载 ${res.pulledCount} 条` : "当前仅保存到本机");
   };
 
-  const cloudOnline = health.reachable && health.llmConfigured;
+  const cloudOnline = !isOfflineOnlySession() && health.reachable && health.llmConfigured;
   const userTurnCount = messages.filter((m) => m.role === "user").length;
 
   return (
@@ -989,7 +979,7 @@ export function AssistantPage({
             <button
               type="button"
               className="p5a-avatar p5a-avatar-btn"
-              aria-label="打开会话记录与新对话侧边栏"
+              disabled={busy} aria-label="打开会话记录与新对话侧边栏"
               onClick={() => {
                 setConfirmDeleteId(null);
                 setConfirmClearAll(false);
@@ -1011,7 +1001,7 @@ export function AssistantPage({
               >
                 {health.reachable ? <Cloud size={12} /> : <CloudOff size={12} />}
                 <span>
-                  {cloudOnline
+                  {isOfflineOnlySession() ? "离线账号 · 本机助手" : cloudOnline
                     ? `云端智能体 · ${health.llmModel}`
                     : health.reachable
                       ? "后端已连 · 规则模式"
@@ -1045,7 +1035,7 @@ export function AssistantPage({
             <div className="p5a-hand-switch" role="tablist" aria-label="切换左手右手">
             <button
               type="button"
-              role="tab"
+              disabled={busy} role="tab"
               aria-selected={hand === "left"}
               className={hand === "left" ? "is-active" : ""}
               onClick={() => onSelectHand("left")}
@@ -1054,7 +1044,7 @@ export function AssistantPage({
             </button>
             <button
               type="button"
-              role="tab"
+              disabled={busy} role="tab"
               aria-selected={hand === "right"}
               className={hand === "right" ? "is-active" : ""}
               onClick={() => onSelectHand("right")}
@@ -1073,7 +1063,7 @@ export function AssistantPage({
           fingers={fingerTiles}
           disabled={busy}
           onSelectFinger={handleSelectFinger}
-          onGoAssess={onStartAssessment}
+          onGoAssess={planBlocked ? undefined : onStartAssessment}
         />
 
         <section className="p5a-quick-col" aria-label="快捷提问入口">
@@ -1098,7 +1088,7 @@ export function AssistantPage({
             <span className="p5a-quick-icon" aria-hidden="true">
               <SlidersHorizontal size={20} />
             </span>
-            <strong>调整训练难度</strong>
+            <strong>方案与记忆</strong>
           </button>
 
           <button
@@ -1114,15 +1104,21 @@ export function AssistantPage({
           </button>
         </section>
 
+        <div className="coach-prompts">
+          <button type="button" disabled={busy} onClick={()=>void appendAndQuery("今天练什么？")}>今天练什么</button>
+          <button type="button" disabled={busy} onClick={()=>void appendAndQuery("我想打指尖乒乓")}>指尖乒乓</button>
+          <button type="button" disabled={busy} onClick={()=>void appendAndQuery("手总是出框怎么办？")}>取景帮助</button>
+        </div>
+        {memory.enabled && memoryLabel(memory) && <button type="button" className="coach-link"
+          disabled={busy} onClick={()=>setDifficultySheetOpen(true)}>已记住 · {memoryLabel(memory)} · 管理</button>}
+
         {/* 对话与可操作卡片流 */}
         {messages.map((msg) => {
           const isSpeaking = speakingId === msg.id;
-          const isAdopted = msg.planCard
-            ? Boolean(
-                adoptedIds[msg.planCard.prescriptionId] || msg.planCard.userConfirmed
-              )
-            : false;
-
+          const isAdopted = !!msg.planCard && adopted?.prescriptionId === msg.planCard.prescriptionId;
+          const actionable = !!msg.card && ["task", "calibration"].includes(msg.card.kind);
+          const active = actionable && !isAdopted && canActivate(msg, hand, planBlocked);
+          const card = msg.card;
           return (
             <div
               key={msg.id}
@@ -1157,7 +1153,11 @@ export function AssistantPage({
                     </div>
                   )}
 
-                  {msg.card && <strong>{msg.card.title}</strong>}
+                  {card && <div className={"coach-title is-" + card.kind}>
+                    <span>{{safety:"安全", calibration:"校准", task:"练习", knowledge:"知识", review:"复盘"}[card.kind]}</span>
+                    <strong>{card.title}</strong>
+                  </div>}
+                  {card?.basis && <small className="coach-basis">{card.basis}</small>}
                   <FormattedSpeechText text={msg.text} />
                   {msg.card?.kind === "review" && !!msg.card.evidence.length &&
                     <small>依据为最近一次同侧训练记录</small>}
@@ -1166,11 +1166,20 @@ export function AssistantPage({
                 <div className="p5a-bubble">{msg.text}</div>
               )}
 
-              {msg.card?.kind === "calibration" && onStartAssessment && (
-                <button type="button" className="sheet-btn is-primary" onClick={onStartAssessment}>去校准</button>
-              )}
-              {msg.planCard && msg.planCard.handedness === hand && (latestAssessment || baseline) && !planBlocked
-                && (!msg.card?.expiresAt || msg.card.expiresAt > Date.now()) && (
+              {card?.kind === "review" && card.actions.includes("archive") &&
+                <button type="button" className="coach-link" onClick={() => navigate("/archive")}>查看训练档案</button>}
+              {card?.kind === "knowledge" && card.actions.includes("change_hand") &&
+                <button type="button" className="coach-link" disabled={busy} onClick={() => onSelectHand(hand === "left" ? "right" : "left")}>切换手别</button>}
+              {active && !msg.planCard && <div className="coach-actions">
+                <button type="button" disabled={busy} onClick={() => activate(msg,"start")}>
+                  {card?.kind === "calibration" ? card.finger ? "打开单指校准跟练" : "去校准"
+                    : card?.view === "table_tennis" ? "开始慢速回球" : "开始单指跟练"}</button>
+                {card?.kind === "task" && <button type="button" disabled={busy} onClick={() => activate(msg,"start",true)}>
+                  {card.view === "table_tennis" ? "改为安静跟练" : "改为慢速回球"}</button>}
+              </div>}
+              {actionable && !active && <small className="coach-basis">{msg.dismissed ? "已跳过本次建议" : isAdopted ? "已采纳到首页" :
+                planBlocked ? "已暂停训练操作" : "记录或偏好有变化，请重新询问"}</small>}
+              {msg.planCard && active && (
                 <div className="p5a-embed-plan">
                   <div className="p5a-embed-head">
                     <span className="p5a-embed-badge">
@@ -1180,7 +1189,7 @@ export function AssistantPage({
                     <button
                       type="button"
                       className="p5a-embed-detail-link"
-                      onClick={() => onOpenPlanDetail(msg.planCard)}
+                      disabled={busy} onClick={() => activate(msg,"detail")}
                     >
                       详情
                       <ChevronRight size={16} />
@@ -1196,14 +1205,14 @@ export function AssistantPage({
                     <button
                       type="button"
                       className="p5a-embed-btn is-secondary"
-                      onClick={() => onOpenPlanDetail(msg.planCard)}
+                      disabled={busy} onClick={() => activate(msg,"detail")}
                     >
                       调细节
                     </button>
                     <button
                       type="button"
                       className={`p5a-embed-btn is-primary ${isAdopted ? "is-done" : ""}`}
-                      onClick={() => handleAdoptInline(msg.planCard!)}
+                      disabled={busy} onClick={() => activate(msg,"adopt")}
                     >
                       <Check size={16} />
                       {isAdopted ? "已同步到首页" : "一键采纳"}
@@ -1230,17 +1239,22 @@ export function AssistantPage({
                 </div>
               )}
 
-              {msg.planCard &&
-                msg.planCard.handedness === hand &&
-                (planBlocked ? (
-                  <small style={{ color: "#b91c1c", fontSize: 12 }}>
-                    安全保护生效中，已隐藏训练启动入口
-                  </small>
-                ) : msg.card?.expiresAt && msg.card.expiresAt <= Date.now() ? (
-                  <small style={{ color: "#64748b", fontSize: 12 }}>
-                    该历史方案建议已过期，仅作回看
-                  </small>
-                ) : null)}
+              {active && <button className="coach-link" type="button" disabled={busy}
+                onClick={()=>updateMessage(msg,{dismissed:true})}>这次先不选</button>}
+              {msg.preference && !msg.preferenceHandled && memory.enabled && msg === messages.at(-1) &&
+                <div className="coach-save">
+                  <strong>下次还记得吗？</strong>
+                  <span>{memoryLabel(msg.preference)}</span>
+                  <small>只保存上面的选项，随时可以清除。</small>
+                  <div className="coach-actions">
+                    <button type="button" disabled={busy} onClick={()=>{
+                      updateMemory(hand,msg.preference!);
+                      updateMessage(msg,{preferenceHandled:true,preference:undefined,
+                        contextKey:active ? actionContext(hand) : msg.contextKey});
+                    }}>记住这次反馈</button>
+                    <button type="button" disabled={busy} onClick={()=>updateMessage(msg,{preferenceHandled:true,preference:undefined})}>不用记</button>
+                  </div>
+                </div>}
 
               {msg.citations && msg.citations.length > 0 && (
                 <div className="p5a-cites">
@@ -1273,6 +1287,7 @@ export function AssistantPage({
                             }}
                           >
                             {c.snippet}
+                            {c.source && <small className="coach-basis">{c.source} · {c.version}</small>}
                           </div>
                         )}
                       </div>
@@ -1627,22 +1642,11 @@ export function AssistantPage({
       {/* 抽屉 1：适老化训练难度 3 档大按钮选择 */}
       <BottomSheet
         open={difficultySheetOpen}
-        title={`调整${handLabelZh(hand)}训练难度`}
+        title="训练方案与个人记忆"
         onClose={() => setDifficultySheetOpen(false)}
       >
         <div className="p5a-tier-list">
-          <label className="sheet-note">
-            {handLabelZh(hand)}常用时间（本机记住，可随时清除）{" "}
-            <select aria-label="常用时间" style={{ minHeight: 48 }} value={availableMinutes ?? ""}
-              onChange={e => {
-                if (!rememberMinutes(hand, Number(e.target.value) || null)) setVoiceToast("当前设备无法保存偏好");
-                refreshPreferences(v => v + 1);
-              }}>
-              <option value="">不记忆 / 清除</option>
-              {choices.map(n => <option key={n} value={n}>{n} 分钟</option>)}
-            </select>
-          </label>
-          <small>用于之后生成的候选方案。本次对话说出的时间优先，已采纳方案保持原样。</small>
+          <CoachMemoryPanel memory={memory} hand={hand} />
           {DIFFICULTY_TIERS.map((tier) => (
             <button
               key={tier.level}

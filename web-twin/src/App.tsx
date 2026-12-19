@@ -16,6 +16,7 @@ import { goBack, navigate, useHashRoute, type ParsedRoute } from "./app/routes";
 import { BottomTabBar } from "./components/BottomTabBar";
 import { SideNavRail } from "./components/SideNavRail";
 import { OrchardHarvestGame } from "./games/OrchardHarvestGame";
+import { TableTennisGame } from "./games/TableTennisGame";
 import { ArchivePage } from "./pages/ArchivePage";
 import { AssistantPage } from "./pages/AssistantPage";
 import { HomePage } from "./pages/HomePage";
@@ -157,6 +158,7 @@ function MobileShell({
   const isDarkStage =
     route.path === "/twin" ||
     route.path === "/game" ||
+    route.path === "/table-tennis" ||
     route.path === "/glove-preview";
   const isSecondaryLight = route.path === "/report" || route.path === "/plan";
 
@@ -228,12 +230,42 @@ function MobileShell({
               { replace: true }
             );
           }}
+          onSwitchToTableTennis={(targetHand, targetFinger) => {
+            navigate(`/table-tennis?hand=${targetHand}&finger=${targetFinger}`, {
+              replace: true,
+            });
+          }}
           onBack={() => goBack("/train")}
           onStartTraining={() =>
             navigate(`/twin?mode=extension&entry=train&hand=${routeHand}`, {
               replace: true,
             })
           }
+          onCompleteToReport={() => navigate("/report", { replace: true })}
+        />
+      ) : route.path === "/table-tennis" ? (
+        <TableTennisGame
+          key={`tt_${routeHand}_${routeFinger}`}
+          expectedHand={routeHand}
+          targetFinger={routeFinger}
+          onSwitchExpectedHand={(nextHand) => {
+            handleSelectHand(nextHand);
+            navigate(`/table-tennis?hand=${nextHand}&finger=${routeFinger}`, {
+              replace: true,
+            });
+          }}
+          onSwitchTargetFinger={(nextFinger) => {
+            navigate(`/table-tennis?hand=${routeHand}&finger=${nextFinger}`, {
+              replace: true,
+            });
+          }}
+          onSwitchToGuided={(targetHand, targetFinger) => {
+            navigate(
+              `/twin?mode=single_finger&entry=train&hand=${targetHand}&finger=${targetFinger}`,
+              { replace: true }
+            );
+          }}
+          onBack={() => goBack("/train")}
           onCompleteToReport={() => navigate("/report", { replace: true })}
         />
       ) : route.path === "/game" ? (
@@ -251,7 +283,10 @@ function MobileShell({
         route.path === "/report" ? (
           <SettlementReportPage
             onBack={() => navigate("/train", { replace: true })}
-            onAskAssistant={() => navigate("/assistant", { replace: true })}
+            onAskAssistant={(hand) => {
+              handleSelectHand(hand);
+              navigate("/assistant?review=1", { replace: true });
+            }}
             onSavedToArchive={() => navigate("/archive", { replace: true })}
             onSaveAndContinue={(nextStep, hand) => {
               handleSelectHand(hand);
@@ -295,6 +330,7 @@ function MobileShell({
           <main className="m-page">
             {route.path === "/assistant" ? (
               <AssistantPage
+                reviewOnOpen={route.query.get("review") === "1"}
                 hand={selectedHand}
                 currentUser={auth.user}
                 onLogout={onLogout}

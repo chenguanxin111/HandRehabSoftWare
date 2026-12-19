@@ -107,7 +107,7 @@ def test_safety_guard_clamps_unsafe_llm_output_and_strips_hallucinated_citations
     # Hallucinated docId must be stripped and replaced with real safety/rehab citations
     cited_ids = {c.docId for c in rx.knowledgeCitations}
     assert "kb_hallucinated_999" not in cited_ids
-    assert "kb_safety_pain_stop_01" in cited_ids
+    assert "app_safety" in cited_ids
 
 
 def test_agent_http_endpoints_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

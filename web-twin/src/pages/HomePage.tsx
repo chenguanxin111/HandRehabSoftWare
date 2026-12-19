@@ -326,7 +326,10 @@ export function HomePage({
   useEffect(() => {
     setRecords(loadSessionRecords());
     setBaseline(loadBaseline(selectedHand));
-    setPrescription(loadAdoptedPrescription(selectedHand));
+    const update = () => setPrescription(loadAdoptedPrescription(selectedHand));
+    update();
+    window.addEventListener("handrehab-plan-change", update);
+    return () => window.removeEventListener("handrehab-plan-change", update);
   }, [selectedHand]);
 
   useEffect(() => {
@@ -339,7 +342,7 @@ export function HomePage({
   const handText = handLabelZh(selectedHand);
 
   // 真实档案派生数据
-  const handRecords = records.filter((r) => r.handedness === selectedHand);
+  const handRecords = records.filter((r) => r.handedness === selectedHand && r.mode !== "twin_single_finger");
   const todayStart = startOfToday();
   const todayRecords = handRecords.filter((r) => r.createdAt >= todayStart);
   const preferredMinutes = readMinutes(selectedHand);
@@ -654,6 +657,9 @@ export function HomePage({
                   />
                 );
               })}
+            </div>
+          )}
+          <div className="p1-path">
               <button
                 type="button"
                 className="p1-node"
@@ -685,8 +691,38 @@ export function HomePage({
                   去训练 <ChevronRight size={13} />
                 </span>
               </button>
-            </div>
-          )}
+              <button
+                type="button"
+                className="p1-node"
+                onClick={() => {
+                  const targetFinger =
+                    focusFinger !== null && focusFinger >= 1 && focusFinger <= 4
+                      ? focusFinger
+                      : 1;
+                  navigate(
+                    `/table-tennis?hand=${selectedHand}&finger=${targetFinger}`
+                  );
+                }}
+              >
+                <span className="p1-thumb is-now">
+                  <Sparkles size={20} />
+                </span>
+                <span className="p1-node-main">
+                  <span className="p1-nm">
+                    指尖乒乓 ·{" "}
+                    {FINGER_NAMES_ZH[
+                      focusFinger !== null && focusFinger >= 1 && focusFinger <= 4
+                        ? focusFinger
+                        : 1
+                    ]}
+                  </span>
+                  <span className="p1-sub">3D 慢速固定落点回球 · 与单指跟练共享计数</span>
+                </span>
+                <span className="p1-state is-now">
+                  去打球 <ChevronRight size={13} />
+                </span>
+              </button>
+          </div>
         </div>
 
         <div className="p1-col-r">

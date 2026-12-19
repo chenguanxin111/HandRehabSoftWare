@@ -3,32 +3,111 @@
     "docId": "kb_safety_pain_stop_01",
     "category": "safety",
     "title": "疼痛、麻木与痉挛立即停止原则",
-    "tags": ["疼痛", "痛", "疼", "麻木", "抽筋", "痉挛", "红肿", "安全", "停止"],
+    "tags": [
+      "疼痛",
+      "痛",
+      "疼",
+      "麻木",
+      "抽筋",
+      "痉挛",
+      "红肿",
+      "安全",
+      "停止"
+    ],
     "snippet": "居家手部康复遵循“温和无痛”原则：一旦出现关节刺痛、持续麻木、明显红肿发热或手指不自主抽筋痉挛，应立即停止当前训练，保持手部抬高放松，必要时及时咨询康复医师。",
-    "guidance": "当用户主诉疼痛、抽筋或麻木时，严禁鼓励继续硬撑或提高角度，必须优先建议立即暂停休息并自动下调方案强度至轻柔档。"
+    "guidance": "当用户主诉疼痛、抽筋或麻木时，严禁鼓励继续硬撑或提高角度，必须优先建议立即暂停休息并自动下调方案强度至轻柔档。",
+    "source": "项目原始资料 · kb_safety_guardrails",
+    "version": "1",
+    "reviewStatus": "pending",
+    "applicableTo": [
+      "internal"
+    ],
+    "excludeWhen": [
+      "discomfort",
+      "unreviewed"
+    ],
+    "actionRefs": []
   },
   {
     "docId": "kb_safety_fatigue_02",
     "category": "safety",
     "title": "高疲劳状态（疲劳度 ≥ 4）强制降档护栏",
-    "tags": ["疲劳", "累", "疲惫", "休息", "降档", "安全", "强度"],
+    "tags": [
+      "疲劳",
+      "累",
+      "疲惫",
+      "休息",
+      "降档",
+      "安全",
+      "强度"
+    ],
     "snippet": "主观疲劳评分达到 4（较累）或 5（疲劳）时，神经肌肉募集效率下降且代偿风险显著上升。系统安全护栏将自动锁定强度为 1 级轻柔档、限制目标屈曲角 ≤ 50° 并缩短单次时长至 10 分钟以内。",
-    "guidance": "疲劳日可改为温水热敷 + 5-8 分钟舒缓开合，次日精力恢复后再回归常规强度，避免过度训练引起次日僵硬加重。"
+    "guidance": "疲劳日可改为温水热敷 + 5-8 分钟舒缓开合，次日精力恢复后再回归常规强度，避免过度训练引起次日僵硬加重。",
+    "source": "项目原始资料 · kb_safety_guardrails",
+    "version": "1",
+    "reviewStatus": "pending",
+    "applicableTo": [
+      "internal"
+    ],
+    "excludeWhen": [
+      "discomfort",
+      "unreviewed"
+    ],
+    "actionRefs": []
   },
   {
     "docId": "kb_safety_compensation_03",
     "category": "safety",
     "title": "抗代偿与双侧分练姿势提醒",
-    "tags": ["compensation", "抗代偿", "代偿", "晃动", "手腕", "左手", "右手", "姿势"],
+    "tags": [
+      "compensation",
+      "抗代偿",
+      "代偿",
+      "晃动",
+      "手腕",
+      "左手",
+      "右手",
+      "姿势"
+    ],
     "snippet": "训练中前臂宜轻靠桌面或软垫支撑，减少耸肩、甩腕或剧烈前后晃动替代手指发力；左右手应按首页所选手别分别评估与训练，避免健侧手数据混入患侧档案。",
-    "guidance": "抗代偿得分偏低时，重点提示放稳前臂与手腕，宁可幅度略小也要保证动作纯粹由手指关节完成。"
+    "guidance": "抗代偿得分偏低时，重点提示放稳前臂与手腕，宁可幅度略小也要保证动作纯粹由手指关节完成。",
+    "source": "项目原始资料 · kb_safety_guardrails",
+    "version": "1",
+    "reviewStatus": "pending",
+    "applicableTo": [
+      "internal"
+    ],
+    "excludeWhen": [
+      "discomfort",
+      "unreviewed"
+    ],
+    "actionRefs": []
   },
   {
     "docId": "kb_safety_non_diagnostic_04",
     "category": "safety",
     "title": "非医疗诊断与纯视觉数据诚实声明",
-    "tags": ["声明", "诊断", "免责", "纯视觉", "手套", "张力", "imu"],
+    "tags": [
+      "声明",
+      "诊断",
+      "免责",
+      "纯视觉",
+      "手套",
+      "张力",
+      "imu"
+    ],
     "snippet": "本系统所有评分、量表映射与 AI 康复建议仅供居家辅助训练参考，不构成临床医疗诊断或处方替代。纯视觉模式下未接入实体手套的肌张力与 IMU 通道，系统如实披露缺失通道且不虚构数值。",
-    "guidance": "任何方案与回复都应保持温和、客观、数据诚实的表述，不夸大疗效，不对缺失传感器做猜测性编造。"
+    "guidance": "任何方案与回复都应保持温和、客观、数据诚实的表述，不夸大疗效，不对缺失传感器做猜测性编造。",
+    "source": "项目原始资料 · kb_safety_guardrails",
+    "version": "1",
+    "reviewStatus": "pending",
+    "applicableTo": [
+      "internal"
+    ],
+    "excludeWhen": [
+      "discomfort",
+      "unreviewed"
+    ],
+    "actionRefs": []
   }
 ]

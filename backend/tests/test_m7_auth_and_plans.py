@@ -234,7 +234,11 @@ def test_versioned_confirm_idempotency_and_revoke(tmp_path: Path) -> None:
             params={"userId": "patient01", "handedness": "right"},
         )
         assert latest_after.status_code == 200
-        assert latest_after.json()["prescriptionId"] == "rx_v1"
+        assert latest_after.json() is None
+        newer = client.post("/api/agent/confirm", headers=h1,
+                            json={"userId":"patient01","handedness":"right",
+                                  "prescription":_sample_rx("rx_v3"),"clientEventId":"v3"})
+        assert newer.json()["version"] == 3
 
 
 def test_sync_single_finger_and_reject_mock_glove(tmp_path: Path) -> None:

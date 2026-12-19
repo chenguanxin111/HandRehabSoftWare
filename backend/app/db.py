@@ -80,6 +80,15 @@ class DatabaseManager:
         with self.connect() as conn:
             conn.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS coach_preferences (
+                    user_id TEXT NOT NULL,
+                    handedness TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    payload TEXT NOT NULL,
+                    PRIMARY KEY(user_id, handedness)
+                );
+
                 CREATE TABLE IF NOT EXISTS sessions (
                     session_id TEXT PRIMARY KEY,
                     user_id TEXT NOT NULL,
@@ -237,6 +246,17 @@ class DatabaseManager:
             if col not in existing:
                 conn.execute(f"ALTER TABLE prescriptions ADD COLUMN {col} {ddl}")
 
+        # Pre-versioning rows have confirmed=1 and the migration default 'candidate'.
+        conn.execute("""
+            UPDATE prescriptions AS p SET status = CASE WHEN prescription_id = (
+                SELECT prescription_id FROM prescriptions
+                WHERE user_id=p.user_id AND handedness=p.handedness
+                  AND (confirmed=1 OR status='revoked')
+                ORDER BY version DESC, COALESCE(adopted_at,created_at) DESC, rowid DESC LIMIT 1
+            ) THEN 'adopted' ELSE 'superseded' END
+            WHERE confirmed=1 AND status='candidate'
+        """)
+
     # ---------- Sessions ----------
 
     def create_session(
@@ -289,7 +309,7 @@ class DatabaseManager:
         safe_hand = "left" if handedness == "left" else "right"
         overall = (
             float(assessment_dict["overall"])
-            if assessment_dict and "overall" in assessment_dict
+            if assessment_dict and assessment_dict.get("mode") != "twin_single_finger" and "overall" in assessment_dict
             else None
         )
         summary_json = (
@@ -300,8 +320,9 @@ class DatabaseManager:
         now_ms = int(time.time() * 1000)
 
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
-                "SELECT frame_count, summary_json FROM sessions WHERE session_id = ?",
+                "SELECT user_id, frame_count, summary_json FROM sessions WHERE session_id = ?",
                 (session_id,),
             ).fetchone()
 
@@ -331,6 +352,8 @@ class DatabaseManager:
                 inserted = self._replace_frames(conn, session_id, frames)
                 return ("created", inserted)
 
+            if existing["user_id"] != user_id:
+                raise PermissionError("cross_account_forbidden")
             # Idempotent re-sync: only update if frames or assessment changed
             existing_count = int(existing["frame_count"])
             same_summary = existing["summary_json"] == summary_json
@@ -485,7 +508,7 @@ class DatabaseManager:
             "frameCount": row["frame_count"],
             "completedReps": row["completed_reps"] or 0,
             "targetReps": row["target_reps"] or 0,
-            "overallScore": row["overall_score"],
+            "overallScore": None if row["mode"] == "twin_single_finger" else row["overall_score"],
             "assessment": assessment,
         }
 
@@ -636,9 +659,10 @@ class DatabaseManager:
         now_ms = int(time.time() * 1000)
 
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
                 """
-                SELECT user_id, confirmed, adopted_at, version, status,
+                SELECT user_id, handedness, confirmed, adopted_at, version, status,
                        client_event_id, prescription_json
                 FROM prescriptions
                 WHERE prescription_id = ?
@@ -650,7 +674,7 @@ class DatabaseManager:
                 raise PermissionError("cross_account_forbidden")
 
             if confirmed:
-                if existing is not None and existing["status"] == "revoked":
+                if existing is not None and (existing["status"] in ("revoked", "superseded") or existing["handedness"] != safe_hand):
                     raise ValueError("prescription_revoked")
                 if (
                     client_event_id
@@ -665,7 +689,7 @@ class DatabaseManager:
                     """
                     SELECT COALESCE(MAX(version), 0) AS max_ver
                     FROM prescriptions
-                    WHERE user_id = ? AND handedness = ? AND confirmed = 1
+                    WHERE user_id = ? AND handedness = ? AND status != 'candidate'
                     """,
                     (user_id, safe_hand),
                 ).fetchone()
@@ -685,7 +709,8 @@ class DatabaseManager:
                 conn.execute(
                     """
                     UPDATE prescriptions
-                    SET status = 'superseded'
+                    SET status = 'superseded', confirmed = 0,
+                        prescription_json = json_set(prescription_json, '$.status', 'superseded', '$.userConfirmed', json('false'))
                     WHERE user_id = ? AND handedness = ? AND status = 'adopted'
                           AND prescription_id != ?
                     """,
@@ -738,6 +763,7 @@ class DatabaseManager:
                 ) VALUES (?, ?, ?, 0, ?, ?, 1, 'candidate', ?, ?)
                 ON CONFLICT(prescription_id) DO UPDATE SET
                     prescription_json = excluded.prescription_json
+                    WHERE prescriptions.status='candidate'
                 """,
                 (pid, user_id, safe_hand, now_ms, adopted_at, client_event_id, payload_json),
             )
@@ -815,9 +841,9 @@ class DatabaseManager:
         """Return the latest active (non-revoked) prescription for a user and hand."""
         safe_hand = "left" if handedness == "left" else "right"
         confirm_clause = (
-            "AND confirmed = 1 AND status != 'revoked'"
+            "AND confirmed = 1 AND status = 'adopted'"
             if confirmed_only
-            else "AND status != 'revoked'"
+            else "AND status IN ('adopted','candidate')"
         )
         with self.connect() as conn:
             row = conn.execute(
@@ -833,11 +859,33 @@ class DatabaseManager:
         if row is None:
             return None
         data = json.loads(row["prescription_json"])
-        if data.get("version") is None:
-            data["version"] = int(row["version"] or 1)
-        if data.get("status") is None:
-            data["status"] = row["status"]
+        data.update(version=int(row["version"] or 1), status=row["status"],
+                    userConfirmed=row["status"] == "adopted")
         return data
+
+    def coach_preferences(self, uid: str, hand: str, update: dict | None = None) -> dict:
+        """Keep one consented snapshot per hand. Clear replaces the payload, never logs old values."""
+        with self.connect() as conn:
+            if update is not None:
+                conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT revision, updated_at, payload FROM coach_preferences WHERE user_id=? AND handedness=?",
+                (uid, hand),
+            ).fetchone()
+            version = row["revision"] if row else 0
+            if update is None:
+                if not row:
+                    return {"enabled": True, "revision": 0, "updatedAt": 0}
+                return dict(json.loads(row["payload"]), revision=version, updatedAt=row["updated_at"])
+            if update["revision"] != version:
+                raise ValueError("memory_conflict")
+            payload = {k: v for k, v in update.items() if k not in ("revision", "updatedAt") and v is not None}
+            if not payload.get("enabled"):
+                payload = {"enabled": False}
+            now = int(time.time() * 1000)
+            conn.execute("INSERT OR REPLACE INTO coach_preferences VALUES (?,?,?,?,?)",
+                         (uid, hand, version + 1, now, json.dumps(payload)))
+            return dict(payload, revision=version + 1, updatedAt=now)
 
     # ---------- Chat Threads ----------
 
@@ -867,9 +915,11 @@ class DatabaseManager:
 
         with self.connect() as conn:
             existing = conn.execute(
-                "SELECT thread_id, summary FROM chat_threads WHERE thread_id = ?",
+                "SELECT thread_id, summary, user_id, handedness FROM chat_threads WHERE thread_id = ?",
                 (tid,),
             ).fetchone()
+            if existing and (existing["user_id"] != user_id or existing["handedness"] != safe_hand):
+                raise PermissionError("thread_owner_mismatch")
             if existing is None:
                 conn.execute(
                     """
@@ -963,6 +1013,11 @@ class DatabaseManager:
             }
             for r in rows
         ]
+
+    def thread_matches(self, tid: str, uid: str, hand: str) -> bool:
+        with self.connect() as conn:
+            row = conn.execute("SELECT user_id, handedness FROM chat_threads WHERE thread_id=?", (tid.strip(),)).fetchone()
+            return row is None or (row["user_id"] == uid and row["handedness"] == hand)
 
     def get_chat_thread(self, thread_id: str) -> dict[str, Any] | None:
         """Fetch a single conversation thread along with its chronological messages."""

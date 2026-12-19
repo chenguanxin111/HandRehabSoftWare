@@ -19,6 +19,8 @@ import {
   MicOff,
   RotateCcw,
   ShieldAlert,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 
 import { androidHostActions } from "../adapters/androidBridge";
@@ -61,6 +63,11 @@ import {
   type StagePos,
 } from "./LiveHand2D";
 import { OrchardAppleSvg, OrchardBasketSvg } from "./OrchardArtwork";
+import {
+  computeMagnetFeedback,
+  spawnSafeApplePos,
+} from "./orchardView/orchardHelpers";
+import { RehabGameAudio } from "./tableTennis/gameAudio";
 
 const DEFAULT_TARGET_APPLES = 8;
 const HOLD_TARGET_MS = 350;
@@ -90,15 +97,12 @@ function stripInlineMarkdown(raw: string): string {
   return raw.replace(/\*\*(.*?)\*\*/g, "$1").replace(/[`#>*_~]/g, "");
 }
 
-function spawnNextApplePos(prev: StagePos | null): StagePos {
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const xPct = 28 + Math.random() * 44;
-    const yPct = 28 + Math.random() * 34;
-    if (!prev || Math.hypot(xPct - prev.xPct, yPct - prev.yPct) >= 15) {
-      return { xPct, yPct };
-    }
-  }
-  return { xPct: 50, yPct: 44 };
+function spawnNextApplePos(
+  prev: StagePos | null,
+  hasPip = true,
+  isLandscape = false
+): StagePos {
+  return spawnSafeApplePos(prev, { hasPip, isLandscape });
 }
 
 function mapWristToStagePos(wx: number, wy: number): StagePos {
@@ -147,11 +151,23 @@ export function OrchardHarvestGame({
   const frozen = paused || emergencyPaused;
   const [pipVisible, setPipVisible] = useState(true);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [reducedMotion, setReducedMotion] = useState(() =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+  const [magnetStrength, setMagnetStrength] = useState(0);
+  const gameAudioRef = useRef<RehabGameAudio>(new RehabGameAudio());
 
   const [harvested, setHarvested] = useState(0);
   const [stage, setStage] = useState<AppleStage>("hanging");
   const [applePos, setApplePos] = useState<StagePos>(() =>
-    spawnNextApplePos(null)
+    spawnNextApplePos(
+      null,
+      true,
+      typeof window !== "undefined" && window.innerWidth > window.innerHeight
+    )
   );
   const [aligned, setAligned] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
@@ -362,15 +378,20 @@ export function OrchardHarvestGame({
     recordedFramesRef.current = [];
     lastRecordTsRef.current = 0;
     startedAtRef.current = Date.now();
-    const nextSpot = spawnNextApplePos(null);
+    const nextSpot = spawnNextApplePos(
+      null,
+      pipVisible,
+      typeof window !== "undefined" && window.innerWidth > window.innerHeight
+    );
     applePosRef.current = nextSpot;
     setApplePos(nextSpot);
     setHarvested(0);
     setStage("hanging");
     setHoldProgress(0);
+    setMagnetStrength(0);
     setPaused(false);
     setEmergencyPaused(false);
-  }, []);
+  }, [pipVisible]);
 
   const finishAndEvaluate = useCallback(
     (completedCount: number) => {
@@ -418,6 +439,10 @@ export function OrchardHarvestGame({
   const finishRef = useRef(finishAndEvaluate);
   finishRef.current = finishAndEvaluate;
 
+  useEffect(() => {
+    gameAudioRef.current.setEnabled(soundEnabled);
+  }, [soundEnabled]);
+
   const { isAndroidHost, setLocalMockPattern } = source;
   useEffect(() => {
     webLog.info("P03 OrchardHarvestGame mount");
@@ -430,6 +455,13 @@ export function OrchardHarvestGame({
       setCloudTtsAvailable(st.reachable && (st.voiceConfigured ?? true));
     });
 
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        pauseSession(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     // 入场主动开场语音引导（预制百炼暖声 0ms 播报）
     const introTimer = window.setTimeout(() => {
       deliverGameCueRef.current(
@@ -440,13 +472,16 @@ export function OrchardHarvestGame({
       );
     }, 950);
 
+    const audio = gameAudioRef.current;
     return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.clearTimeout(introTimer);
       clearPlaybackTimers();
       streamSpeakerRef.current?.cancel();
       streamSpeakerRef.current = null;
       stopSpeaking();
       stopHandsFreeListening();
+      audio.dispose();
       androidHostActions.setCaptureActive(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -799,11 +834,12 @@ export function OrchardHarvestGame({
       const flex = handFlexion(frame.angles15);
       const flexRounded = Math.round(flex);
 
-      const distPct = Math.hypot(
-        nextHandPos.xPct - applePosRef.current.xPct,
-        nextHandPos.yPct - applePosRef.current.yPct
+      const magnet = computeMagnetFeedback(
+        nextHandPos,
+        applePosRef.current,
+        ALIGN_RADIUS_PCT
       );
-      const inRange = isMockStream || distPct <= ALIGN_RADIUS_PCT;
+      const inRange = isMockStream || magnet.aligned;
 
       const curStage = stageRef.current;
       let nextHold = 0;
@@ -821,6 +857,7 @@ export function OrchardHarvestGame({
             setStage("held");
             lastHudHoldRef.current = 1;
             setHoldProgress(1);
+            gameAudioRef.current.playAppleGrab();
             deliverGameCueRef.current(
               "orchard_grab",
               "抓住苹果",
@@ -847,6 +884,7 @@ export function OrchardHarvestGame({
           setStage("falling");
           lastHudHoldRef.current = 0;
           setHoldProgress(0);
+          gameAudioRef.current.playAppleDrop();
 
           const nextCount = harvestedRef.current + 1;
           harvestedRef.current = nextCount;
@@ -880,6 +918,7 @@ export function OrchardHarvestGame({
       }
       if (nowMs - lastHudSyncMsRef.current >= HUD_REFRESH_MS) {
         lastHudSyncMsRef.current = nowMs;
+        setMagnetStrength(isMockStream ? 1 : Number(magnet.strength.toFixed(2)));
         if (lastHudFlexRef.current !== flexRounded) {
           lastHudFlexRef.current = flexRounded;
           setFlexDeg(flexRounded);
@@ -948,14 +987,18 @@ export function OrchardHarvestGame({
     const timer = window.setTimeout(() => {
       if (finishedRef.current || pausedRef.current) return;
       if (harvested >= targetApples) return finishRef.current(harvested);
-      const spot = spawnNextApplePos(applePosRef.current);
+      const spot = spawnNextApplePos(
+        applePosRef.current,
+        isAndroidHost && pipVisible,
+        typeof window !== "undefined" && window.innerWidth > window.innerHeight
+      );
       applePosRef.current = spot;
       setApplePos(spot);
       stageRef.current = visualStateRef.current.stage = "hanging";
       setStage("hanging");
-    }, 520);
+    }, reducedMotion ? 220 : 520);
     return () => window.clearTimeout(timer);
-  }, [stage, frozen, harvested, targetApples]);
+  }, [stage, frozen, harvested, targetApples, isAndroidHost, pipVisible, reducedMotion]);
 
   const topChipText = paused || emergencyPaused
     ? "已暂停"
@@ -1020,6 +1063,14 @@ export function OrchardHarvestGame({
           </span>
         </div>
         <div className="p2-actions">
+          <button
+            type="button"
+            className={`p2-iconbtn ${soundEnabled ? "is-on" : ""}`}
+            aria-label={soundEnabled ? "关闭音效" : "开启音效"}
+            onClick={() => setSoundEnabled((v) => !v)}
+          >
+            {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
+          </button>
           {isAndroidHost ? (
             <>
               <button
@@ -1141,7 +1192,7 @@ export function OrchardHarvestGame({
       )}
 
       {/* 下移后的夜色果园舞台：红苹果 + 60/120fps 有机填充实时 21 点 2D 小手 + 果篮 */}
-      <div className="p3-stage">
+      <div className={`p3-stage ${reducedMotion ? "is-reduced-motion" : ""}`}>
         <div className="p3-sky-glow" aria-hidden="true" />
 
         <svg viewBox="0 0 360 90" className="p3-branch" aria-hidden="true">
@@ -1163,6 +1214,16 @@ export function OrchardHarvestGame({
           className={`p3-apple-actor is-${stage} ${aligned && stage === "hanging" ? "is-aligned" : ""}`}
           style={activeAppleStyle}
         >
+          {stage === "hanging" && magnetStrength > 0.12 && (
+            <span
+              className={`p3-magnet-aura ${aligned ? "is-locked" : ""}`}
+              style={{
+                opacity: Math.min(0.95, magnetStrength * 0.9),
+                transform: `scale(${(1.24 - magnetStrength * 0.24).toFixed(2)})`,
+              }}
+              aria-hidden="true"
+            />
+          )}
           {stage === "hanging" && (
             <svg viewBox="0 0 84 84" className="p3-hold-ring" aria-hidden="true">
               <circle
@@ -1170,8 +1231,8 @@ export function OrchardHarvestGame({
                 cy="42"
                 r="36"
                 fill="none"
-                stroke={aligned ? "rgba(52,211,153,0.45)" : "rgba(255,255,255,0.16)"}
-                strokeWidth={aligned ? 3 : 1.5}
+                stroke={aligned ? "rgba(52,211,153,0.65)" : "rgba(255,255,255,0.18)"}
+                strokeWidth={aligned ? 3.2 : 1.5}
                 strokeDasharray={aligned ? undefined : "5 5"}
               />
               {holdProgress > 0.02 && (
@@ -1181,7 +1242,7 @@ export function OrchardHarvestGame({
                   r="36"
                   fill="none"
                   stroke="#10B981"
-                  strokeWidth="4.2"
+                  strokeWidth="4.4"
                   strokeLinecap="round"
                   strokeDasharray={226.2}
                   strokeDashoffset={226.2 * (1 - holdProgress)}
@@ -1191,6 +1252,7 @@ export function OrchardHarvestGame({
             </svg>
           )}
           <OrchardAppleSvg />
+          {stage === "held" && <span className="p3-held-tag">张开放入果篮</span>}
         </div>
 
         {plusOneKey > 0 && (
@@ -1206,7 +1268,10 @@ export function OrchardHarvestGame({
           appleElRef={appleElRef}
         />
 
-        <div className="p3-basket-wrap" aria-hidden="true">
+        <div
+          className={`p3-basket-wrap ${stage === "held" ? "is-ready-drop" : ""}`}
+          aria-hidden="true"
+        >
           <OrchardBasketSvg count={harvested} bounceKey={harvested} />
         </div>
       </div>
@@ -1252,9 +1317,28 @@ export function OrchardHarvestGame({
         tone="dark"
         onClose={() => setInfoOpen(false)}
       >
+        <div className="tt-toggle-list">
+          <label className="tt-toggle-row">
+            <span>开启抓摘与入篮音效</span>
+            <input
+              type="checkbox"
+              checked={soundEnabled}
+              onChange={(e) => setSoundEnabled(e.target.checked)}
+            />
+          </label>
+          <label className="tt-toggle-row">
+            <span>减少动画（弱化飘字与弹跳动效）</span>
+            <input
+              type="checkbox"
+              checked={reducedMotion}
+              onChange={(e) => setReducedMotion(e.target.checked)}
+            />
+          </label>
+        </div>
         {voiceSelector}
         <InfoList
           rows={[
+            { label: "训练语义", value: "整手抓放练习（独立计数，不与单指任务混用）" },
             { label: "数据来源", value: isMock ? "仿真测试源" : `视觉 · ${facing === "front" ? "前置" : "后置"}摄像头` },
             { label: "手部渲染", value: "实时 MediaPipe 21 关节有机填充渲染" },
             { label: "抓握目标", value: `掌心对准苹果，握拳 ≥ ${targetFlexDeg}° 保持 0.35 秒` },

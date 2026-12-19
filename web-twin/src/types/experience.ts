@@ -5,7 +5,7 @@ export type { Hand, TargetFinger }
 export type Phase = "idle" | "calibrating" | "ready" | "running" | "resting"
   | "tracking_lost" | "paused" | "safety_paused" | "ended"
 export type ViewMode = "guided" | "table_tennis" | "orchard" | "glove_preview"
-export type Intent = "calibrate" | "adopt" | "decline" | "start" | "pause"
+export type Intent = "archive" | "calibrate" | "adopt" | "decline" | "start" | "pause"
   | "request_resume" | "end" | "mute" | "unmute" | "change_view"
   | "change_hand" | "repeat_demo" | "feedback" | "change_engine"
 export type TrainingView = Readonly<{
@@ -56,6 +56,10 @@ export type TrainingViewProps = Readonly<{
   onIntent: (event: IntentEvent) => void
 }>
 export type CoachCard = Readonly<{
+  hand?: Hand | null
+  finger?: TargetFinger | null
+  view?: "guided" | "table_tennis" | null
+  basis?: string | null
   cardId: string
   kind: "safety" | "calibration" | "task" | "knowledge" | "review"
   title: string

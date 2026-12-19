@@ -26,6 +26,7 @@ import {
   getPendingSettlement,
   loadSessionRecords,
   saveCompletedSession,
+  singleFingerKey,
   setPendingSettlement,
   TASK_MODE_LABELS_ZH,
 } from "../storage/localArchive";
@@ -66,7 +67,7 @@ export function SettlementReportPage({
   onSaveAndContinue,
 }: {
   onBack: () => void;
-  onAskAssistant: () => void;
+  onAskAssistant: (hand: TrainingHand) => void;
   onSavedToArchive: () => void;
   onSaveAndContinue?: (next: NextTrainingStep, hand: TrainingHand) => void;
 }) {
@@ -91,6 +92,7 @@ export function SettlementReportPage({
     if (!pending || !baseAssessment || !pending.frames.length || pending.completedReps < pending.targetReps ||
       pending.frames.some(f => f.source === "mock_glove") || !baseAssessment.dataHonesty.sourcesUsed.length ||
       baseAssessment.dataHonesty.sourcesUsed.includes("mock_glove")) return;
+    if (baseAssessment.mode === "twin_single_finger") return;
     let clipId: string;
     let fallbackText: string;
     if (
@@ -151,7 +153,7 @@ export function SettlementReportPage({
     ...baseAssessment,
     userFeedback: {
       fatigue,
-      mood: fatigue >= 4 ? "tired" : fatigue === 1 ? "great" : "calm",
+      mood: "unknown",
       note: "",
     },
   };
@@ -178,8 +180,12 @@ export function SettlementReportPage({
   const sourceLabel = sources.map(v => v === "vision_front" ? "前置摄像头" :
     v === "vision_rear" ? "后置摄像头" : "来源未核实").join("、");
   const taskLabel = TASK_MODE_LABELS_ZH[enrichedAssessment.mode] ?? "手部训练";
+  const targetFinger = enrichedAssessment.singleFinger?.targetFinger ?? pending?.targetFinger;
+  const measuredRange = enrichedAssessment.singleFinger?.range ?? pending?.singleFingerRom;
   const comparable = existingRecords.filter(r =>
     r.sessionId !== enrichedAssessment.sessionId && r.handedness === sessionHand &&
+    (r.mode !== "twin_single_finger" || (!!singleFingerKey(r.assessment) &&
+      singleFingerKey(r.assessment) === singleFingerKey(enrichedAssessment))) &&
     r.mode === enrichedAssessment.mode && r.targetReps === targetReps &&
     r.createdAt < session.createdAt && r.assessment.dataHonesty.sourcesUsed.length === 1 &&
     sources.length === 1 && sources[0] === r.assessment.dataHonesty.sourcesUsed[0] &&
@@ -245,7 +251,7 @@ export function SettlementReportPage({
 
   const handleAskAssistant = async () => {
     await persistIfNeeded();
-    onAskAssistant();
+    onAskAssistant(sessionHand);
   };
 
   return (
@@ -273,11 +279,11 @@ export function SettlementReportPage({
       <div className="p4-scroll">
         <SessionSummary data={{
           sessionId: enrichedAssessment.sessionId, revision: 1, kind: completedReps ? "valid" : "insufficient",
-          hand: sessionHand, finger: pending?.targetFinger ?? null, taskLabel, sourceLabel, completedReps, targetReps,
+          hand: sessionHand, finger: targetFinger ?? null, taskLabel, sourceLabel, completedReps, targetReps,
           activeDurationMs: enrichedAssessment.durationSec * 1000,
           stopReason: completedReps >= targetReps ? "已达到本轮目标" : "本轮目标未完成",
           qualityNote: "记录仅反映画面中的任务表现，不能用于判断恢复程度。",
-          uncountedReasons: pending?.uncountedReasons ?? [], syncStatusLabel: pending ? "待保存" :
+          uncountedReasons: pending?.uncountedReasons ?? enrichedAssessment.singleFinger?.uncountedReasons ?? [], syncStatusLabel: pending ? "待保存" :
             enrichedAssessment.syncStatus === "synced" ? "已同步" : "本机记录",
         }} canSubmitFeedback={false} onIntent={() => undefined} />
         <ProgressTrend data={{
@@ -294,8 +300,8 @@ export function SettlementReportPage({
           <section className="p4-card" aria-label="单指实测范围">
             <div className="p4-card-head">
               <h2>
-                {pending?.targetFinger
-                  ? `${FINGER_NAMES_ZH[pending.targetFinger]}实测范围`
+                {targetFinger
+                  ? `${FINGER_NAMES_ZH[targetFinger]}实测范围`
                   : "单指实测范围"}
               </h2>
               <button
@@ -307,14 +313,14 @@ export function SettlementReportPage({
                 <Info size={13} />
               </button>
             </div>
-            {pending?.singleFingerRom ? (
+            {measuredRange ? (
               <div className="p4-card-foot">
                 <span className="p4-focus-badge is-ok">
-                  实测屈伸范围 {Math.round(pending.singleFingerRom.minOpenDeg)}° ～{" "}
-                  {Math.round(pending.singleFingerRom.maxFlexDeg)}°（行程{" "}
+                  实测屈伸范围 {Math.round(measuredRange.minOpenDeg)}° ～{" "}
+                  {Math.round(measuredRange.maxFlexDeg)}°（行程{" "}
                   {Math.round(
-                    pending.singleFingerRom.maxFlexDeg -
-                      pending.singleFingerRom.minOpenDeg
+                    measuredRange.maxFlexDeg -
+                      measuredRange.minOpenDeg
                   )}
                   °）
                 </span>
@@ -420,15 +426,15 @@ export function SettlementReportPage({
         <button
           type="button"
           className="p4-btn is-primary"
-          disabled={saving}
-          onClick={() => void handleSaveAndContinue()}
+          disabled={saving || fatigue >= 4}
+          onClick={() => void (enrichedAssessment.mode === "twin_single_finger" ? handleAskAssistant() : handleSaveAndContinue())}
         >
           {nextStepInfo.isRestart ? (
             <RotateCcw size={18} />
           ) : (
             <ArrowRight size={18} />
           )}
-          {fatigue >= 4 ? "请先休息" : nextStepInfo.label}
+          {fatigue >= 4 ? "请先休息" : enrichedAssessment.mode === "twin_single_finger" ? "保存并问助手" : nextStepInfo.label}
         </button>
       </div>
 
