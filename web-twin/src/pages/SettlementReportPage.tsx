@@ -273,11 +273,11 @@ export function SettlementReportPage({
       <div className="p4-scroll">
         <SessionSummary data={{
           sessionId: enrichedAssessment.sessionId, revision: 1, kind: completedReps ? "valid" : "insufficient",
-          hand: sessionHand, finger: null, taskLabel, sourceLabel, completedReps, targetReps,
+          hand: sessionHand, finger: pending?.targetFinger ?? null, taskLabel, sourceLabel, completedReps, targetReps,
           activeDurationMs: enrichedAssessment.durationSec * 1000,
           stopReason: completedReps >= targetReps ? "已达到本轮目标" : "本轮目标未完成",
           qualityNote: "记录仅反映画面中的任务表现，不能用于判断恢复程度。",
-          uncountedReasons: [], syncStatusLabel: pending ? "待保存" :
+          uncountedReasons: pending?.uncountedReasons ?? [], syncStatusLabel: pending ? "待保存" :
             enrichedAssessment.syncStatus === "synced" ? "已同步" : "本机记录",
         }} canSubmitFeedback={false} onIntent={() => undefined} />
         <ProgressTrend data={{
@@ -289,33 +289,70 @@ export function SettlementReportPage({
           points: comparable.length ? trend : [],
         }} />
 
-        {/* 五维雷达图卡 */}
-        <section className="p4-card" aria-label="五维生物力学评估">
-          <div className="p4-card-head">
-            <h2>五维能力评估</h2>
-            <button
-              type="button"
-              className={`p4-source-pill ${isMock ? "is-mock" : ""}`}
-              onClick={() => setHonestyOpen(true)}
-            >
-              {isMock ? "仿真评估" : "视觉评估"}
-              <Info size={13} />
-            </button>
-          </div>
+        {/* 单指任务不凑齐五指雷达分，仅展示目标指实测行程范围 */}
+        {enrichedAssessment.mode === "twin_single_finger" ? (
+          <section className="p4-card" aria-label="单指实测范围">
+            <div className="p4-card-head">
+              <h2>
+                {pending?.targetFinger
+                  ? `${FINGER_NAMES_ZH[pending.targetFinger]}实测范围`
+                  : "单指实测范围"}
+              </h2>
+              <button
+                type="button"
+                className={`p4-source-pill ${isMock ? "is-mock" : ""}`}
+                onClick={() => setHonestyOpen(true)}
+              >
+                {isMock ? "仿真评估" : "视觉评估"}
+                <Info size={13} />
+              </button>
+            </div>
+            {pending?.singleFingerRom ? (
+              <div className="p4-card-foot">
+                <span className="p4-focus-badge is-ok">
+                  实测屈伸范围 {Math.round(pending.singleFingerRom.minOpenDeg)}° ～{" "}
+                  {Math.round(pending.singleFingerRom.maxFlexDeg)}°（行程{" "}
+                  {Math.round(
+                    pending.singleFingerRom.maxFlexDeg -
+                      pending.singleFingerRom.minOpenDeg
+                  )}
+                  °）
+                </span>
+              </div>
+            ) : (
+              <p className="p4-empty" style={{ padding: "12px 0" }}>
+                有效单指帧不足，暂未计算活动范围。
+              </p>
+            )}
+          </section>
+        ) : (
+          <section className="p4-card" aria-label="五维生物力学评估">
+            <div className="p4-card-head">
+              <h2>五维能力评估</h2>
+              <button
+                type="button"
+                className={`p4-source-pill ${isMock ? "is-mock" : ""}`}
+                onClick={() => setHonestyOpen(true)}
+              >
+                {isMock ? "仿真评估" : "视觉评估"}
+                <Info size={13} />
+              </button>
+            </div>
 
-          <FiveDimRadarSvg dimensions={enrichedAssessment.dimensions} />
+            <FiveDimRadarSvg dimensions={enrichedAssessment.dimensions} />
 
-          <div className="p4-card-foot">
-            <span
-              className={`p4-focus-badge ${
-                enrichedAssessment.weakestFinger >= 0 ? "is-weak" : "is-ok"
-              }`}
-            >
-              {focusLabel}
-            </span>
+            <div className="p4-card-foot">
+              <span
+                className={`p4-focus-badge ${
+                  enrichedAssessment.weakestFinger >= 0 ? "is-weak" : "is-ok"
+                }`}
+              >
+                {focusLabel}
+              </span>
 
-          </div>
-        </section>
+            </div>
+          </section>
+        )}
 
         {/* 康复建议卡（3 条精简短句 + 快捷问 AI 助手） */}
         <section className="p4-card" aria-label="康复建议">

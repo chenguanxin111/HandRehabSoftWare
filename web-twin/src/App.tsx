@@ -34,6 +34,7 @@ import {
 } from "./storage/authStore";
 import { syncAllForCurrentUser } from "./storage/cloudSync";
 import { loadSelectedHand, saveSelectedHand } from "./training/baselineStore";
+import type { FourFinger } from "./training/fingerMetrics";
 import type { TwinMode } from "./training/twinTypes";
 import type { RehabPrescription, TrainingHand } from "./types/protocol";
 
@@ -182,6 +183,16 @@ function MobileShell({
     navigate(`/twin?mode=glove&hand=${selectedHand}`);
   };
 
+  const rawFinger = Number(route.query.get("finger"));
+  const routeFinger: FourFinger =
+    rawFinger === 2 || rawFinger === 3 || rawFinger === 4 ? rawFinger : 1;
+  const routeTwinMode: TwinMode =
+    route.query.get("mode") === "pinch"
+      ? "pinch"
+      : route.query.get("mode") === "single_finger"
+        ? "single_finger"
+        : "extension";
+
   const isGlovePreviewRoute =
     route.path === "/glove-preview" ||
     (route.path === "/twin" && route.query.get("mode") === "glove");
@@ -190,9 +201,10 @@ function MobileShell({
     <div className={`m-shell ${isDarkStage ? "theme-dark" : "theme-light"}`}>
       {isGlovePreviewRoute || route.path === "/twin" ? (
         <TwinTrainingPage
-          key={`${routeHand}_${isGlovePreviewRoute ? "glove" : "vision"}`}
+          key={`${routeHand}_${isGlovePreviewRoute ? "glove" : routeTwinMode}_${routeFinger}`}
           entry={route.query.get("entry") === "assess" ? "assess" : "train"}
-          initialMode={route.query.get("mode") === "pinch" ? "pinch" : "extension"}
+          initialMode={routeTwinMode}
+          initialFinger={routeFinger}
           glovePreview={isGlovePreviewRoute}
           expectedHand={routeHand}
           onSwitchExpectedHand={(nextHand) => {
@@ -202,10 +214,19 @@ function MobileShell({
               return;
             }
             const entry = route.query.get("entry") === "assess" ? "assess" : "train";
-            const mode = route.query.get("mode") === "pinch" ? "pinch" : "extension";
-            navigate(`/twin?mode=${mode}&entry=${entry}&hand=${nextHand}`, {
-              replace: true,
-            });
+            const fingerSuffix =
+              routeTwinMode === "single_finger" ? `&finger=${routeFinger}` : "";
+            navigate(
+              `/twin?mode=${routeTwinMode}&entry=${entry}&hand=${nextHand}${fingerSuffix}`,
+              { replace: true }
+            );
+          }}
+          onSwitchTargetFinger={(nextFinger) => {
+            const entry = route.query.get("entry") === "assess" ? "assess" : "train";
+            navigate(
+              `/twin?mode=single_finger&entry=${entry}&hand=${routeHand}&finger=${nextFinger}`,
+              { replace: true }
+            );
           }}
           onBack={() => goBack("/train")}
           onStartTraining={() =>

@@ -654,6 +654,37 @@ export function HomePage({
                   />
                 );
               })}
+              <button
+                type="button"
+                className="p1-node"
+                onClick={() => {
+                  const targetFinger =
+                    focusFinger !== null && focusFinger >= 1 && focusFinger <= 4
+                      ? focusFinger
+                      : 1;
+                  navigate(
+                    `/twin?mode=single_finger&entry=train&hand=${selectedHand}&finger=${targetFinger}`
+                  );
+                }}
+              >
+                <span className="p1-thumb is-todo">
+                  <Hand size={22} />
+                </span>
+                <span className="p1-node-main">
+                  <span className="p1-nm">
+                    单指屈伸 ·{" "}
+                    {FINGER_NAMES_ZH[
+                      focusFinger !== null && focusFinger >= 1 && focusFinger <= 4
+                        ? focusFinger
+                        : 1
+                    ]}
+                  </span>
+                  <span className="p1-sub">视觉单指主动追踪与按指校准（四指可选）</span>
+                </span>
+                <span className="p1-state is-todo">
+                  去训练 <ChevronRight size={13} />
+                </span>
+              </button>
             </div>
           )}
         </div>

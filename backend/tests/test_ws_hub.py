@@ -144,12 +144,23 @@ def test_ws_rejects_malformed_frame_without_broadcast(client: TestClient) -> Non
 
 
 def test_session_recording_and_replay_roundtrip(client: TestClient) -> None:
-    create_resp = client.post(
+    rejected_mock = client.post(
         "/api/sessions",
         json={
             "userId": "test_user",
             "mode": "free_twin",
             "source": "mock_glove",
+            "roomId": "ROOM-REC",
+        },
+    )
+    assert rejected_mock.status_code == 422
+
+    create_resp = client.post(
+        "/api/sessions",
+        json={
+            "userId": "test_user",
+            "mode": "free_twin",
+            "source": "vision_rear",
             "roomId": "ROOM-REC",
         },
     )
@@ -161,7 +172,7 @@ def test_session_recording_and_replay_roundtrip(client: TestClient) -> None:
             frame = _make_frame(
                 seq=seq,
                 session_id=None,  # Bound automatically via roomId
-                source="mock_glove",
+                source="vision_rear",
                 flex=20.0 + seq * 2.0,
             )
             device_ws.send_text(json.dumps(frame))

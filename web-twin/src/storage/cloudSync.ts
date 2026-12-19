@@ -10,11 +10,13 @@
  */
 
 import {
+  confirmCloudPrescription,
   deleteCloudSession,
   fetchCloudBaseline,
   fetchCloudReplayFrames,
   fetchCloudSessions,
   fetchLatestCloudPrescription,
+  isOfflineOnlySession,
   pushCloudBaseline,
   syncLocalSessionsToCloud,
   type CloudSessionItem,
@@ -27,6 +29,7 @@ import {
 import type {
   HandStateFrame,
   LocalSessionRecord,
+  RehabPrescription,
   TaskMode,
   TrainingHand,
 } from "../types/protocol";
@@ -43,7 +46,104 @@ import {
 } from "./localArchive";
 
 const PENDING_DELETES_KEY = "handrehab2027.pending_deletes.v1";
+const PENDING_CONFIRMS_KEY = "handrehab2027.pending_confirms.v1";
 const CLOUD_MAX_FRAMES = 140;
+
+export interface PendingPrescriptionConfirm {
+  clientEventId: string;
+  handedness: TrainingHand;
+  prescription: RehabPrescription;
+  queuedAt: number;
+}
+
+export function loadPendingPrescriptionConfirms(): PendingPrescriptionConfirm[] {
+  try {
+    const raw = window.localStorage.getItem(scopedStorageKey(PENDING_CONFIRMS_KEY));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (item): item is PendingPrescriptionConfirm =>
+            Boolean(item && typeof item.clientEventId === "string" && item.prescription)
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingPrescriptionConfirms(items: readonly PendingPrescriptionConfirm[]): void {
+  try {
+    if (items.length === 0) {
+      window.localStorage.removeItem(scopedStorageKey(PENDING_CONFIRMS_KEY));
+    } else {
+      window.localStorage.setItem(
+        scopedStorageKey(PENDING_CONFIRMS_KEY),
+        JSON.stringify(items.slice(-20))
+      );
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** 离线采纳方案时入队待同步（带唯一 clientEventId 实现幂等补传）。 */
+export function queuePendingPrescriptionConfirm(
+  handedness: TrainingHand,
+  prescription: RehabPrescription,
+  clientEventId: string
+): void {
+  const existing = loadPendingPrescriptionConfirms().filter(
+    (item) => item.prescription.prescriptionId !== prescription.prescriptionId
+  );
+  existing.push({
+    clientEventId,
+    handedness,
+    prescription,
+    queuedAt: Date.now(),
+  });
+  savePendingPrescriptionConfirms(existing);
+}
+
+/** 补传离线待同步的方案确认事件；revoked 时标记本地并移出队列。 */
+export async function flushPendingPrescriptionConfirms(): Promise<{
+  confirmed: number;
+  revokedIds: string[];
+}> {
+  const pending = loadPendingPrescriptionConfirms();
+  if (pending.length === 0 || isOfflineOnlySession()) {
+    return { confirmed: 0, revokedIds: [] };
+  }
+  const remaining: PendingPrescriptionConfirm[] = [];
+  let confirmed = 0;
+  const revokedIds: string[] = [];
+  for (const item of pending) {
+    const res = await confirmCloudPrescription(
+      item.handedness,
+      item.prescription,
+      item.clientEventId
+    );
+    if (res.ok) {
+      confirmed += 1;
+      saveAdoptedPrescription(
+        {
+          ...item.prescription,
+          userConfirmed: true,
+          adoptedAt: res.adoptedAt,
+          version: res.version,
+          status: "adopted",
+        },
+        item.handedness
+      );
+    } else if (res.reason === "revoked") {
+      revokedIds.push(item.prescription.prescriptionId);
+    } else {
+      remaining.push(item);
+    }
+  }
+  savePendingPrescriptionConfirms(remaining);
+  return { confirmed, revokedIds };
+}
 
 let syncInFlight: Promise<FullSyncResult> | null = null;
 
@@ -152,6 +252,7 @@ export async function syncSingleRecordInBackground(
   record: LocalSessionRecord,
   frames: readonly HandStateFrame[]
 ): Promise<boolean> {
+  if (isOfflineOnlySession()) return false;
   try {
     const compact = compactFramesForCloud(frames);
     const frameMap = new Map<string, readonly HandStateFrame[]>();
@@ -186,12 +287,23 @@ export function syncAllForCurrentUser(): Promise<FullSyncResult> {
 }
 
 async function performFullSync(): Promise<FullSyncResult> {
+  if (isOfflineOnlySession()) {
+    const localOnly = loadSessionRecords();
+    return {
+      reachable: false,
+      uploadedCount: 0,
+      pulledCount: 0,
+      pendingCount: localOnly.filter((r) => r.assessment.syncStatus !== "synced").length,
+      records: localOnly,
+    };
+  }
   let uploadedCount = 0;
   let pulledCount = 0;
   let reachable = false;
 
-  // 1. 先执行待删墓碑，防已删记录被云端拉回“复活”
+  // 1. 先执行待删墓碑与待同步方案确认，防已删记录“复活”或离线采纳丢失
   const stillPendingDeletes = await flushPendingDeletes();
+  await flushPendingPrescriptionConfirms();
 
   // 2. 推送本地未同步记录（含抽样回放帧）
   const localRecords = loadSessionRecords();

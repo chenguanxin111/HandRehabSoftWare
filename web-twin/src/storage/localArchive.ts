@@ -6,6 +6,7 @@
  *   在无 IndexedDB 环境（如 Vitest Node 测试）自动降级为内存 Map，保持接口完全一致。
  */
 
+import type { UncountedReasonItem } from "../features/experience/report/reportTypes";
 import type {
   FiveDimAssessment,
   HandStateFrame,
@@ -29,6 +30,7 @@ export const TASK_MODE_LABELS_ZH: Record<TaskMode, string> = {
   baseline_rom: "手部评估",
   twin_extension: "五指伸展",
   twin_pinch: "拇指对指",
+  twin_single_finger: "单指屈伸",
   game_orchard: "抓取苹果",
   free_twin: "自由孪生",
 };
@@ -41,6 +43,9 @@ export interface PendingSettlement {
   targetReps: number;
   frames: HandStateFrame[];
   createdAt: number;
+  targetFinger?: 1 | 2 | 3 | 4 | null;
+  uncountedReasons?: UncountedReasonItem[];
+  singleFingerRom?: { minOpenDeg: number; maxFlexDeg: number } | null;
 }
 
 let pendingSettlementRef: PendingSettlement | null = null;

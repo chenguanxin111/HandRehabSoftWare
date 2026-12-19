@@ -180,6 +180,7 @@ class DatabaseManager:
                 """
             )
             self._ensure_session_columns(conn)
+            self._ensure_prescription_columns(conn)
             self._seed_preset_users(conn)
 
     def _seed_preset_users(self, conn: sqlite3.Connection) -> None:
@@ -220,6 +221,21 @@ class DatabaseManager:
         for col, ddl in additions:
             if col not in existing:
                 conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {ddl}")
+
+    def _ensure_prescription_columns(self, conn: sqlite3.Connection) -> None:
+        """Upgrade legacy `prescriptions` tables in place for C74 versioning & idempotency."""
+        existing = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(prescriptions)").fetchall()
+        }
+        additions = [
+            ("version", "INTEGER NOT NULL DEFAULT 1"),
+            ("status", "TEXT NOT NULL DEFAULT 'candidate'"),
+            ("client_event_id", "TEXT"),
+        ]
+        for col, ddl in additions:
+            if col not in existing:
+                conn.execute(f"ALTER TABLE prescriptions ADD COLUMN {col} {ddl}")
 
     # ---------- Sessions ----------
 
@@ -607,36 +623,188 @@ class DatabaseManager:
         prescription_dict: dict[str, Any],
         confirmed: bool = False,
         adopted_at: int | None = None,
-    ) -> None:
-        """Insert or update a prescription record."""
+        client_event_id: str | None = None,
+    ) -> tuple[dict[str, Any], int, bool]:
+        """Insert or update a prescription record with monotonic versioning & idempotency.
+
+        Returns `(saved_dict, version, idempotent_replay)`.
+        Raises `ValueError("prescription_revoked")` if trying to confirm a revoked plan.
+        Raises `PermissionError("cross_account_forbidden")` if owned by another user.
+        """
         safe_hand = "left" if handedness == "left" else "right"
         pid = str(prescription_dict["prescriptionId"])
         now_ms = int(time.time() * 1000)
-        payload_json = json.dumps(
-            prescription_dict, ensure_ascii=False, separators=(",", ":")
-        )
+
         with self.connect() as conn:
+            existing = conn.execute(
+                """
+                SELECT user_id, confirmed, adopted_at, version, status,
+                       client_event_id, prescription_json
+                FROM prescriptions
+                WHERE prescription_id = ?
+                """,
+                (pid,),
+            ).fetchone()
+
+            if existing is not None and existing["user_id"] != user_id:
+                raise PermissionError("cross_account_forbidden")
+
+            if confirmed:
+                if existing is not None and existing["status"] == "revoked":
+                    raise ValueError("prescription_revoked")
+                if (
+                    client_event_id
+                    and existing is not None
+                    and existing["confirmed"] == 1
+                    and existing["client_event_id"] == client_event_id
+                ):
+                    saved = json.loads(existing["prescription_json"])
+                    return saved, int(existing["version"] or 1), True
+
+                max_ver_row = conn.execute(
+                    """
+                    SELECT COALESCE(MAX(version), 0) AS max_ver
+                    FROM prescriptions
+                    WHERE user_id = ? AND handedness = ? AND confirmed = 1
+                    """,
+                    (user_id, safe_hand),
+                ).fetchone()
+                next_ver = int(max_ver_row["max_ver"] or 0) + 1
+                effective_adopted_at = adopted_at if adopted_at is not None else now_ms
+                enriched = {
+                    **prescription_dict,
+                    "handedness": safe_hand,
+                    "userConfirmed": True,
+                    "adoptedAt": effective_adopted_at,
+                    "version": next_ver,
+                    "status": "adopted",
+                }
+                payload_json = json.dumps(
+                    enriched, ensure_ascii=False, separators=(",", ":")
+                )
+                conn.execute(
+                    """
+                    UPDATE prescriptions
+                    SET status = 'superseded'
+                    WHERE user_id = ? AND handedness = ? AND status = 'adopted'
+                          AND prescription_id != ?
+                    """,
+                    (user_id, safe_hand, pid),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO prescriptions (
+                        prescription_id, user_id, handedness, confirmed,
+                        created_at, adopted_at, version, status, client_event_id,
+                        prescription_json
+                    ) VALUES (?, ?, ?, 1, ?, ?, ?, 'adopted', ?, ?)
+                    ON CONFLICT(prescription_id) DO UPDATE SET
+                        handedness = excluded.handedness,
+                        confirmed = 1,
+                        adopted_at = excluded.adopted_at,
+                        version = excluded.version,
+                        status = 'adopted',
+                        client_event_id = COALESCE(excluded.client_event_id, prescriptions.client_event_id),
+                        prescription_json = excluded.prescription_json
+                    """,
+                    (
+                        pid,
+                        user_id,
+                        safe_hand,
+                        now_ms,
+                        effective_adopted_at,
+                        next_ver,
+                        client_event_id,
+                        payload_json,
+                    ),
+                )
+                return enriched, next_ver, False
+
+            enriched = {
+                **prescription_dict,
+                "handedness": safe_hand,
+                "userConfirmed": False,
+                "status": "candidate",
+            }
+            payload_json = json.dumps(
+                enriched, ensure_ascii=False, separators=(",", ":")
+            )
             conn.execute(
                 """
                 INSERT INTO prescriptions (
                     prescription_id, user_id, handedness, confirmed,
-                    created_at, adopted_at, prescription_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    created_at, adopted_at, version, status, client_event_id,
+                    prescription_json
+                ) VALUES (?, ?, ?, 0, ?, ?, 1, 'candidate', ?, ?)
                 ON CONFLICT(prescription_id) DO UPDATE SET
-                    confirmed = excluded.confirmed,
-                    adopted_at = COALESCE(excluded.adopted_at, prescriptions.adopted_at),
                     prescription_json = excluded.prescription_json
                 """,
-                (
-                    pid,
-                    user_id,
-                    safe_hand,
-                    1 if confirmed else 0,
-                    now_ms,
-                    adopted_at,
-                    payload_json,
-                ),
+                (pid, user_id, safe_hand, now_ms, adopted_at, client_event_id, payload_json),
             )
+            return enriched, 1, False
+
+    def get_prescription(self, prescription_id: str) -> dict[str, Any] | None:
+        """Fetch a prescription metadata & payload row by ID."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT prescription_id, user_id, handedness, confirmed,
+                       adopted_at, version, status, prescription_json
+                FROM prescriptions
+                WHERE prescription_id = ?
+                """,
+                (prescription_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "prescriptionId": row["prescription_id"],
+            "userId": row["user_id"],
+            "handedness": row["handedness"],
+            "confirmed": bool(row["confirmed"]),
+            "adoptedAt": row["adopted_at"],
+            "version": int(row["version"] or 1),
+            "status": row["status"],
+            "prescription": json.loads(row["prescription_json"]),
+        }
+
+    def revoke_prescription(
+        self, *, user_id: str, prescription_id: str
+    ) -> dict[str, Any] | None:
+        """Mark a prescription as revoked (owner-checked). Returns updated row or None."""
+        with self.connect() as conn:
+            existing = conn.execute(
+                """
+                SELECT user_id, handedness, version, prescription_json
+                FROM prescriptions
+                WHERE prescription_id = ?
+                """,
+                (prescription_id,),
+            ).fetchone()
+            if existing is None:
+                return None
+            if existing["user_id"] != user_id:
+                raise PermissionError("cross_account_forbidden")
+            data = json.loads(existing["prescription_json"])
+            data["status"] = "revoked"
+            data["userConfirmed"] = False
+            payload_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+            conn.execute(
+                """
+                UPDATE prescriptions
+                SET status = 'revoked', confirmed = 0, prescription_json = ?
+                WHERE prescription_id = ?
+                """,
+                (payload_json, prescription_id),
+            )
+        return {
+            "prescriptionId": prescription_id,
+            "userId": user_id,
+            "handedness": existing["handedness"],
+            "version": int(existing["version"] or 1),
+            "status": "revoked",
+            "prescription": data,
+        }
 
     def get_latest_prescription(
         self,
@@ -644,23 +812,32 @@ class DatabaseManager:
         handedness: str = "right",
         confirmed_only: bool = True,
     ) -> dict[str, Any] | None:
-        """Return the latest prescription for a user and hand."""
+        """Return the latest active (non-revoked) prescription for a user and hand."""
         safe_hand = "left" if handedness == "left" else "right"
-        confirm_clause = "AND confirmed = 1" if confirmed_only else ""
+        confirm_clause = (
+            "AND confirmed = 1 AND status != 'revoked'"
+            if confirmed_only
+            else "AND status != 'revoked'"
+        )
         with self.connect() as conn:
             row = conn.execute(
                 f"""
-                SELECT prescription_json
+                SELECT prescription_json, version, status
                 FROM prescriptions
                 WHERE user_id = ? AND handedness = ? {confirm_clause}
-                ORDER BY COALESCE(adopted_at, created_at) DESC
+                ORDER BY version DESC, COALESCE(adopted_at, created_at) DESC
                 LIMIT 1
                 """,
                 (user_id, safe_hand),
             ).fetchone()
         if row is None:
             return None
-        return json.loads(row["prescription_json"])
+        data = json.loads(row["prescription_json"])
+        if data.get("version") is None:
+            data["version"] = int(row["version"] or 1)
+        if data.get("status") is None:
+            data["status"] = row["status"]
+        return data
 
     # ---------- Chat Threads ----------
 
@@ -839,6 +1016,17 @@ class DatabaseManager:
             return cur.rowcount > 0
 
     # ---------- Users & Auth Sessions ----------
+
+    def user_exists(self, user_id: str) -> bool:
+        """Return True if `user_id` corresponds to a registered user account."""
+        if not user_id:
+            return False
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM users WHERE user_id = ? OR LOWER(username) = LOWER(?)",
+                (user_id, user_id),
+            ).fetchone()
+        return row is not None
 
     def authenticate_user(
         self, username: str, password: str

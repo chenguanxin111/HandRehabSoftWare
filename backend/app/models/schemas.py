@@ -24,6 +24,7 @@ TaskModeLiteral = Literal[
     "baseline_rom",
     "twin_extension",
     "twin_pinch",
+    "twin_single_finger",
     "game_orchard",
     "game_pinch",
     "free_twin",
@@ -286,6 +287,8 @@ class RehabPrescription(BaseModel):
     generatedBy: str = Field(..., min_length=1)
     userConfirmed: bool = False
     adoptedAt: int | None = None
+    version: int | None = Field(default=None, ge=1)
+    status: Literal["candidate", "adopted", "revoked", "superseded"] | None = None
 
     @field_validator("focusFingers")
     @classmethod
@@ -444,6 +447,7 @@ class AgentConfirmRequest(BaseModel):
     userId: str = Field(default="default_user", min_length=1, max_length=64)
     handedness: TrainingHandLiteral = "right"
     prescription: RehabPrescription
+    clientEventId: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class AgentConfirmResponse(BaseModel):
@@ -453,6 +457,9 @@ class AgentConfirmResponse(BaseModel):
     prescriptionId: str
     handedness: TrainingHandLiteral
     adoptedAt: int
+    version: int = 1
+    status: Literal["adopted", "revoked"] = "adopted"
+    idempotentReplay: bool = False
 
 
 class AgentChatTurn(BaseModel):

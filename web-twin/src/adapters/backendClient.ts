@@ -7,6 +7,7 @@
 
 import {
   getActiveUserId,
+  loadAuthSession,
   type AuthUserProfile,
 } from "../storage/authStore";
 import type {
@@ -191,7 +192,22 @@ export async function logoutFromBackend(token: string): Promise<void> {
   );
 }
 
-/** 带超时的原始请求；断网、超时或非 2xx 之外的异常统一返回 null。 */
+/** 返回云端会话 Bearer 请求头；离线账号或未登录返回空对象。 */
+export function getCloudAuthHeaders(): Record<string, string> {
+  const session = loadAuthSession();
+  if (session?.loginMode === "cloud" && session.token) {
+    return { Authorization: `Bearer ${session.token}` };
+  }
+  return {};
+}
+
+/** 当前是否为仅本机离线登录账号（离线账号不向云端同步）。 */
+export function isOfflineOnlySession(): boolean {
+  const session = loadAuthSession();
+  return Boolean(session && session.loginMode === "offline");
+}
+
+/** 带超时的原始请求；自动为 `/api/` 请求附带云端 Bearer Token。 */
 async function fetchRawWithTimeout(
   url: string,
   init: RequestInit,
@@ -200,8 +216,14 @@ async function fetchRawWithTimeout(
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const authHeaders = url.includes("/api/") ? getCloudAuthHeaders() : {};
+    const mergedHeaders: Record<string, string> = {
+      ...authHeaders,
+      ...(init.headers as Record<string, string> | undefined),
+    };
     return await fetch(url, {
       ...init,
+      headers: mergedHeaders,
       signal: controller.signal,
     });
   } catch {
@@ -443,7 +465,10 @@ export async function requestCloudChatStream(
   try {
     const resp = await fetch(`${serverUrl}/api/agent/chat/stream`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...getCloudAuthHeaders(),
+      },
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
@@ -552,13 +577,21 @@ export async function requestCloudPrescription(params: {
   return raw ? normalizePrescription(raw) : null;
 }
 
-/** 将用户确认采纳的方案回传云端落库（失败不影响端侧采纳）。 */
+export type ConfirmPrescriptionResult =
+  | { ok: true; adoptedAt: number; version: number; idempotentReplay: boolean }
+  | { ok: false; reason: "network" | "revoked" | "unauthorized" | "error" };
+
+/** 将用户确认采纳的方案回传云端落库（带幂等 clientEventId 与结构化失败原因）。 */
 export async function confirmCloudPrescription(
   handedness: TrainingHand,
-  prescription: RehabPrescription
-): Promise<boolean> {
+  prescription: RehabPrescription,
+  clientEventId?: string
+): Promise<ConfirmPrescriptionResult> {
+  if (isOfflineOnlySession()) {
+    return { ok: false, reason: "network" };
+  }
   const serverUrl = loadServerUrl();
-  const data = await fetchJsonWithTimeout<{ confirmed?: boolean }>(
+  const resp = await fetchRawWithTimeout(
     `${serverUrl}/api/agent/confirm`,
     {
       method: "POST",
@@ -567,11 +600,30 @@ export async function confirmCloudPrescription(
         userId: loadUserId(),
         handedness,
         prescription,
+        clientEventId: clientEventId ?? null,
       }),
     },
     5000
   );
-  return Boolean(data?.confirmed);
+  if (!resp) return { ok: false, reason: "network" };
+  if (resp.status === 409) return { ok: false, reason: "revoked" };
+  if (resp.status === 401 || resp.status === 403) {
+    return { ok: false, reason: "unauthorized" };
+  }
+  if (!resp.ok) return { ok: false, reason: "error" };
+  const data = (await resp.json()) as {
+    confirmed?: boolean;
+    adoptedAt?: number;
+    version?: number;
+    idempotentReplay?: boolean;
+  };
+  if (!data?.confirmed) return { ok: false, reason: "error" };
+  return {
+    ok: true,
+    adoptedAt: data.adoptedAt ?? Date.now(),
+    version: data.version ?? 1,
+    idempotentReplay: Boolean(data.idempotentReplay),
+  };
 }
 
 /** 批量同步本地未上传的训练档案（可选携带抽样 3D 关键帧）到云端（幂等）。 */

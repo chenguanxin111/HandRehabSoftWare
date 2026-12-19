@@ -5,6 +5,7 @@
  */
 
 import type { HandStateFrame } from "../types/protocol";
+import type { UncountedReasonItem } from "../features/experience/report/reportTypes";
 import { handFlexion, isFrameTrackable } from "./fingerMetrics";
 
 export interface ExtensionConfig {
@@ -18,6 +19,10 @@ export interface ExtensionConfig {
   repsPerSet: number;
   /** 目标组数。 */
   targetSets: number;
+  /** 组间休息时长（毫秒，默认 0）。 */
+  restMs?: number;
+  /** 任务最长有效时长（毫秒，0 或未指定表示不限）。 */
+  maxDurationMs?: number;
 }
 
 /** M2 默认处方：考虑单目握拳时末节（DIP）轻度遮挡对三关节均值的拉低，55° 对应可靠握拳。 */
@@ -64,16 +69,58 @@ export class ExtensionTracker {
   private candidate: "open" | "flex" | null = null;
   private candidateSinceMs = 0;
   private lostSinceMs: number | null = null;
+  private lastTsMs: number | null = null;
+  private activeMsValue = 0;
+  private restUntilMs: number | null = null;
   private done = false;
 
   private repsValue = 0;
   private setsValue = 0;
   private totalRepsValue = 0;
+  private readonly rejectedCounts = {
+    short_hold: 0,
+    resting_ignored: 0,
+    tracking_lost: 0,
+  };
   /** 本次训练中各指达到过的最大平均屈曲角，用于收尾时的达标手指摘要。 */
   private readonly fingerPeak = [0, 0, 0, 0, 0];
 
   constructor(config: ExtensionConfig = DEFAULT_EXTENSION_CONFIG) {
     this.config = config;
+  }
+
+  get activeMs(): number {
+    return this.activeMsValue;
+  }
+
+  isResting(nowMs: number): boolean {
+    return this.restUntilMs !== null && nowMs < this.restUntilMs;
+  }
+
+  uncountedReasons(): UncountedReasonItem[] {
+    const items: UncountedReasonItem[] = [];
+    if (this.rejectedCounts.short_hold > 0) {
+      items.push({
+        code: "short_hold",
+        label: "保持时间不足",
+        count: this.rejectedCounts.short_hold,
+      });
+    }
+    if (this.rejectedCounts.resting_ignored > 0) {
+      items.push({
+        code: "resting_ignored",
+        label: "组间休息中动作",
+        count: this.rejectedCounts.resting_ignored,
+      });
+    }
+    if (this.rejectedCounts.tracking_lost > 0) {
+      items.push({
+        code: "tracking_lost",
+        label: "追踪中断重置半次",
+        count: this.rejectedCounts.tracking_lost,
+      });
+    }
+    return items;
   }
 
   get phase(): ExtensionPhase {
@@ -120,6 +167,7 @@ export class ExtensionTracker {
     this.candidate = null;
     this.reachedFlex = false;
     this.lostSinceMs = null;
+    this.lastTsMs = null;
   }
 
   reset(): void {
@@ -128,10 +176,16 @@ export class ExtensionTracker {
     this.reachedFlex = false;
     this.candidate = null;
     this.lostSinceMs = null;
+    this.lastTsMs = null;
+    this.activeMsValue = 0;
+    this.restUntilMs = null;
     this.done = false;
     this.repsValue = 0;
     this.setsValue = 0;
     this.totalRepsValue = 0;
+    this.rejectedCounts.short_hold = 0;
+    this.rejectedCounts.resting_ignored = 0;
+    this.rejectedCounts.tracking_lost = 0;
     this.fingerPeak.fill(0);
   }
 
@@ -145,6 +199,27 @@ export class ExtensionTracker {
     this.lostSinceMs = null;
 
     const now = frame.ts;
+    if (this.lastTsMs !== null && now > this.lastTsMs) {
+      this.activeMsValue += Math.min(500, now - this.lastTsMs);
+    }
+    this.lastTsMs = now;
+
+    // 达到任务最长有效时长时单次收尾
+    if (
+      this.config.maxDurationMs &&
+      this.config.maxDurationMs > 0 &&
+      this.activeMsValue >= this.config.maxDurationMs
+    ) {
+      this.done = true;
+      return [
+        {
+          type: "done",
+          sets: this.setsValue,
+          totalReps: this.totalRepsValue,
+        },
+      ];
+    }
+
     frame.angles15.forEach((joints, finger) => {
       const mean = (joints[0] + joints[1] + joints[2]) / 3;
       if (mean > this.fingerPeak[finger]) this.fingerPeak[finger] = mean;
@@ -158,7 +233,31 @@ export class ExtensionTracker {
         ? "flex"
         : null;
 
+    // 组间休息窗：忽略休息期内的新握拳/张开循环，不补记次数
+    if (this.restUntilMs !== null && now < this.restUntilMs) {
+      if (target === "flex" && this.candidate !== "flex") {
+        this.rejectedCounts.resting_ignored += 1;
+      }
+      this.candidate = target;
+      this.candidateSinceMs = now;
+      return events;
+    }
+    if (this.restUntilMs !== null && now >= this.restUntilMs) {
+      this.restUntilMs = null;
+      this.reachedFlex = false;
+      this.phaseValue = "open";
+    }
+
     if (target !== this.candidate) {
+      // 离开握拳目标前未满足保持时长 -> 记录一次“保持时间不足”
+      if (
+        this.armed &&
+        this.candidate === "flex" &&
+        !this.reachedFlex &&
+        now - this.candidateSinceMs < this.config.holdMs
+      ) {
+        this.rejectedCounts.short_hold += 1;
+      }
       this.candidate = target;
       this.candidateSinceMs = now;
     }
@@ -202,6 +301,8 @@ export class ExtensionTracker {
             sets: this.setsValue,
             totalReps: this.totalRepsValue,
           });
+        } else if (this.config.restMs && this.config.restMs > 0) {
+          this.restUntilMs = now + this.config.restMs;
         }
       }
       return events;
@@ -215,8 +316,12 @@ export class ExtensionTracker {
   private handleTrackingLost(ts: number): void {
     if (this.lostSinceMs === null) this.lostSinceMs = ts;
     if (ts - this.lostSinceMs < this.config.holdMs) return;
+    if (this.reachedFlex) {
+      this.rejectedCounts.tracking_lost += 1;
+    }
     this.candidate = null;
     this.reachedFlex = false;
+    this.lastTsMs = null;
     this.phaseValue = this.armed ? "open" : "flexing";
   }
 }

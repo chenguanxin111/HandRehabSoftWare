@@ -23,6 +23,7 @@ import {
   confirmCloudPrescription,
   requestCloudPrescription,
 } from "../adapters/backendClient";
+import { queuePendingPrescriptionConfirm } from "../storage/cloudSync";
 import { BottomSheet } from "../components/BottomSheet";
 import { HandIllustration } from "../components/HandIllustration";
 import {
@@ -225,10 +226,27 @@ export function PlanDetailPage({
 
   const handleAdopt = async () => {
     const saved = saveAdoptedPrescription(activePlan, hand);
-    const synced = await confirmCloudPrescription(hand, saved);
-    if (!synced) {
-      setCloudTip("已存本机生效，待联网同步");
+    const clientEventId = `confirm_${saved.prescriptionId}_${Date.now()}`;
+    const res = await confirmCloudPrescription(hand, saved, clientEventId);
+    if (res.ok) {
+      saveAdoptedPrescription(
+        {
+          ...saved,
+          adoptedAt: res.adoptedAt,
+          version: res.version,
+          status: "adopted",
+        },
+        hand
+      );
+      onAdopted();
+      return;
     }
+    if (res.reason === "revoked") {
+      setCloudTip("该方案已被撤回，无法采纳");
+      return;
+    }
+    queuePendingPrescriptionConfirm(hand, saved, clientEventId);
+    setCloudTip("已存本机生效，待联网同步");
     onAdopted();
   };
 

@@ -70,16 +70,23 @@ import { SingleFingerPreviewCanvas } from "../twin/presentation/SingleFingerPrev
 import { TwinSceneCanvas } from "../twin/TwinSceneCanvas";
 import {
   buildBaseline,
+  deriveSingleFingerThresholds,
   handLabelZh,
   loadBaseline,
+  loadFingerCalibration,
   saveBaseline,
+  saveFingerCalibration,
   type HandBaseline,
 } from "../training/baselineStore";
 import {
   resolveExtensionConfig,
 } from "../training/extensionTracker";
-import { isFrameTrackable } from "../training/fingerMetrics";
+import { FOUR_FINGERS, isFrameTrackable, type FourFinger } from "../training/fingerMetrics";
 import { DEFAULT_PINCH_CONFIG } from "../training/pinchTracker";
+import {
+  DEFAULT_SINGLE_FINGER_CONFIG,
+  type SingleFingerConfig,
+} from "../training/singleFingerTracker";
 import {
   RealtimeCoachEngine,
   type ProactiveCoachCue,
@@ -128,10 +135,13 @@ function detectViewportLandscape(): boolean {
 export interface TwinTrainingPageProps {
   entry: "train" | "assess";
   initialMode: TwinMode;
+  /** 单指主动屈伸模式目标指（1=食指..4=小指）。 */
+  initialFinger?: FourFinger;
   expectedHand: TrainingHand;
   /** v1.0 手套预览模式：复用双栏布局与语音，以 2.0C 手套模型替换视觉手部识别，无相机与动作按钮。 */
   glovePreview?: boolean;
   onSwitchExpectedHand: (hand: TrainingHand) => void;
+  onSwitchTargetFinger?: (finger: FourFinger) => void;
   onBack: () => void;
   /** 评估完成后直接开始跟练（切换到训练入口）。 */
   onStartTraining: () => void;
@@ -142,9 +152,11 @@ export interface TwinTrainingPageProps {
 export function TwinTrainingPage({
   entry,
   initialMode,
+  initialFinger = 1,
   expectedHand,
   glovePreview = false,
   onSwitchExpectedHand,
+  onSwitchTargetFinger,
   onBack,
   onStartTraining,
   onCompleteToReport,
@@ -216,12 +228,28 @@ export function TwinTrainingPage({
     baseline && baseline.weakestFinger >= 0 ? baseline.weakestFinger : null;
   const frozen = emergencyPaused || paused;
   const extCfg = useMemo(() => resolveExtensionConfig(assessment, loadAdoptedPrescription(expectedHand)), [assessment, expectedHand]);
+  const singleFingerCfg = useMemo<SingleFingerConfig>(() => {
+    const cal = loadFingerCalibration(expectedHand, initialFinger);
+    const thresholds = deriveSingleFingerThresholds(cal);
+    return {
+      targetFinger: initialFinger,
+      expectedHand,
+      ...DEFAULT_SINGLE_FINGER_CONFIG,
+      ...thresholds,
+    };
+  }, [expectedHand, initialFinger]);
   const { snapshot, feedback, reset } = useTwinTraining(
     source,
     mode,
     focusFinger,
     baseline,
-    { assessment, expectedHand, paused: frozen, config: extCfg }
+    {
+      assessment,
+      expectedHand,
+      paused: frozen,
+      config: extCfg,
+      singleFingerConfig: singleFingerCfg,
+    }
   );
 
   // 最新训练状态快照引用，供语音路由回调实时读取（避免闭包陈旧）
@@ -624,13 +652,39 @@ export function TwinTrainingPage({
     stopHandsFreeListening();
     const ctx = liveCtxRef.current;
     const durationSec = Math.max(1, ((pauseAt.current ?? Date.now()) - startedAtRef.current) / 1000);
-    const taskMode = ctx.assessment ? "baseline_rom" : ctx.mode === "pinch" ? "twin_pinch" : "twin_extension";
+    const taskMode = ctx.assessment
+      ? "baseline_rom"
+      : ctx.mode === "pinch"
+        ? "twin_pinch"
+        : ctx.mode === "single_finger"
+          ? "twin_single_finger"
+          : "twin_extension";
     const completedReps =
       ctx.mode === "pinch" ? ctx.snapshot.pinchTotal : ctx.snapshot.totalReps;
     const targetReps =
       ctx.mode === "pinch"
         ? DEFAULT_PINCH_CONFIG.repsPerFinger * 4
         : ctx.snapshot.repsPerSet * ctx.snapshot.targetSets;
+
+    // 单指模式且全为真实视觉帧时，更新按手别、按指别个人校准
+    if (
+      ctx.mode === "single_finger" &&
+      ctx.snapshot.singleFingerRom &&
+      recordedFramesRef.current.length > 0 &&
+      recordedFramesRef.current.every(
+        (f) => f.source === "vision_rear" || f.source === "vision_front"
+      )
+    ) {
+      const src = recordedFramesRef.current[0].source as "vision_rear" | "vision_front";
+      saveFingerCalibration({
+        hand: ctx.expectedHand,
+        finger: ctx.snapshot.singleFingerTarget,
+        minOpenDeg: ctx.snapshot.singleFingerRom.minOpenDeg,
+        maxFlexDeg: ctx.snapshot.singleFingerRom.maxFlexDeg,
+        capturedAt: Date.now(),
+        source: src,
+      });
+    }
 
     const assessmentObj = evaluateFiveDim({
       sessionId: `${taskMode}_${Date.now()}`,
@@ -651,6 +705,11 @@ export function TwinTrainingPage({
       targetReps,
       frames: recordedFramesRef.current,
       createdAt: Date.now(),
+      targetFinger:
+        ctx.mode === "single_finger" ? ctx.snapshot.singleFingerTarget : null,
+      uncountedReasons: ctx.snapshot.uncountedReasons,
+      singleFingerRom:
+        ctx.mode === "single_finger" ? ctx.snapshot.singleFingerRom : null,
     });
     onCompleteToReport();
   }, [clearPlaybackTimers, onCompleteToReport]);
@@ -1125,11 +1184,17 @@ export function TwinTrainingPage({
       ? "已暂停，点继续后请重新就位"
       : glovePreview
         ? gloveState.cueText
-        : mode === "pinch"
-          ? `拇指与${FINGER_NAMES_ZH[snapshot.pinchTarget]}指尖轻触成 O 形，其余指放松`
-          : snapshot.phase === "flexed" || snapshot.phase === "extending"
-            ? `保持片刻后缓慢完全张开（≤ ${extCfg.openMaxDeg}°）`
-            : `缓慢匀速握拳至 ≥ ${extCfg.flexTargetDeg}°，跟着上方模型节拍`;
+        : mode === "single_finger"
+          ? snapshot.singleFingerReject === "occluded" ||
+            snapshot.singleFingerReject === "jitter" ||
+            snapshot.singleFingerReject === "frame_gap"
+            ? `请调整取景，让${FINGER_NAMES_ZH[snapshot.singleFingerTarget]}完整入框`
+            : `仅屈伸${FINGER_NAMES_ZH[snapshot.singleFingerTarget]}至 ≥ ${singleFingerCfg.flexTargetDeg}°，再缓慢伸直`
+          : mode === "pinch"
+            ? `拇指与${FINGER_NAMES_ZH[snapshot.pinchTarget]}指尖轻触成 O 形，其余指放松`
+            : snapshot.phase === "flexed" || snapshot.phase === "extending"
+              ? `保持片刻后缓慢完全张开（≤ ${extCfg.openMaxDeg}°）`
+              : `缓慢匀速握拳至 ≥ ${extCfg.flexTargetDeg}°，跟着上方模型节拍`;
 
   const angleMet =
     snapshot.targetAngle !== null &&
@@ -1187,7 +1252,14 @@ export function TwinTrainingPage({
           </button>
           <div className="p2v2-title-wrap">
             <h1 className="p2v2-title">
-              {handText} · {glovePreview ? "单指伸展" : mode === "pinch" ? "拇指对指" : "五指伸展"}
+              {handText} ·{" "}
+              {glovePreview
+                ? "单指伸展"
+                : mode === "single_finger"
+                  ? `${FINGER_NAMES_ZH[snapshot.singleFingerTarget]}屈伸`
+                  : mode === "pinch"
+                    ? "拇指对指"
+                    : "五指伸展"}
             </h1>
             <span className={`p2-top-chip ${topStatusClass}`} role="status">
               <i className="p2-dot" />
@@ -1262,6 +1334,12 @@ export function TwinTrainingPage({
                   action="cycle"
                   sequenceElapsedRef={gloveElapsedRef}
                 />
+              ) : mode === "single_finger" ? (
+                <SingleFingerPreviewCanvas
+                  hand={expectedHand}
+                  target={snapshot.singleFingerTarget}
+                  action="cycle"
+                />
               ) : (
                 <GuideHandCanvas
                   handedness={expectedHand}
@@ -1290,6 +1368,23 @@ export function TwinTrainingPage({
                       <span>总计</span>
                       <strong>
                         {gloveState.totalRepsCompleted}/{GLOVE_TOTAL_REPS}
+                      </strong>
+                    </div>
+                  </>
+                ) : mode === "single_finger" ? (
+                  <>
+                    <div className="p2v2-stat">
+                      <span>目标指</span>
+                      <strong>{FINGER_NAMES_ZH[snapshot.singleFingerTarget]}</strong>
+                    </div>
+                    <div className="p2v2-stat">
+                      <span>屈曲</span>
+                      <strong>≥{singleFingerCfg.flexTargetDeg}°</strong>
+                    </div>
+                    <div className="p2v2-stat">
+                      <span>进度</span>
+                      <strong>
+                        {snapshot.totalReps}/{targetRepsTotal}
                       </strong>
                     </div>
                   </>
@@ -1407,16 +1502,30 @@ export function TwinTrainingPage({
                     ghostVisible={false}
                     ghostTargetAngles={NEUTRAL_ANGLES}
                     highlightFinger={
-                      mode === "pinch" && !assessment ? snapshot.pinchTarget : null
+                      mode === "pinch" && !assessment
+                        ? snapshot.pinchTarget
+                        : mode === "single_finger"
+                          ? snapshot.singleFingerTarget
+                          : null
                     }
                     immersive
                   />
-                  {(wrongHand || tipVisible) && (
+                  {(wrongHand ||
+                    tipVisible ||
+                    (mode === "single_finger" &&
+                      (snapshot.singleFingerReject === "occluded" ||
+                        snapshot.singleFingerReject === "jitter" ||
+                        snapshot.singleFingerReject === "frame_gap"))) && (
                     <div className="p2v2-inline-alert" role="alert">
                       <span>
                         {wrongHand
                           ? `检测到${otherHandText}，请换${handText}`
-                          : tip?.text}
+                          : mode === "single_finger" &&
+                              (snapshot.singleFingerReject === "occluded" ||
+                                snapshot.singleFingerReject === "jitter" ||
+                                snapshot.singleFingerReject === "frame_gap")
+                            ? `请调整取景，让${FINGER_NAMES_ZH[snapshot.singleFingerTarget]}完整入框`
+                            : tip?.text}
                       </span>
                       {wrongHand ? (
                         <button
@@ -1502,11 +1611,13 @@ export function TwinTrainingPage({
                       </strong>
                     </div>
                     <div className="p2v2-stat tone-cyan">
-                      <span>协同</span>
+                      <span>{mode === "single_finger" ? "邻指随动" : "协同"}</span>
                       <strong>
-                        {snapshot.synergy === null
-                          ? "--"
-                          : (Math.round(snapshot.synergy * 100) / 100).toFixed(2)}
+                        {mode === "single_finger"
+                          ? `${snapshot.neighborCoupledReps}次`
+                          : snapshot.synergy === null
+                            ? "--"
+                            : (Math.round(snapshot.synergy * 100) / 100).toFixed(2)}
                       </strong>
                     </div>
                     <div className="p2v2-stat tone-green">
@@ -1570,6 +1681,27 @@ export function TwinTrainingPage({
         onClose={() => setInfoOpen(false)}
       >
         {voiceSelector}
+        {mode === "single_finger" && !glovePreview && onSwitchTargetFinger && (
+          <div style={{ display: "flex", gap: 6, margin: "8px 0" }}>
+            {FOUR_FINGERS.map((f) => (
+              <button
+                key={f}
+                type="button"
+                className={`sheet-btn ${snapshot.singleFingerTarget === f ? "is-primary" : ""}`}
+                style={{ flex: 1, minHeight: 34, padding: "0 6px", fontSize: 12.5 }}
+                disabled={frozen}
+                onClick={() => {
+                  if (f !== snapshot.singleFingerTarget) {
+                    setInfoOpen(false);
+                    onSwitchTargetFinger(f);
+                  }
+                }}
+              >
+                {FINGER_NAMES_ZH[f]}
+              </button>
+            ))}
+          </div>
+        )}
         <InfoList
           rows={
             glovePreview

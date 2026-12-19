@@ -172,3 +172,94 @@ export function clearPracticeRecords(hand?: TrainingHand): void {
     // 静默忽略存储异常
   }
 }
+
+/* ---------- M8 / C81: 分手别、分指别个人校准 ---------- */
+
+export interface FingerCalibration {
+  hand: TrainingHand;
+  finger: 1 | 2 | 3 | 4;
+  minOpenDeg: number;
+  maxFlexDeg: number;
+  capturedAt: number;
+  source: "vision_rear" | "vision_front";
+}
+
+const FINGER_CAL_KEY = "handrehab.m8.finger_cal";
+
+function fingerCalStorageKey(hand: TrainingHand, finger: 1 | 2 | 3 | 4): string {
+  return scopedStorageKey(`${FINGER_CAL_KEY}.${hand}.${finger}`);
+}
+
+export function loadFingerCalibration(
+  hand: TrainingHand,
+  finger: 1 | 2 | 3 | 4
+): FingerCalibration | null {
+  try {
+    const raw = window.localStorage.getItem(fingerCalStorageKey(hand, finger));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<FingerCalibration>;
+    if (
+      (parsed.source !== "vision_rear" && parsed.source !== "vision_front") ||
+      typeof parsed.minOpenDeg !== "number" ||
+      typeof parsed.maxFlexDeg !== "number" ||
+      !Number.isFinite(parsed.minOpenDeg) ||
+      !Number.isFinite(parsed.maxFlexDeg)
+    ) {
+      return null;
+    }
+    return {
+      hand,
+      finger,
+      minOpenDeg: parsed.minOpenDeg,
+      maxFlexDeg: parsed.maxFlexDeg,
+      capturedAt: typeof parsed.capturedAt === "number" ? parsed.capturedAt : 0,
+      source: parsed.source,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveFingerCalibration(cal: FingerCalibration): boolean {
+  if (cal.source !== "vision_rear" && cal.source !== "vision_front") return false;
+  if (!Number.isFinite(cal.minOpenDeg) || !Number.isFinite(cal.maxFlexDeg)) return false;
+  if (cal.maxFlexDeg - cal.minOpenDeg < 15) return false;
+  try {
+    window.localStorage.setItem(
+      fingerCalStorageKey(cal.hand, cal.finger),
+      JSON.stringify(cal)
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadAllFingerCalibrations(
+  hand: TrainingHand
+): Partial<Record<1 | 2 | 3 | 4, FingerCalibration>> {
+  const out: Partial<Record<1 | 2 | 3 | 4, FingerCalibration>> = {};
+  for (const f of [1, 2, 3, 4] as const) {
+    const item = loadFingerCalibration(hand, f);
+    if (item) out[f] = item;
+  }
+  return out;
+}
+
+/** 由单指个人校准安全推导屈曲/伸展判定阈值。 */
+export function deriveSingleFingerThresholds(cal: FingerCalibration | null): {
+  openMaxDeg: number;
+  flexTargetDeg: number;
+} {
+  if (!cal || cal.maxFlexDeg - cal.minOpenDeg < 15) {
+    return { openMaxDeg: 26, flexTargetDeg: 52 };
+  }
+  const span = cal.maxFlexDeg - cal.minOpenDeg;
+  const openMaxDeg = Math.round(
+    Math.max(12, Math.min(34, cal.minOpenDeg + span * 0.25))
+  );
+  const flexTargetDeg = Math.round(
+    Math.max(openMaxDeg + 12, Math.min(82, cal.minOpenDeg + span * 0.78))
+  );
+  return { openMaxDeg, flexTargetDeg };
+}

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 
+from app.api.auth import resolve_authorized_user
 from app.db import db
 from app.evaluator.five_dim import evaluate_five_dim
 from app.models.schemas import (
@@ -24,12 +25,16 @@ router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
 
 @router.post("", response_model=CreateSessionResponse)
-def create_session(payload: CreateSessionRequest) -> CreateSessionResponse:
+def create_session(
+    payload: CreateSessionRequest,
+    authorization: str | None = Header(default=None),
+) -> CreateSessionResponse:
     """Create a new training session and optionally bind it to an active room."""
+    effective_uid = resolve_authorized_user(authorization, payload.userId)
     if payload.source == "mock_glove":
         raise HTTPException(422, "simulation_excluded")
     session_id = db.create_session(
-        user_id=payload.userId,
+        user_id=effective_uid,
         mode=payload.mode,
         source=payload.source,
         prescription_id=payload.prescriptionId,
@@ -41,21 +46,27 @@ def create_session(payload: CreateSessionRequest) -> CreateSessionResponse:
 
 
 @router.post("/sync", response_model=SyncSessionsResponse)
-def sync_sessions(payload: SyncSessionsRequest) -> SyncSessionsResponse:
+def sync_sessions(
+    payload: SyncSessionsRequest,
+    authorization: str | None = Header(default=None),
+) -> SyncSessionsResponse:
     """Idempotently sync offline mobile training sessions & frames to cloud SQLite.
 
     If a session arrives with frames but without an assessment (or needs server
     verification), runs the deterministic Python 5-dimensional evaluator.
     Baseline sessions (`mode == 'baseline_rom'`) also refresh the per-hand baseline.
     """
+    top_uid = resolve_authorized_user(authorization, payload.userId)
     for entry in payload.sessions:
         if any(frame.source == "mock_glove" for frame in entry.frames or []) or (
             entry.assessment and "mock_glove" in entry.assessment.dataHonesty.sourcesUsed
         ):
             raise HTTPException(422, "simulation_excluded")
+        if entry.userId and entry.userId != "default_user":
+            resolve_authorized_user(authorization, entry.userId)
     results: list[SyncedSessionResult] = []
     for item in payload.sessions:
-        uid = item.userId or payload.userId
+        uid = resolve_authorized_user(authorization, item.userId or top_uid)
         assessment = item.assessment
         re_evaluated = False
 
@@ -127,20 +138,32 @@ def list_sessions(
     userId: str | None = Query(default=None),
     handedness: TrainingHandLiteral | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=200),
+    authorization: str | None = Header(default=None),
 ) -> list[SessionSummary]:
     """List recent training sessions ordered newest first with optional hand filter."""
-    rows = db.list_sessions(user_id=userId, handedness=handedness, limit=limit)
+    effective_uid = (
+        resolve_authorized_user(authorization, userId)
+        if authorization or userId is not None
+        else None
+    )
+    rows = db.list_sessions(user_id=effective_uid, handedness=handedness, limit=limit)
     return [SessionSummary.model_validate(row) for row in rows]
 
 
 @router.delete("/{session_id}")
-def delete_session(session_id: str) -> dict[str, object]:
-    """Delete a persisted training session and its frames."""
-    deleted = db.delete_session(session_id)
-    if not deleted:
+def delete_session(
+    session_id: str,
+    authorization: str | None = Header(default=None),
+) -> dict[str, object]:
+    """Delete a persisted training session and its frames (owner-checked)."""
+    session = db.get_session(session_id)
+    if session is None:
         raise HTTPException(
             status_code=404, detail=f"Session '{session_id}' not found"
         )
+    owner = str(session.get("userId") or "")
+    resolve_authorized_user(authorization, owner)
+    db.delete_session(session_id)
     return {"deleted": True, "sessionId": session_id}
 
 
@@ -148,6 +171,7 @@ def delete_session(session_id: str) -> dict[str, object]:
 def get_session_replay(
     session_id: str,
     limit: int = Query(default=10000, ge=1, le=50000),
+    authorization: str | None = Header(default=None),
 ) -> ReplayResponse:
     """Flush pending frames and return chronological replay data for a session."""
     room_hub.flush_session(session_id)
@@ -156,6 +180,8 @@ def get_session_replay(
         raise HTTPException(
             status_code=404, detail=f"Session '{session_id}' not found"
         )
+    owner = str(session.get("userId") or "")
+    resolve_authorized_user(authorization, owner)
 
     raw_frames = db.get_session_frames(session_id, limit=limit)
     validated_frames = [

@@ -19,6 +19,34 @@ def _extract_bearer(authorization: str | None) -> str:
     return authorization.strip()
 
 
+def resolve_authorized_user(
+    authorization: str | None,
+    requested_user_id: str | None = None,
+) -> str:
+    """Resolve the active user ID and enforce ownership for registered accounts.
+
+    - If an `Authorization` header is supplied, validate it strictly and reject
+      cross-account access (`403 cross_account_forbidden`).
+    - If no `Authorization` header is supplied, require auth (`401`) whenever
+      targeting a registered account (e.g. `patient01/02/03`), while allowing
+      ephemeral test IDs (e.g. `test_user`) for legacy compatibility.
+    """
+    req_uid = (requested_user_id or "").strip()
+    token = _extract_bearer(authorization)
+    if authorization:
+        user = db.get_user_by_token(token)
+        if user is None:
+            raise HTTPException(status_code=401, detail="invalid_or_expired_token")
+        token_uid = str(user["userId"])
+        if req_uid and req_uid not in (token_uid, "default_user"):
+            raise HTTPException(status_code=403, detail="cross_account_forbidden")
+        return token_uid
+
+    if req_uid and db.user_exists(req_uid):
+        raise HTTPException(status_code=401, detail="authentication_required")
+    return req_uid or "default_user"
+
+
 @router.post("/login", response_model=AuthLoginResponse)
 def login(payload: AuthLoginRequest) -> AuthLoginResponse:
     """Authenticate a preset rehabilitation user and return a session token."""

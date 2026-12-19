@@ -20,10 +20,8 @@ import {
   UserRound,
 } from "lucide-react";
 
-import {
-  SessionReplayModal,
-  TrendLineChart,
-} from "../components/ArchiveVisuals";
+import { ProgressTrend } from "../features/experience/report/ProgressTrend";
+import { SessionReplayModal } from "../components/ArchiveVisuals";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
 import {
   PRESET_ACCOUNTS,
@@ -47,10 +45,20 @@ import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import type {
   HandStateFrame,
   LocalSessionRecord,
+  TaskMode,
   TrainingHand,
 } from "../types/protocol";
 
 type HandFilter = "all" | TrainingHand;
+type ModeFilter = "all" | TaskMode;
+
+const MODE_FILTER_OPTIONS: ReadonlyArray<{ key: ModeFilter; label: string }> = [
+  { key: "all", label: "全部项目" },
+  { key: "twin_extension", label: "五指伸展" },
+  { key: "twin_pinch", label: "拇指对指" },
+  { key: "twin_single_finger", label: "单指屈伸" },
+  { key: "game_orchard", label: "抓取苹果" },
+];
 
 export function ArchivePage({
   onStartTraining,
@@ -69,6 +77,7 @@ export function ArchivePage({
     loadSessionRecords()
   );
   const [handFilter, setHandFilter] = useState<HandFilter>("all");
+  const [modeFilter, setModeFilter] = useState<ModeFilter>("all");
   const [range, setRange] = useState<"4w" | "all">("4w");
   const [romFinger, setRomFinger] = useState(0);
   const [clinInfoOpen, setClinInfoOpen] = useState(false);
@@ -119,10 +128,12 @@ export function ArchivePage({
 
   const filteredRecords = useMemo(
     () =>
-      handFilter === "all"
-        ? records
-        : records.filter((r) => r.handedness === handFilter),
-    [records, handFilter]
+      records.filter(
+        (r) =>
+          (handFilter === "all" || r.handedness === handFilter) &&
+          (modeFilter === "all" || r.mode === modeFilter)
+      ),
+    [records, handFilter, modeFilter]
   );
 
   const dayGroups = useMemo(() => groupRecordsByDay(filteredRecords.slice(0, 60)), [filteredRecords]);
@@ -220,7 +231,81 @@ export function ArchivePage({
     [records]
   );
 
-  const latestClinical = summary.latestRecord?.assessment.clinicalRef ?? null;
+  const visionSources = useMemo(() => {
+    const s = new Set<string>();
+    for (const r of filteredRecords) {
+      for (const src of r.assessment.dataHonesty.sourcesUsed) {
+        if (src !== "mock_glove") s.add(src);
+      }
+    }
+    if (s.size === 0) return "暂无视觉记录";
+    const labels: string[] = [];
+    if (s.has("vision_rear")) labels.push("后置摄像头");
+    if (s.has("vision_front")) labels.push("前置摄像头");
+    return labels.join(" / ") || Array.from(s).join(" / ");
+  }, [filteredRecords]);
+
+  const trendData = useMemo(() => {
+    const now = Date.now();
+    const cutoff = range === "4w" ? now - 28 * 86400000 : 0;
+    const inRange = filteredRecords.filter(
+      (r) =>
+        r.createdAt >= cutoff &&
+        !r.assessment.dataHonesty.sourcesUsed.includes("mock_glove")
+    );
+    const modeLabel =
+      MODE_FILTER_OPTIONS.find((m) => m.key === modeFilter)?.label ?? "全部项目";
+    const handLabel = handFilter === "all" ? "左右手混合" : handLabelZh(handFilter);
+    const scopeLabel = `${handLabel} · ${modeLabel} · ${range === "4w" ? "近4周" : "全部"}`;
+
+    if (inRange.length === 0) {
+      return {
+        comparability: "empty" as const,
+        metricLabel: "完成次数",
+        unit: "次",
+        sourceLabel: visionSources,
+        scopeLabel,
+        reasonText: "当前筛选条件下暂无真实视觉训练记录。",
+        points: [],
+      };
+    }
+    if (handFilter === "all" || modeFilter === "all") {
+      return {
+        comparability: "incomparable" as const,
+        metricLabel: "完成次数",
+        unit: "次",
+        sourceLabel: visionSources,
+        scopeLabel,
+        reasonText: "请筛选同一手别与同一训练项目，再查看可比趋势。",
+        points: [],
+      };
+    }
+    if (inRange.length < 2) {
+      return {
+        comparability: "insufficient" as const,
+        metricLabel: "完成次数",
+        unit: "次",
+        sourceLabel: visionSources,
+        scopeLabel,
+        reasonText: "至少需要 2 次同手别、同项目的记录才能绘制趋势线。",
+        points: [],
+      };
+    }
+    const asc = [...inRange].sort((a, b) => a.createdAt - b.createdAt).slice(-12);
+    return {
+      comparability: "comparable" as const,
+      metricLabel: "完成次数",
+      unit: "次",
+      sourceLabel: visionSources,
+      scopeLabel,
+      reasonText: "仅汇总同手别、同项目的真实视觉记录完成量。",
+      points: asc.map((r) => ({
+        id: r.sessionId,
+        dateLabel: formatShortDate(r.createdAt),
+        value: r.completedReps,
+      })),
+    };
+  }, [filteredRecords, handFilter, modeFilter, range, visionSources]);
 
   return (
     <div className="p6">
@@ -285,6 +370,22 @@ export function ArchivePage({
         ))}
       </div>
 
+      {/* 项目筛选栏（同手 + 同项目才绘制可比趋势） */}
+      <div className="p6-rom-seg" role="tablist" aria-label="按训练项目筛选" style={{ marginTop: 8 }}>
+        {MODE_FILTER_OPTIONS.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            role="tab"
+            aria-selected={modeFilter === item.key}
+            className={modeFilter === item.key ? "is-active" : ""}
+            onClick={() => setModeFilter(item.key)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
       <section className="p6-stats" aria-label="累计统计">
         <div className="p6-stat">
           <strong>{summary.totalSessions}</strong>
@@ -339,7 +440,7 @@ export function ArchivePage({
           </div>
         </div>
 
-        <TrendLineChart points={summary.trendPoints} />
+        <ProgressTrend data={trendData} />
       </section>
 
       {/* 手指角度趋势：看到单指一点点变好（康复正向反馈） */}
@@ -385,16 +486,16 @@ export function ArchivePage({
         </p>
       </section>
 
-      <section className="p6-card" aria-label="临床量表参考">
+      <section className="p6-card" aria-label="数据来源与采集说明">
         <div className="p6-card-head">
           <div className="p6-head-left">
-            <h2>临床量表参考</h2>
-            <span className="p6-map-pill">智能映射</span>
+            <h2>数据来源与采集说明</h2>
+            <span className="p6-map-pill">诚实口径</span>
           </div>
           <button
             type="button"
             className="p1-info"
-            aria-label="量表映射说明"
+            aria-label="数据来源说明"
             onClick={() => setClinInfoOpen(true)}
           >
             <Info size={17} />
@@ -403,25 +504,21 @@ export function ArchivePage({
 
         <div className="p6-clin-grid">
           <div className="p6-clin-box">
-            <span className="p6-clin-label">Brunnstrom 分期</span>
-            <strong className="p6-clin-val">
-              {latestClinical ? latestClinical.brunnstromStage : "待评估"}
+            <span className="p6-clin-label">当前筛选来源</span>
+            <strong className="p6-clin-val" style={{ fontSize: 15 }}>
+              {visionSources}
             </strong>
           </div>
           <div className="p6-clin-box">
-            <span className="p6-clin-label">FMA-UE 参考</span>
-            <strong className="p6-clin-val">
-              {latestClinical ? (
-                <>
-                  {latestClinical.fmaUeEstimate}
-                  <small> / {latestClinical.fmaUeMax}</small>
-                </>
-              ) : (
-                "待评估"
-              )}
+            <span className="p6-clin-label">未采集通道</span>
+            <strong className="p6-clin-val" style={{ fontSize: 15 }}>
+              张力 / IMU
             </strong>
           </div>
         </div>
+        <p className="p6-sub-hint" style={{ marginTop: 8 }}>
+          仅统计真实视觉记录；不从总分反推临床分期或医疗量表分值。
+        </p>
       </section>
 
       <section className="p6-card" aria-label="近期训练记录">
@@ -616,18 +713,19 @@ export function ArchivePage({
 
       <BottomSheet
         open={clinInfoOpen}
-        title="临床量表映射说明"
+        title="数据来源与统计说明"
         onClose={() => setClinInfoOpen(false)}
       >
         <InfoList
           rows={[
-            { label: "映射依据", value: "基于端侧五维运动学指标启发式推算" },
-            { label: "缺失维度", value: "肌张力（Ashworth）与抗阻肌力未测" },
-            { label: "存储方式", value: "本机离线优先，联网自动静默同步云端备份" },
+            { label: "数据来源", value: visionSources },
+            { label: "趋势口径", value: "仅同手别、同训练项目的真实视觉记录绘制趋势" },
+            { label: "缺失通道", value: "张力、IMU（未连接实体传感手套）" },
+            { label: "存储方式", value: "本机离线优先，云端账号联网自动幂等同步" },
           ]}
         />
         <p className="sheet-note">
-          Brunnstrom 分期与 FMA-UE 参考分仅用于居家训练趋势观察与自我激励，不构成临床医疗诊断。
+          所有记录仅反映画面中的训练表现，不映射临床分期或医疗量表分值，不构成医疗诊断。
         </p>
       </BottomSheet>
 

@@ -122,3 +122,103 @@ export function summarizeFingerStatus(
 export function isFrameTrackable(frame: HandStateFrame): boolean {
   return frame.confidence >= TRACKING_CONFIDENCE;
 }
+
+export type SingleFingerFrameRejectReason =
+  | "low_confidence"
+  | "occluded"
+  | "frame_gap"
+  | "jitter";
+
+export type SingleFingerFrameAssessment =
+  | {
+      usable: true;
+      targetAngleDeg: number;
+      neighborFlexDeg: number;
+      neighborCoupled: boolean;
+    }
+  | {
+      usable: false;
+      reason: SingleFingerFrameRejectReason;
+      targetAngleDeg: number | null;
+      neighborFlexDeg: number | null;
+    };
+
+export const SINGLE_FINGER_MAX_FRAME_GAP_MS = 450;
+export const SINGLE_FINGER_MAX_JUMP_DEG = 42;
+export const SINGLE_FINGER_NEIGHBOR_COUPLE_DEG = 35;
+
+/**
+ * 评估单帧是否可用于视觉单指屈伸计次（C81 / T11）。
+ * - 检查置信度、目标指 4 个关键点是否越界/遮挡、帧间隔是否断裂、单帧角度跳变是否异常；
+ * - 邻指联动仅作观察字段返回，不阻断目标指有效计次。
+ */
+export function assessSingleFingerFrame(
+  frame: HandStateFrame,
+  prevFrame: HandStateFrame | null,
+  targetFinger: FourFinger
+): SingleFingerFrameAssessment {
+  if (!isFrameTrackable(frame)) {
+    return {
+      usable: false,
+      reason: "low_confidence",
+      targetAngleDeg: null,
+      neighborFlexDeg: null,
+    };
+  }
+
+  const targetAngleDeg = fingerMeanAngle(frame.angles15, targetFinger);
+  const neighborFlexDeg = nonTargetFlexion(frame.angles15, targetFinger);
+
+  if (!Number.isFinite(targetAngleDeg) || !Number.isFinite(neighborFlexDeg)) {
+    return {
+      usable: false,
+      reason: "jitter",
+      targetAngleDeg: null,
+      neighborFlexDeg: null,
+    };
+  }
+
+  // 若携带 21 点关键点，检查目标指 4 关节是否可见且未出框
+  const lm = frame.landmarks21;
+  if (lm && lm.length >= 21) {
+    const startIdx = targetFinger * 4 + 1;
+    let boneSpan = 0;
+    for (let i = 0; i < 4; i += 1) {
+      const pt = lm[startIdx + i];
+      if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) {
+        return { usable: false, reason: "occluded", targetAngleDeg, neighborFlexDeg };
+      }
+      // 仅对归一化 0..1 坐标执行视口边界检查（兼容测试中的世界米制坐标）
+      const looksNormalized = lm[0][0] >= -0.2 && lm[0][0] <= 1.2 && lm[0][1] >= -0.2 && lm[0][1] <= 1.2;
+      if (looksNormalized && (pt[0] < 0.02 || pt[0] > 0.98 || pt[1] < 0.02 || pt[1] > 0.98)) {
+        return { usable: false, reason: "occluded", targetAngleDeg, neighborFlexDeg };
+      }
+      if (i > 0) {
+        boneSpan += distance3D(lm[startIdx + i - 1], pt);
+      }
+    }
+    const palmScale = Math.max(distance3D(lm[5], lm[17]), distance3D(lm[0], lm[9]) * 0.65);
+    if (palmScale > 1e-6 && boneSpan < palmScale * 0.12) {
+      return { usable: false, reason: "occluded", targetAngleDeg, neighborFlexDeg };
+    }
+  }
+
+  // 连续性检查：长丢帧断层或剧烈抖动跳变
+  if (prevFrame && isFrameTrackable(prevFrame)) {
+    const dt = frame.ts - prevFrame.ts;
+    if (dt > SINGLE_FINGER_MAX_FRAME_GAP_MS) {
+      return { usable: false, reason: "frame_gap", targetAngleDeg, neighborFlexDeg };
+    }
+    const prevAngle = fingerMeanAngle(prevFrame.angles15, targetFinger);
+    if (Math.abs(targetAngleDeg - prevAngle) > SINGLE_FINGER_MAX_JUMP_DEG) {
+      return { usable: false, reason: "jitter", targetAngleDeg, neighborFlexDeg };
+    }
+  }
+
+  return {
+    usable: true,
+    targetAngleDeg,
+    neighborFlexDeg,
+    neighborCoupled: neighborFlexDeg >= SINGLE_FINGER_NEIGHBOR_COUPLE_DEG,
+  };
+}

@@ -3,7 +3,7 @@
  * 以 ~10Hz 向界面输出快照，避免大数字逐帧闪烁。
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { UseFrameSourceResult } from "../adapters/frameSource";
 import type {
@@ -13,6 +13,7 @@ import type {
   TrainingHand,
 } from "../types/protocol";
 import type { HandBaseline } from "./baselineStore";
+import type { UncountedReasonItem } from "../features/experience/report/reportTypes";
 import {
   FINGER_REFERENCE_ROM_DEG,
   fingerMeanAngle,
@@ -33,6 +34,12 @@ import {
   DEFAULT_PINCH_CONFIG,
   PinchTracker,
 } from "./pinchTracker";
+import {
+  DEFAULT_SINGLE_FINGER_CONFIG,
+  SingleFingerTracker,
+  type SingleFingerConfig,
+  type SingleFingerRejectReason,
+} from "./singleFingerTracker";
 import {
   SmoothnessEstimator,
   SynergyEstimator,
@@ -112,11 +119,17 @@ export interface TrainingSnapshot {
   statusReady: boolean;
   /** 评估模式下、采集完成后的各指屈伸行程（度）。 */
   assessRom: readonly number[] | null;
+  /** 单指主动屈伸模式字段（M8 / C81）。 */
+  singleFingerTarget: FourFinger;
+  singleFingerReject: SingleFingerRejectReason | null;
+  neighborCoupledReps: number;
+  uncountedReasons: UncountedReasonItem[];
+  singleFingerRom: { minOpenDeg: number; maxFlexDeg: number } | null;
 }
 
 const ALL_GREEN: FingerStatusTuple = ["green", "green", "green", "green", "green"];
 
-function initialSnapshot(mode: TwinMode): TrainingSnapshot {
+function initialSnapshot(mode: TwinMode, targetFinger: FourFinger = 1): TrainingSnapshot {
   return {
     mode,
     tracked: false,
@@ -144,6 +157,11 @@ function initialSnapshot(mode: TwinMode): TrainingSnapshot {
     fingerStatus: ALL_GREEN,
     statusReady: false,
     assessRom: null,
+    singleFingerTarget: targetFinger,
+    singleFingerReject: null,
+    neighborCoupledReps: 0,
+    uncountedReasons: [],
+    singleFingerRom: null,
   };
 }
 
@@ -152,7 +170,13 @@ export function useTwinTraining(
   mode: TwinMode,
   focusFinger: number | null,
   baseline: HandBaseline | null,
-  options: { assessment: boolean; expectedHand?: TrainingHand; paused: boolean; config: ExtensionConfig }
+  options: {
+    assessment: boolean;
+    expectedHand?: TrainingHand;
+    paused: boolean;
+    config: ExtensionConfig;
+    singleFingerConfig?: SingleFingerConfig;
+  }
 ): {
   snapshot: TrainingSnapshot;
   feedback: TrainingFeedback | null;
@@ -162,8 +186,43 @@ export function useTwinTraining(
   const assessment = options.assessment;
   const expectedHand = options.expectedHand;
   const activeExtConfig = options.config;
+  const singleOpt = options.singleFingerConfig;
+  const sfTargetFinger = singleOpt?.targetFinger ?? 1;
+  const sfExpectedHand = singleOpt ? singleOpt.expectedHand : expectedHand;
+  const sfFlexTargetDeg = singleOpt?.flexTargetDeg ?? DEFAULT_SINGLE_FINGER_CONFIG.flexTargetDeg;
+  const sfOpenMaxDeg = singleOpt?.openMaxDeg ?? DEFAULT_SINGLE_FINGER_CONFIG.openMaxDeg;
+  const sfHoldMs = singleOpt?.holdMs ?? DEFAULT_SINGLE_FINGER_CONFIG.holdMs;
+  const sfRepsPerSet = singleOpt?.repsPerSet ?? DEFAULT_SINGLE_FINGER_CONFIG.repsPerSet;
+  const sfTargetSets = singleOpt?.targetSets ?? DEFAULT_SINGLE_FINGER_CONFIG.targetSets;
+  const sfRestMs = singleOpt?.restMs;
+  const sfMaxDurationMs = singleOpt?.maxDurationMs;
+  const activeSingleConfig = useMemo<SingleFingerConfig>(
+    () => ({
+      targetFinger: sfTargetFinger,
+      expectedHand: sfExpectedHand,
+      flexTargetDeg: sfFlexTargetDeg,
+      openMaxDeg: sfOpenMaxDeg,
+      holdMs: sfHoldMs,
+      repsPerSet: sfRepsPerSet,
+      targetSets: sfTargetSets,
+      restMs: sfRestMs,
+      maxDurationMs: sfMaxDurationMs,
+    }),
+    [
+      sfTargetFinger,
+      sfExpectedHand,
+      sfFlexTargetDeg,
+      sfOpenMaxDeg,
+      sfHoldMs,
+      sfRepsPerSet,
+      sfTargetSets,
+      sfRestMs,
+      sfMaxDurationMs,
+    ]
+  );
   const paused = options.paused;
   const extensionRef = useRef(new ExtensionTracker(activeExtConfig));
+  const singleRef = useRef(new SingleFingerTracker(activeSingleConfig));
   // 实机对指练习：单指满 3 次后停留 3.2 秒让换指语音播完，再切换下一指并再给 1.2 秒准备宽限期
   const pinchRef = useRef(
     new PinchTracker({
@@ -183,7 +242,9 @@ export function useTwinTraining(
   const dirtyRef = useRef(false);
   const feedbackIdRef = useRef(0);
 
-  const [snapshot, setSnapshot] = useState<TrainingSnapshot>(() => initialSnapshot(mode));
+  const [snapshot, setSnapshot] = useState<TrainingSnapshot>(() =>
+    initialSnapshot(mode, activeSingleConfig.targetFinger)
+  );
   const [feedback, setFeedback] = useState<TrainingFeedback | null>(null);
 
   const emitFeedback = useCallback((kind: FeedbackKind, finger: FourFinger | null = null, count = 0) => {
@@ -194,6 +255,7 @@ export function useTwinTraining(
   const reset = useCallback(() => {
     const cfg = activeExtConfig;
     extensionRef.current = new ExtensionTracker(cfg);
+    singleRef.current = new SingleFingerTracker(activeSingleConfig);
     pinchRef.current.reset();
     synergyRef.current.reset();
     smoothnessRef.current.reset();
@@ -206,11 +268,13 @@ export function useTwinTraining(
     wrongHandRef.current = false;
     dirtyRef.current = false;
     setSnapshot({
-      ...initialSnapshot(mode),
-      repsPerSet: cfg.repsPerSet,
-      targetSets: cfg.targetSets,
+      ...initialSnapshot(mode, activeSingleConfig.targetFinger),
+      repsPerSet:
+        mode === "single_finger" ? activeSingleConfig.repsPerSet : cfg.repsPerSet,
+      targetSets:
+        mode === "single_finger" ? activeSingleConfig.targetSets : cfg.targetSets,
     });
-  }, [mode, activeExtConfig]);
+  }, [mode, activeExtConfig, activeSingleConfig]);
 
   // 模式或目标手别切换即开始新一轮动作统计
   useEffect(() => {
@@ -220,6 +284,7 @@ export function useTwinTraining(
   useEffect(() => {
     if (paused) {
       extensionRef.current.interrupt();
+      singleRef.current.interrupt();
       pinchRef.current.interrupt();
       setFeedback(null);
       dirtyRef.current = false;
@@ -229,12 +294,14 @@ export function useTwinTraining(
     const unsubscribe = source.subscribe((frame) => {
       if (previousTs && frame.ts - previousTs > 500) {
         extensionRef.current.interrupt();
+        singleRef.current.interrupt();
         pinchRef.current.interrupt();
       }
       previousTs = frame.ts;
       latestFrameRef.current = frame;
       if (!isFrameTrackable(frame)) {
         extensionRef.current.interrupt();
+        singleRef.current.interrupt();
         pinchRef.current.interrupt();
         wrongHandStreakRef.current = 0;
         wrongHandRef.current = false;
@@ -250,6 +317,7 @@ export function useTwinTraining(
         frame.handedness !== expectedHand;
       if (mismatch) {
         extensionRef.current.interrupt();
+        singleRef.current.interrupt();
         pinchRef.current.interrupt();
         wrongHandStreakRef.current += 1;
         if (wrongHandStreakRef.current >= WRONG_HAND_DEBOUNCE_FRAMES) {
@@ -270,9 +338,16 @@ export function useTwinTraining(
       synergyRef.current.push(
         mode === "extension"
           ? wholeHandSynergy(frame.angles15)
-          : pinchSynergy(frame.angles15, pinchRef.current.targetFinger)
+          : mode === "single_finger"
+            ? Math.max(0, 1 - nonTargetFlexion(frame.angles15, singleRef.current.targetFinger) / 90)
+            : pinchSynergy(frame.angles15, pinchRef.current.targetFinger)
       );
-      smoothnessRef.current.push(handFlexion(frame.angles15), ts);
+      smoothnessRef.current.push(
+        mode === "single_finger"
+          ? fingerMeanAngle(frame.angles15, singleRef.current.targetFinger)
+          : handFlexion(frame.angles15),
+        ts
+      );
 
       if (mode === "extension") {
         extensionRef.current.push(frame).forEach((event) => {
@@ -281,6 +356,15 @@ export function useTwinTraining(
           else if (event.type === "rep") emitFeedback("rep", null, event.reps);
           else if (event.type === "set") emitFeedback("set", null, event.sets);
           else emitFeedback("done", null, event.totalReps);
+        });
+      } else if (mode === "single_finger") {
+        singleRef.current.push(frame).forEach((event) => {
+          if (event.type === "ready") emitFeedback("ready", singleRef.current.targetFinger);
+          else if (event.type === "flexed") emitFeedback("flexed", singleRef.current.targetFinger);
+          else if (event.type === "rep_valid")
+            emitFeedback("rep", singleRef.current.targetFinger, event.totalReps);
+          else if (event.type === "set") emitFeedback("set", singleRef.current.targetFinger, event.sets);
+          else if (event.type === "done") emitFeedback("done", singleRef.current.targetFinger, event.totalReps);
         });
       } else {
         pinchRef.current.push(frame).forEach((event) => {
@@ -303,6 +387,7 @@ export function useTwinTraining(
       const frame = latestFrameRef.current;
       const tracked = frame !== null && isFrameTrackable(frame);
       const extension = extensionRef.current;
+      const single = singleRef.current;
       const pinch = pinchRef.current;
 
       const fingerStatus: FingerStatus[] = ["green", "green", "green", "green", "green"];
@@ -318,21 +403,33 @@ export function useTwinTraining(
         fingerStatus[finger] = statusFromRatio(ratio);
       }
 
+      const isSingle = mode === "single_finger";
+      const mappedSinglePhase: ExtensionPhase =
+        single.phase === "resting" ? "open" : single.phase;
+
       setSnapshot({
         mode,
         tracked,
         wrongHand: tracked && wrongHandRef.current,
         detectedHand: tracked ? frame.handedness : "unknown",
         frameSource: tracked ? frame.source : null,
-        phase: extension.phase,
-        isArmed: extension.isArmed,
-        reps: extension.reps,
-        sets: extension.sets,
-        totalReps: extension.totalReps,
-        repsPerSet: activeExtConfig.repsPerSet,
-        targetSets: activeExtConfig.targetSets,
-        progress: mode === "extension" ? extension.progress : pinch.targetProgress,
-        done: mode === "extension" ? extension.isDone : pinch.rounds >= 1,
+        phase: isSingle ? mappedSinglePhase : extension.phase,
+        isArmed: isSingle ? single.isArmed : extension.isArmed,
+        reps: isSingle ? single.reps : extension.reps,
+        sets: isSingle ? single.sets : extension.sets,
+        totalReps: isSingle ? single.totalReps : extension.totalReps,
+        repsPerSet: isSingle ? activeSingleConfig.repsPerSet : activeExtConfig.repsPerSet,
+        targetSets: isSingle ? activeSingleConfig.targetSets : activeExtConfig.targetSets,
+        progress: isSingle
+          ? single.progress
+          : mode === "extension"
+            ? extension.progress
+            : pinch.targetProgress,
+        done: isSingle
+          ? single.isDone
+          : mode === "extension"
+            ? extension.isDone
+            : pinch.rounds >= 1,
         pinchTarget: pinch.targetFinger,
         pinchCounts: pinch.countsByFinger,
         pinchTouching: pinch.isTouching,
@@ -345,9 +442,11 @@ export function useTwinTraining(
             DEFAULT_PINCH_CONFIG.relaxHintDeg,
         targetAngle: !tracked
           ? null
-          : mode === "pinch"
-            ? Math.round(fingerMeanAngle(frame.angles15, pinch.targetFinger))
-            : Math.round(handFlexion(frame.angles15)),
+          : isSingle
+            ? Math.round(fingerMeanAngle(frame.angles15, single.targetFinger))
+            : mode === "pinch"
+              ? Math.round(fingerMeanAngle(frame.angles15, pinch.targetFinger))
+              : Math.round(handFlexion(frame.angles15)),
         synergy: tracked ? synergyRef.current.value : null,
         smoothness: tracked ? smoothnessRef.current.score : null,
         fingerStatus: [...fingerStatus] as unknown as FingerStatusTuple,
@@ -358,10 +457,25 @@ export function useTwinTraining(
                 romRef.current[finger].span(ASSESS_MIN_SPAN_MS) ?? 0
               ) as number[])
             : null,
+        singleFingerTarget: single.targetFinger,
+        singleFingerReject: isSingle ? single.lastRejectReason : null,
+        neighborCoupledReps: isSingle ? single.neighborCoupledReps : 0,
+        uncountedReasons: isSingle
+          ? single.uncountedReasons()
+          : extension.uncountedReasons(),
+        singleFingerRom: isSingle ? single.fingerRomRange() : null,
       });
     }, UI_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [mode, focusFinger, baseline, assessment, activeExtConfig]);
+  }, [
+    mode,
+    focusFinger,
+    baseline,
+    assessment,
+    activeExtConfig,
+    activeSingleConfig.repsPerSet,
+    activeSingleConfig.targetSets,
+  ]);
 
   return { snapshot, feedback, fingerPeaks: extensionRef.current.fingerPeaks, reset };
 }

@@ -8,11 +8,12 @@ import json
 import time
 from typing import AsyncIterator
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile
 
+from app.api.auth import resolve_authorized_user
 from app.agent.triage import CARE, has_observation, has_pain_or_spasm_signal, limits
 from app.agent.coach_service import coach_service
 from app.agent.prescription_engine import prescription_engine
@@ -107,10 +108,12 @@ def get_agent_status() -> AgentStatusResponse:
 @router.post("/prescribe", response_model=RehabPrescription)
 async def generate_prescription(
     payload: AgentPrescribeRequest,
+    authorization: str | None = Header(default=None),
 ) -> RehabPrescription:
     """Generate a RAG-grounded, safety-guarded prescription for the active hand."""
+    effective_uid = resolve_authorized_user(authorization, payload.userId)
     baseline_rom, recent_scores, stored_assessment = _load_hand_context(
-        payload.userId, payload.handedness
+        effective_uid, payload.handedness
     )
     enriched_req = (
         payload
@@ -132,49 +135,90 @@ async def generate_prescription(
         baseline_rom=baseline_rom,
         recent_scores=recent_scores,
     )
-    db.save_prescription(
-        user_id=payload.userId,
+    saved_dict, _, _ = db.save_prescription(
+        user_id=effective_uid,
         handedness=payload.handedness,
         prescription_dict=prescription.model_dump(),
         confirmed=False,
     )
-    return prescription
+    return RehabPrescription.model_validate(saved_dict)
 
 
 @router.post("/confirm", response_model=AgentConfirmResponse)
-def confirm_prescription(payload: AgentConfirmRequest) -> AgentConfirmResponse:
-    """Persist a user-confirmed prescription for the selected hand."""
+def confirm_prescription(
+    payload: AgentConfirmRequest,
+    authorization: str | None = Header(default=None),
+) -> AgentConfirmResponse:
+    """Persist a user-confirmed prescription with monotonic versioning & idempotency."""
+    effective_uid = resolve_authorized_user(authorization, payload.userId)
     adopted_at = int(time.time() * 1000)
-    confirmed_rx = payload.prescription.model_copy(
+    candidate = payload.prescription.model_copy(
         update={
             "handedness": payload.handedness,
             "userConfirmed": True,
             "adoptedAt": adopted_at,
         }
     )
-    db.save_prescription(
-        user_id=payload.userId,
-        handedness=payload.handedness,
-        prescription_dict=confirmed_rx.model_dump(),
-        confirmed=True,
-        adopted_at=adopted_at,
-    )
+    try:
+        saved_dict, version, replayed = db.save_prescription(
+            user_id=effective_uid,
+            handedness=payload.handedness,
+            prescription_dict=candidate.model_dump(),
+            confirmed=True,
+            adopted_at=adopted_at,
+            client_event_id=payload.clientEventId,
+        )
+    except PermissionError:
+        raise HTTPException(403, "cross_account_forbidden")
+    except ValueError as exc:
+        if str(exc) == "prescription_revoked":
+            raise HTTPException(409, "prescription_revoked")
+        raise HTTPException(400, str(exc))
     return AgentConfirmResponse(
         confirmed=True,
-        prescriptionId=confirmed_rx.prescriptionId,
+        prescriptionId=str(saved_dict["prescriptionId"]),
         handedness=payload.handedness,
-        adoptedAt=adopted_at,
+        adoptedAt=int(saved_dict.get("adoptedAt") or adopted_at),
+        version=version,
+        status="adopted",
+        idempotentReplay=replayed,
     )
+
+
+@router.post("/prescription/{prescription_id}/revoke")
+def revoke_prescription(
+    prescription_id: str,
+    userId: str = Query(default="default_user"),
+    authorization: str | None = Header(default=None),
+) -> dict[str, object]:
+    """Revoke a previously issued or adopted prescription (owner-checked)."""
+    effective_uid = resolve_authorized_user(authorization, userId)
+    try:
+        updated = db.revoke_prescription(
+            user_id=effective_uid, prescription_id=prescription_id
+        )
+    except PermissionError:
+        raise HTTPException(403, "cross_account_forbidden")
+    if updated is None:
+        raise HTTPException(404, "prescription_not_found")
+    return {
+        "revoked": True,
+        "prescriptionId": updated["prescriptionId"],
+        "version": updated["version"],
+        "status": updated["status"],
+    }
 
 
 @router.get("/prescription/latest", response_model=RehabPrescription | None)
 def get_latest_prescription(
     userId: str = Query(default="default_user"),
     handedness: TrainingHandLiteral = Query(default="right"),
+    authorization: str | None = Header(default=None),
 ) -> RehabPrescription | None:
-    """Return the latest confirmed prescription for a user and hand."""
+    """Return the latest active confirmed prescription for a user and hand."""
+    effective_uid = resolve_authorized_user(authorization, userId)
     raw = db.get_latest_prescription(
-        user_id=userId, handedness=handedness, confirmed_only=True
+        user_id=effective_uid, handedness=handedness, confirmed_only=True
     )
     if raw is None:
         return None
@@ -182,10 +226,14 @@ def get_latest_prescription(
 
 
 @router.post("/chat", response_model=AgentChatResponse)
-async def chat_with_coach(payload: AgentChatRequest) -> AgentChatResponse:
+async def chat_with_coach(
+    payload: AgentChatRequest,
+    authorization: str | None = Header(default=None),
+) -> AgentChatResponse:
     """Conversational AI rehabilitation assistant with persistent thread & 3-layer context."""
+    effective_uid = resolve_authorized_user(authorization, payload.userId)
     baseline_rom, recent_scores, stored_assessment = _load_hand_context(
-        payload.userId, payload.handedness
+        effective_uid, payload.handedness
     )
     enriched_req = (
         payload
@@ -199,7 +247,7 @@ async def chat_with_coach(payload: AgentChatRequest) -> AgentChatResponse:
     )
     thread_id = db.append_chat_exchange(
         thread_id=payload.threadId,
-        user_id=payload.userId,
+        user_id=effective_uid,
         handedness=payload.handedness,
         user_message=payload.message,
         assistant_reply=response.reply,
@@ -214,10 +262,14 @@ async def chat_with_coach(payload: AgentChatRequest) -> AgentChatResponse:
 
 
 @router.post("/chat/stream")
-async def chat_with_coach_stream(payload: AgentChatRequest) -> StreamingResponse:
+async def chat_with_coach_stream(
+    payload: AgentChatRequest,
+    authorization: str | None = Header(default=None),
+) -> StreamingResponse:
     """Server-Sent Events streaming chat endpoint for low-latency text + sentence-sliced TTS."""
+    effective_uid = resolve_authorized_user(authorization, payload.userId)
     baseline_rom, recent_scores, stored_assessment = _load_hand_context(
-        payload.userId, payload.handedness
+        effective_uid, payload.handedness
     )
     enriched_req = (
         payload
@@ -239,7 +291,7 @@ async def chat_with_coach_stream(payload: AgentChatRequest) -> StreamingResponse
                 response: AgentChatResponse = item["response"]
                 thread_id = db.append_chat_exchange(
                     thread_id=payload.threadId,
-                    user_id=payload.userId,
+                    user_id=effective_uid,
                     handedness=payload.handedness,
                     user_message=payload.message,
                     assistant_reply=response.reply,
@@ -349,31 +401,42 @@ def list_chat_threads(
     userId: str = Query(default="default_user"),
     handedness: TrainingHandLiteral | None = Query(default=None),
     limit: int = Query(default=30, ge=1, le=100),
+    authorization: str | None = Header(default=None),
 ) -> list[ChatThreadSummary]:
     """List saved conversation threads newest-first."""
+    effective_uid = resolve_authorized_user(authorization, userId)
     rows = db.list_chat_threads(
-        user_id=userId, handedness=handedness, limit=limit
+        user_id=effective_uid, handedness=handedness, limit=limit
     )
     return [ChatThreadSummary.model_validate(row) for row in rows]
 
 
 @router.get("/threads/{thread_id}", response_model=ChatThreadDetail)
-def get_chat_thread(thread_id: str) -> ChatThreadDetail:
-    """Return one conversation thread and all its messages."""
+def get_chat_thread(
+    thread_id: str,
+    authorization: str | None = Header(default=None),
+) -> ChatThreadDetail:
+    """Return one conversation thread and all its messages (owner-checked)."""
     detail = db.get_chat_thread(thread_id)
     if detail is None:
         raise HTTPException(
             status_code=404, detail=f"Chat thread '{thread_id}' not found"
         )
+    resolve_authorized_user(authorization, str(detail.get("userId") or ""))
     return ChatThreadDetail.model_validate(detail)
 
 
 @router.delete("/threads/{thread_id}")
-def delete_chat_thread(thread_id: str) -> dict[str, object]:
-    """Delete a saved conversation thread."""
-    deleted = db.delete_chat_thread(thread_id)
-    if not deleted:
+def delete_chat_thread(
+    thread_id: str,
+    authorization: str | None = Header(default=None),
+) -> dict[str, object]:
+    """Delete a saved conversation thread (owner-checked)."""
+    detail = db.get_chat_thread(thread_id)
+    if detail is None:
         raise HTTPException(
             status_code=404, detail=f"Chat thread '{thread_id}' not found"
         )
+    resolve_authorized_user(authorization, str(detail.get("userId") or ""))
+    db.delete_chat_thread(thread_id)
     return {"deleted": True, "threadId": thread_id}

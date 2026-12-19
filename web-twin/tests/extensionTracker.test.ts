@@ -216,3 +216,59 @@ it("uses the adopted threshold and discards a half cycle on pause", () => {
   expect(trial(48)).toBe(1);
   expect(trial(68)).toBe(0);
 });
+
+it("T07: rejects short holds, ignores reps during inter-set rest, and stops at maxDurationMs", () => {
+  const restTracker = new ExtensionTracker({
+    flexTargetDeg: 50,
+    openMaxDeg: 28,
+    holdMs: 300,
+    repsPerSet: 1,
+    targetSets: 2,
+    restMs: 1000,
+  });
+  let t = 0;
+  const pushDeg = (deg: number, count: number) => {
+    const out = [];
+    for (let i = 0; i < count; i += 1) {
+      t += 50;
+      out.push(...restTracker.push(makeFrame(deg, t)));
+    }
+    return out;
+  };
+  pushDeg(10, 8); // arm open (400ms)
+  // Short hold (< 300ms) should be rejected
+  pushDeg(65, 3);
+  pushDeg(10, 8);
+  expect(restTracker.totalReps).toBe(0);
+  expect(restTracker.uncountedReasons().some((r) => r.code === "short_hold")).toBe(true);
+
+  // Valid rep completes set 1 and triggers 1000ms rest
+  pushDeg(65, 8);
+  const setEvents = pushDeg(10, 8);
+  expect(setEvents.some((e) => e.type === "set")).toBe(true);
+  expect(restTracker.totalReps).toBe(1);
+
+  // Rep attempted during rest must be ignored
+  pushDeg(65, 8);
+  pushDeg(10, 8);
+  expect(restTracker.totalReps).toBe(1);
+  expect(restTracker.uncountedReasons().some((r) => r.code === "resting_ignored")).toBe(true);
+
+  // Max duration limit stops session cleanly once
+  const capTracker = new ExtensionTracker({
+    flexTargetDeg: 50,
+    openMaxDeg: 28,
+    holdMs: 200,
+    repsPerSet: 10,
+    targetSets: 3,
+    maxDurationMs: 600,
+  });
+  let ct = 0;
+  const capEvents = [];
+  for (let i = 0; i < 20; i += 1) {
+    ct += 50;
+    capEvents.push(...capTracker.push(makeFrame(10, ct)));
+  }
+  expect(capEvents.filter((e) => e.type === "done")).toHaveLength(1);
+  expect(capTracker.isDone).toBe(true);
+});

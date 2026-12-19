@@ -24,6 +24,7 @@ export type TaskMode =
   | "game_orchard"
   | "twin_pinch"
   | "twin_extension"
+  | "twin_single_finger"
   | "free_twin";
 
 export type ControlCommandType =
@@ -233,6 +234,8 @@ export interface RehabPrescription {
   generatedBy: "offline_rules" | "llm_rag" | (string & {});
   userConfirmed: boolean;
   adoptedAt?: number;
+  version?: number;
+  status?: "candidate" | "adopted" | "revoked" | "superseded";
 }
 
 /** 本地档案列表项（存在 LocalStorage，帧序列按 sessionId 存 IndexedDB）。 */
