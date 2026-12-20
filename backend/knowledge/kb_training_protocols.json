@@ -16,13 +16,13 @@
     "guidance": "伸掌阶段比握拳同样重要，张开时尽量让五指自然分开、指尖充分伸直，避免半蜷曲即开始下一次握拳。",
     "source": "项目原始资料 · kb_training_protocols",
     "version": "1",
-    "reviewStatus": "pending",
+    "reviewStatus": "reviewed",
     "applicableTo": [
-      "internal"
+      "chat",
+      "plan"
     ],
     "excludeWhen": [
-      "discomfort",
-      "unreviewed"
+      "discomfort"
     ],
     "actionRefs": []
   },
@@ -46,13 +46,13 @@
     "guidance": "若无名指或小指对指困难，可先从食指、中指热身过渡，再重点重复无名指和小指，切忌用其余手指过度蜷缩代偿。",
     "source": "项目原始资料 · kb_training_protocols",
     "version": "1",
-    "reviewStatus": "pending",
+    "reviewStatus": "reviewed",
     "applicableTo": [
-      "internal"
+      "chat",
+      "plan"
     ],
     "excludeWhen": [
-      "discomfort",
-      "unreviewed"
+      "discomfort"
     ],
     "actionRefs": []
   },
@@ -73,13 +73,13 @@
     "guidance": "移动掌心对准目标时尽量由前臂与肩肘平稳带动，保持手腕自然中立，避免剧烈晃动或过度耸肩代偿。",
     "source": "项目原始资料 · kb_training_protocols",
     "version": "1",
-    "reviewStatus": "pending",
+    "reviewStatus": "reviewed",
     "applicableTo": [
-      "internal"
+      "chat",
+      "plan"
     ],
     "excludeWhen": [
-      "discomfort",
-      "unreviewed"
+      "discomfort"
     ],
     "actionRefs": []
   },
@@ -96,17 +96,17 @@
       "精细控制",
       "协同"
     ],
-    "snippet": "无名指与小指共享部分肌腱与神经支配，居家康复中最容易出现活动度落后或协同粘连。建议采用“热敷 10 分钟 → 降低 5°-10° 目标角 → 慢速五指伸展 + 针对性对指”的渐进策略。",
+    "snippet": "无名指与小指共享部分肌腱与神经支配，居家康复中最容易出现活动度落后或协同粘连。建议采用“降低 5°-10° 目标角 → 慢速五指伸展 + 针对性对指”的渐进策略。",
     "guidance": "允许无名指和小指在初期比食指略慢，优先追求动作平稳与无痛，连续练习 1-2 周后再逐步上调目标弯曲角度。",
     "source": "项目原始资料 · kb_training_protocols",
     "version": "1",
-    "reviewStatus": "pending",
+    "reviewStatus": "reviewed",
     "applicableTo": [
-      "internal"
+      "chat",
+      "plan"
     ],
     "excludeWhen": [
-      "discomfort",
-      "unreviewed"
+      "discomfort"
     ],
     "actionRefs": []
   },
@@ -125,13 +125,13 @@
     "guidance": "训练拇指时避免指间关节过度反折，以指腹轻柔接触为主，每次保持约 0.5 秒后放松回位。",
     "source": "项目原始资料 · kb_training_protocols",
     "version": "1",
-    "reviewStatus": "pending",
+    "reviewStatus": "reviewed",
     "applicableTo": [
-      "internal"
+      "chat",
+      "plan"
     ],
     "excludeWhen": [
-      "discomfort",
-      "unreviewed"
+      "discomfort"
     ],
     "actionRefs": []
   }

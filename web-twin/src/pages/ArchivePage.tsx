@@ -187,13 +187,88 @@ export function ArchivePage({
     [filteredRecords, range]
   );
 
-  // 单指伸展角度随训练的变化（正向反馈用）
+  // 统一解析「康复趋势」与「手指角度趋势」的同口径分组：
+  // 绝不把左右手或不同训练项目混连成一条线；当用户停在「全部 / 全部项目」时，
+  // 自动选取最近一次练满 >=2 条记录的同手别同项目分组，并清晰标出统计口径。
+  const comparableSlice = useMemo(() => {
+    const now = Date.now();
+    const cutoff = range === "4w" ? now - 28 * 86400000 : 0;
+    const pool = records.filter(
+      (r) =>
+        r.mode !== "game_orchard" &&
+        r.createdAt >= cutoff &&
+        !r.assessment.dataHonesty.sourcesUsed.includes("mock_glove") &&
+        (handFilter === "all" || r.handedness === handFilter) &&
+        (modeFilter === "all" || r.mode === modeFilter)
+    );
+    if (pool.length === 0) {
+      return {
+        records: [] as LocalSessionRecord[],
+        effectiveHand: handFilter === "all" ? null : handFilter,
+        effectiveMode: modeFilter === "all" || modeFilter === "games" ? null : modeFilter,
+        autoSelected: false,
+      };
+    }
+    const groupOf = (r: LocalSessionRecord) => {
+      if (r.mode === "twin_single_finger") {
+        return `${r.handedness}|${r.mode}|${singleFingerKey(r.assessment) ?? "legacy"}|${r.targetReps}`;
+      }
+      return `${r.handedness}|${r.mode}`;
+    };
+
+    const groups = new Map<string, LocalSessionRecord[]>();
+    for (const r of pool) {
+      const k = groupOf(r);
+      const list = groups.get(k);
+      if (list) list.push(r);
+      else groups.set(k, [r]);
+    }
+    const sortedGroups = Array.from(groups.values()).map((list) =>
+      [...list].sort((a, b) => b.createdAt - a.createdAt)
+    );
+    // 优先选 >=2 条记录里最近练过的同口径组；否则选最近 1 条所在组
+    const comparableGroups = sortedGroups.filter((g) => g.length >= 2);
+    const chosenPool = comparableGroups.length > 0 ? comparableGroups : sortedGroups;
+
+    let chosen = chosenPool[0];
+    if (modeFilter === "twin_single_finger") {
+      // 若用户切到了单指屈伸，优先匹配当前选中的手指タブ
+      const matchFinger = chosenPool.find(
+        (g) => g[0].assessment.singleFinger?.targetFinger === romFinger
+      );
+      if (matchFinger) chosen = matchFinger;
+    } else {
+      chosenPool.sort((a, b) => b[0].createdAt - a[0].createdAt);
+      chosen = chosenPool[0];
+    }
+
+    const sample = chosen[0];
+    const autoSelected =
+      handFilter === "all" ||
+      modeFilter === "all" ||
+      (modeFilter === "twin_single_finger" && groups.size > 1);
+    return {
+      records: chosen,
+      effectiveHand: sample.handedness,
+      effectiveMode: sample.mode,
+      autoSelected,
+    };
+  }, [records, handFilter, modeFilter, range, romFinger]);
+
+  // 单指伸展角度随训练的变化（与康复趋势同口径，不混手/不混项目）
   const romSeries = useMemo(() => {
-    if (handFilter === "all" || modeFilter === "all") return [];
-    const key = filteredRecords.length ? singleFingerKey(filteredRecords[0].assessment) : null;
-    const asc = [...filteredRecords]
-      .filter(r => modeFilter !== "twin_single_finger" || (key && singleFingerKey(r.assessment) === key &&
-        r.assessment.singleFinger?.targetFinger === romFinger && r.assessment.singleFinger.range))
+    const scope = comparableSlice.records;
+    if (scope.length === 0 || !comparableSlice.effectiveMode) return [];
+    const key = singleFingerKey(scope[0].assessment);
+    const asc = [...scope]
+      .filter(
+        (r) =>
+          comparableSlice.effectiveMode !== "twin_single_finger" ||
+          (key &&
+            singleFingerKey(r.assessment) === key &&
+            r.assessment.singleFinger?.targetFinger === romFinger &&
+            r.assessment.singleFinger.range)
+      )
       .filter((r) => Array.isArray(r.assessment.fingerRom))
       .sort((a, b) => a.createdAt - b.createdAt);
     return asc
@@ -202,7 +277,7 @@ export function ArchivePage({
         v: (r.assessment.fingerRom as number[])[romFinger],
       }))
       .filter((p) => typeof p.v === "number" && Number.isFinite(p.v));
-  }, [filteredRecords, romFinger, modeFilter, handFilter]);
+  }, [comparableSlice, romFinger]);
 
   const romDelta =
     romSeries.length >= 2
@@ -278,19 +353,21 @@ export function ArchivePage({
   }, [filteredRecords]);
 
   const trendData = useMemo(() => {
-    const now = Date.now();
-    const cutoff = range === "4w" ? now - 28 * 86400000 : 0;
-    const inRange = filteredRecords.filter(
-      (r) =>
-        r.createdAt >= cutoff &&
-        !r.assessment.dataHonesty.sourcesUsed.includes("mock_glove")
-    );
+    const inScope = comparableSlice.records;
+    const rangeLabel = range === "4w" ? "近4周" : "全部";
     const modeLabel =
-      MODE_FILTER_OPTIONS.find((m) => m.key === modeFilter)?.label ?? "全部项目";
-    const handLabel = handFilter === "all" ? "左右手混合" : handLabelZh(handFilter);
-    const scopeLabel = `${handLabel} · ${modeLabel} · ${range === "4w" ? "近4周" : "全部"}`;
+      MODE_FILTER_OPTIONS.find((m) => m.key === (comparableSlice.effectiveMode ?? modeFilter))
+        ?.label ??
+      (comparableSlice.effectiveMode === "baseline_rom" ? "基线评估" : "全部项目");
+    const handLabel = comparableSlice.effectiveHand
+      ? handLabelZh(comparableSlice.effectiveHand)
+      : handFilter === "all"
+        ? "全部手别"
+        : handLabelZh(handFilter);
+    const scopeSuffix = comparableSlice.autoSelected ? "（按最近同口径展示）" : "";
+    const scopeLabel = `${handLabel} · ${modeLabel} · ${rangeLabel}${scopeSuffix}`;
 
-    if (inRange.length === 0) {
+    if (inScope.length === 0) {
       return {
         comparability: "empty" as const,
         metricLabel: "完成次数",
@@ -301,24 +378,23 @@ export function ArchivePage({
         points: [],
       };
     }
-    if (modeFilter === "twin_single_finger" && (!singleFingerKey(inRange[0].assessment) ||
-        new Set(inRange.map(r => singleFingerKey(r.assessment) + "/" + r.targetReps)).size !== 1)) {
-      return {comparability: "incomparable" as const, metricLabel: "完成次数", unit: "次",
-        sourceLabel: visionSources, scopeLabel, points: [],
-        reasonText: "目标指、任务条件不同或旧记录缺少信息，暂不比较。"};
-    }
-    if (handFilter === "all" || modeFilter === "all") {
+
+    if (
+      comparableSlice.effectiveMode === "twin_single_finger" &&
+      !singleFingerKey(inScope[0].assessment)
+    ) {
       return {
         comparability: "incomparable" as const,
         metricLabel: "完成次数",
         unit: "次",
         sourceLabel: visionSources,
         scopeLabel,
-        reasonText: "请筛选同一手别与同一训练项目，再查看可比趋势。",
+        reasonText: "这条单指旧记录缺少目标指信息，暂不连线比较。",
         points: [],
       };
     }
-    if (inRange.length < 2) {
+
+    if (inScope.length < 2) {
       return {
         comparability: "insufficient" as const,
         metricLabel: "完成次数",
@@ -329,12 +405,23 @@ export function ArchivePage({
         points: [],
       };
     }
-    const asc = [...inRange].sort((a, b) => a.createdAt - b.createdAt).slice(-12);
+
+    const srcSet = new Set<string>();
+    for (const r of inScope) {
+      for (const src of r.assessment.dataHonesty.sourcesUsed) {
+        if (src !== "mock_glove") srcSet.add(src);
+      }
+    }
+    const srcLabels: string[] = [];
+    if (srcSet.has("vision_rear")) srcLabels.push("后置摄像头");
+    if (srcSet.has("vision_front")) srcLabels.push("前置摄像头");
+
+    const asc = [...inScope].sort((a, b) => a.createdAt - b.createdAt).slice(-12);
     return {
       comparability: "comparable" as const,
       metricLabel: "完成次数",
       unit: "次",
-      sourceLabel: visionSources,
+      sourceLabel: srcLabels.join(" / ") || visionSources,
       scopeLabel,
       reasonText: "仅汇总同手别、同项目的真实视觉记录完成量。",
       points: asc.map((r) => ({
@@ -343,7 +430,18 @@ export function ArchivePage({
         value: r.completedReps,
       })),
     };
-  }, [filteredRecords, handFilter, modeFilter, range, visionSources]);
+  }, [comparableSlice, handFilter, modeFilter, range, visionSources]);
+
+  const comparableDeltaPct = useMemo(() => {
+    if (trendData.comparability !== "comparable" || comparableSlice.records.length < 2) {
+      return null;
+    }
+    const asc = [...comparableSlice.records].sort((a, b) => a.createdAt - b.createdAt);
+    const first = asc[0].assessment.overall;
+    const last = asc[asc.length - 1].assessment.overall;
+    if (!Number.isFinite(first) || first <= 0 || !Number.isFinite(last)) return null;
+    return Math.round(((last - first) / first) * 100);
+  }, [comparableSlice.records, trendData.comparability]);
 
   return (
     <div className="p6">
@@ -444,16 +542,16 @@ export function ArchivePage({
         <div className="p6-card-head">
           <div className="p6-head-left">
             <h2>康复趋势</h2>
-            {summary.improvementPct !== null && (
+            {comparableDeltaPct !== null && (
               <span
                 className={`p6-improve ${
-                  summary.improvementPct >= 0 ? "is-up" : "is-down"
+                  comparableDeltaPct >= 0 ? "is-up" : "is-down"
                 }`}
               >
                 <TrendingUp size={12} />
-                {summary.improvementPct >= 0
-                  ? `+${summary.improvementPct}%`
-                  : `${summary.improvementPct}%`}
+                {comparableDeltaPct >= 0
+                  ? `+${comparableDeltaPct}%`
+                  : `${comparableDeltaPct}%`}
               </span>
             )}
           </div>
@@ -487,6 +585,13 @@ export function ArchivePage({
         <div className="p6-card-head">
           <div className="p6-head-left">
             <h2>手指角度趋势</h2>
+            {comparableSlice.autoSelected && comparableSlice.effectiveHand && comparableSlice.effectiveMode && (
+              <span className="p6-map-pill">
+                {handLabelZh(comparableSlice.effectiveHand)} ·{" "}
+                {MODE_FILTER_OPTIONS.find((m) => m.key === comparableSlice.effectiveMode)?.label ??
+                  (comparableSlice.effectiveMode === "baseline_rom" ? "基线评估" : "训练")}
+              </span>
+            )}
             {romDelta !== null && (
               <span className={`p6-improve ${romDelta >= 0 ? "is-up" : "is-down"}`}>
                 <TrendingUp size={12} />

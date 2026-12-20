@@ -412,3 +412,426 @@
   color: var(--ui-ink-2);
   line-height: 1.5;
 }
+
+/* ================================================================
+   Assistant v4 —— 蚂蚁阿福风清爽对话式医疗健康助手
+   ================================================================ */
+
+.p5a {
+  background: linear-gradient(180deg, #e7efff 0%, #f1f5fc 38%, #f7f9fd 100%);
+  position: relative;
+}
+
+/* 极简顶栏 */
+.p5a-header {
+  background: transparent;
+  padding: 12px 16px 8px;
+}
+.p5a-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.p5a-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.p5a-title-row h1 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  color: #10203a;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.p5a-hand-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(190, 208, 240, 0.7);
+  backdrop-filter: blur(8px);
+}
+.p5a-hand-switch button {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #556782;
+}
+.p5a-hand-switch button.is-active {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+}
+
+/* 右侧白色胶囊工具组 */
+.p5a-toolbar-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(203, 217, 242, 0.85);
+  box-shadow: 0 4px 12px rgba(31, 61, 118, 0.06);
+  flex-shrink: 0;
+}
+.p5a-toolbar-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 32px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #243858;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.p5a-toolbar-btn:active {
+  background: #edf3ff;
+}
+.p5a-toolbar-btn.is-on {
+  color: #2563eb;
+}
+.p5a-toolbar-btn:disabled {
+  opacity: 0.45;
+}
+.p5a-toolbar-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+  border: 1px solid #ffffff;
+}
+
+/* 滚动对话流 */
+.p5a-stream {
+  padding: 6px 14px 12px;
+  gap: 12px;
+}
+
+/* 欢迎百科卡片（仅空会话出现） */
+.p5a-hero-card {
+  padding: 12px 12px 13px;
+  border-radius: 22px;
+  background: linear-gradient(135deg, #c9d9ff 0%, #dcd4ff 55%, #d6ebff 100%);
+  box-shadow: 0 10px 24px rgba(59, 91, 179, 0.1);
+}
+.p5a-hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 8px 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #2a4374;
+}
+.p5a-hero-inner {
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.94);
+}
+.p5a-hero-inner h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #10203a;
+}
+.p5a-hero-inner p {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #536580;
+}
+.p5a-hero-prompts {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.p5a-hero-prompts button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #e2eaf7;
+  border-radius: 12px;
+  background: #f6f9ff;
+  color: #1f365c;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.p5a-hero-prompts button:active {
+  background: #e9f1ff;
+  border-color: #c7d9fb;
+}
+.p5a-hero-prompts button svg {
+  color: #6b84ad;
+  flex-shrink: 0;
+}
+
+/* 对话气泡（纯净阅读感） */
+.p5a-msg {
+  gap: 6px;
+}
+.p5a-msg.is-user {
+  align-self: flex-end;
+  max-width: 82%;
+}
+.p5a-bubble {
+  font-size: 15.5px;
+  line-height: 1.62;
+  padding: 12px 15px;
+  border-radius: 18px;
+}
+.p5a-msg.is-bot .p5a-bubble {
+  max-width: 94%;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(215, 226, 245, 0.85);
+  color: #16263f;
+  border-top-left-radius: 6px;
+  box-shadow: 0 4px 14px rgba(24, 52, 102, 0.05);
+}
+.p5a-msg.is-bot .p5a-bubble.is-safety {
+  background: #fff8f6;
+  border-color: #f8c8be;
+}
+.p5a-msg.is-user .p5a-bubble {
+  max-width: 100%;
+  width: fit-content;
+  align-self: flex-end;
+  padding: 11px 16px;
+  background: linear-gradient(135deg, #2d74ff 0%, #2563eb 100%);
+  color: #ffffff;
+  border: none;
+  border-top-right-radius: 6px;
+  font-weight: 500;
+  word-break: break-word;
+  box-shadow: 0 5px 14px rgba(37, 99, 235, 0.22);
+}
+.p5a-bubble.is-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  color: #4f6484;
+  font-size: 14.5px;
+}
+.p5a-bubble-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.p5a-speak-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border: none;
+  border-radius: 999px;
+  background: #f1f5fc;
+  color: #54698a;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.p5a-speak-chip.is-speaking {
+  background: #e3eeff;
+  color: #2563eb;
+}
+
+/* 可折叠参考资料卡（蚂蚁阿福风） */
+.p5a-ref-box {
+  max-width: 94%;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(212, 224, 243, 0.9);
+  overflow: hidden;
+}
+.p5a-ref-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  background: transparent;
+  color: #3f587d;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.p5a-ref-list {
+  margin: 0;
+  padding: 0 14px 11px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: #334a6b;
+  border-top: 1px solid #edf2fa;
+  padding-top: 9px;
+}
+.p5a-ref-list li strong {
+  display: block;
+  font-size: 13px;
+  color: #1a3154;
+  margin-bottom: 2px;
+}
+.p5a-ref-list li p {
+  margin: 0;
+  line-height: 1.48;
+  color: #4a607f;
+}
+.p5a-ref-list li small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: #7c90ad;
+}
+
+/* 横向快捷芯片栏（悬浮于输入栏上方） */
+.p5a-chip-strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.p5a-chip-strip::-webkit-scrollbar {
+  display: none;
+}
+.p5a-chip-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 7px 12px;
+  border: 1px solid rgba(212, 224, 244, 0.9);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.95);
+  color: #1c3150;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(24, 52, 102, 0.05);
+  cursor: pointer;
+}
+.p5a-chip-btn:active {
+  transform: scale(0.97);
+}
+.p5a-chip-btn:disabled {
+  opacity: 0.45;
+}
+.p5a-chip-btn svg.is-blue { color: #2563eb; }
+.p5a-chip-btn svg.is-emerald { color: #059669; }
+.p5a-chip-btn svg.is-violet { color: #7c3aed; }
+.p5a-chip-btn svg.is-rose { color: #e11d48; }
+.p5a-chip-btn svg.is-amber { color: #d97706; }
+.p5a-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #059669;
+}
+
+/* 悬浮圆角胶囊输入栏 */
+.p5a-composer.is-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 10px;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(208, 222, 244, 0.95);
+  box-shadow: 0 8px 22px rgba(25, 55, 110, 0.09);
+}
+.p5a-composer.is-pill input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 4px;
+  border: none;
+  background: transparent;
+  color: #10203a;
+  font-size: 15.5px;
+  outline: none;
+}
+.p5a-composer.is-pill input::placeholder {
+  color: #8b9bb4;
+}
+.p5a-composer-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border: 1px solid #e2eaf6;
+  border-radius: 50%;
+  background: #f5f8ff;
+  color: #1f365c;
+  cursor: pointer;
+}
+.p5a-composer-circle:active {
+  background: #e6efff;
+}
+.p5a-send.is-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2d74ff, #2563eb);
+  color: #ffffff;
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.25);
+  cursor: pointer;
+}
+.p5a-composer.is-voice-first {
+  margin: 0 12px 10px;
+  padding: 8px 10px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(208, 222, 244, 0.95);
+  box-shadow: 0 8px 22px rgba(25, 55, 110, 0.09);
+}
+.p5a-composer.is-voice-first .p5a-voice-main {
+  border-radius: 999px;
+}
+.p5a-composer.is-voice-first .p5a-mode-toggle {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+}
+
+/* 弹层内的手部模型容器去掉多余外阴影 */
+.bottom-sheet .p5a-hand-stage {
+  box-shadow: none;
+  border-color: #e6eef9;
+  padding: 10px 12px;
+}

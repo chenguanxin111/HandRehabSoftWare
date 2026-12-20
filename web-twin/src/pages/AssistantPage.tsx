@@ -7,7 +7,7 @@ import { navigate } from "../app/routes";
 import { isAndroidHostAvailable } from "../adapters/androidBridge";
 import { loadAllFingerCalibrations } from "../training/baselineStore";
 import "../styles/coach-cards.css";
-import { hasDiscomfort, careQuestion } from "../training/triage";
+import { careQuestion } from "../training/triage";
 /**
  * P05a AI 康复管家（手指康复主题 + 适老化交互 + 左侧滑会话侧边栏 + 三层上下文记忆）：
  * 1. 顶栏小机器人图标作为「会话侧边栏」统一入口（零多余按钮）：支持开启新对话、切换/删除历史会话、直达云端设置；
@@ -23,11 +23,16 @@ import {
   Bot,
   Calendar,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Cloud,
   CloudOff,
   Flame,
+  Gamepad2,
+  Hand,
   HeartHandshake,
+  History,
   Keyboard,
   Loader2,
   LogOut,
@@ -38,6 +43,7 @@ import {
   Send,
   ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   Volume2,
@@ -104,6 +110,12 @@ import {
 } from "../storage/localArchive";
 import { handLabelZh, loadBaseline } from "../training/baselineStore";
 import type { RehabPrescription, TrainingHand } from "../types/protocol";
+
+const STARTER_PROMPTS = [
+  "早上起来手有点僵，练前该怎么放松？",
+  "用大白话帮我看看最近的训练记录",
+  "今天只有 5 分钟，帮我安排轻松练习",
+] as const;
 
 const VOICE_QUICK_PHRASES = [
   "今天只有三分钟，帮我安排训练方案",
@@ -174,7 +186,7 @@ export function AssistantPage({
   const baseline = useMemo(() => loadBaseline(hand), [hand]);
 
   const [, refreshPreferences] = useState(0);
-  const [expandedCiteKey, setExpandedCiteKey] = useState<string | null>(null);
+  const [expandedCiteMsgId, setExpandedCiteMsgId] = useState<string | null>(null);
   const memory = readMemory(hand);
   const availableMinutes = memory.enabled ? memory.minutes ?? null : null;
   const login = useMemo(() => captureLogin(), []);
@@ -237,7 +249,7 @@ export function AssistantPage({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
 
-  const [composerMode, setComposerMode] = useState<"voice" | "text">("voice");
+  const [composerMode, setComposerMode] = useState<"voice" | "text">("text");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [streamingText, setStreamingText] = useState("");
@@ -263,7 +275,8 @@ export function AssistantPage({
   const pressTimerRef = useRef<number | null>(null);
   const listening = voicePhase === "opening" || voicePhase === "recording";
 
-  // 弹窗：难度快捷调节 & 云端连接设置
+  // 弹窗：手部状态概览 & 难度快捷调节 & 云端连接设置
+  const [handSheetOpen, setHandSheetOpen] = useState(false);
   const [difficultySheetOpen, setDifficultySheetOpen] = useState(false);
   const [feelSheetOpen, setFeelSheetOpen] = useState(false);
   const [fingerSheet, setFingerSheet] = useState<FingerTileItem | null>(null);
@@ -355,6 +368,20 @@ export function AssistantPage({
 
   useEffect(() => {
     void probeBackend();
+    const onOnline = () => {
+      void probeBackend();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void probeBackend();
+      }
+    };
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [probeBackend]);
 
   useEffect(() => {
@@ -548,10 +575,10 @@ export function AssistantPage({
     const replyId = `cloud_${Date.now()}`;
     let usedStreamSpeaker = false;
 
-    if (local.card?.view === "table_tennis" || /乒乓|打球|回球/.test(query) || local.safetyTriggered || careQuestion(query) || (memory.dirty && !isOfflineOnlySession()) || (planBlocked && local.card?.kind !== "review")) {
+    if (isOfflineOnlySession() || (memory.dirty && !isOfflineOnlySession()) || (planBlocked && local.card?.kind !== "review")) {
       replyMsg = local;
     }
-    if (!replyMsg && !isOfflineOnlySession() && health.reachable && !hasDiscomfort(query)) {
+    if (!replyMsg && !isOfflineOnlySession()) {
       let fullStreamed = "";
       let revealStarted = !shouldAutoSpeak;
       let revealedLen = 0;
@@ -689,6 +716,16 @@ export function AssistantPage({
       }
 
       if (cloud) {
+        setHealth((prev) =>
+          prev.reachable && (cloud!.generatedBy !== "llm_rag" || prev.llmConfigured)
+            ? prev
+            : {
+                ...prev,
+                reachable: true,
+                llmConfigured: prev.llmConfigured || cloud!.generatedBy === "llm_rag",
+                llmModel: cloud!.model ?? prev.llmModel,
+              }
+        );
         let guideCard: CareGuideCard | undefined;
         if (cloud.guideCard) {
           guideCard = {
@@ -747,6 +784,7 @@ export function AssistantPage({
 
   // 点击手部模型上的某一根手指 → 打开"专属小训练"弹层
   const handleSelectFinger = (finger: FingerTileItem) => {
+    setHandSheetOpen(false);
     setFingerSheet(finger);
   };
 
@@ -968,53 +1006,67 @@ export function AssistantPage({
 
   const cloudOnline = !isOfflineOnlySession() && health.reachable && health.llmConfigured;
   const userTurnCount = messages.filter((m) => m.role === "user").length;
+  const hasSavedMemory = memory.enabled && Boolean(memoryLabel(memory));
 
   return (
     <div className="p5a">
-      {/* 顶栏：小机器人图标作为侧边栏入口 + 标题/云端状态 + 左右手切换 */}
+      {/* 极简顶栏（参考蚂蚁阿福）：标题 + 左右手切换 | 右侧白色胶囊工具组 */}
       <header className="p5a-header">
         <div className="p5a-header-top">
           <div className="p5a-title-row">
+            <h1>AI 康复管家</h1>
+            <div className="p5a-hand-switch" role="tablist" aria-label="切换左手右手">
+              <button
+                type="button"
+                disabled={busy}
+                role="tab"
+                aria-selected={hand === "left"}
+                className={hand === "left" ? "is-active" : ""}
+                onClick={() => onSelectHand("left")}
+              >
+                左手
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                role="tab"
+                aria-selected={hand === "right"}
+                className={hand === "right" ? "is-active" : ""}
+                onClick={() => onSelectHand("right")}
+              >
+                右手
+              </button>
+            </div>
+          </div>
+
+          <div className="p5a-toolbar-pill" role="toolbar" aria-label="对话工具">
             <button
               type="button"
-              className="p5a-avatar p5a-avatar-btn"
-              disabled={busy} aria-label="打开会话记录与新对话侧边栏"
+              className="p5a-toolbar-btn"
+              disabled={busy}
+              aria-label="开启新对话"
+              onClick={handleStartNewThread}
+            >
+              <Plus size={18} />
+            </button>
+            <button
+              type="button"
+              className="p5a-toolbar-btn"
+              disabled={busy}
+              aria-label="打开会话记录与云端设置"
               onClick={() => {
                 setConfirmDeleteId(null);
                 setConfirmClearAll(false);
                 setDrawerOpen(true);
               }}
             >
-              <Bot size={22} />
-              <span className="p5a-avatar-menu-dot" aria-hidden="true">
-                <i />
-                <i />
-              </span>
+              <History size={17} />
+              {!cloudOnline && <i className="p5a-toolbar-dot" aria-hidden="true" />}
             </button>
-            <div className="p5a-title-meta">
-              <h1>AI 康复管家</h1>
-              <button
-                type="button"
-                className={`p5a-mode-pill ${cloudOnline ? "is-online" : health.reachable ? "is-half" : ""}`}
-                onClick={() => setCloudSheetOpen(true)}
-              >
-                {health.reachable ? <Cloud size={12} /> : <CloudOff size={12} />}
-                <span>
-                  {isOfflineOnlySession() ? "离线账号 · 本机助手" : cloudOnline
-                    ? `云端智能体 · ${health.llmModel}`
-                    : health.reachable
-                      ? "后端已连 · 规则模式"
-                      : "离线模式 · 点此连云端"}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <div className="p5a-header-right">
             {ttsSupported && (
               <button
                 type="button"
-                className={`p5a-autospeak-btn ${autoSpeakEnabled ? "is-on" : ""}`}
+                className={`p5a-toolbar-btn ${autoSpeakEnabled ? "is-on" : ""}`}
                 aria-label={autoSpeakEnabled ? "关闭自动播报" : "开启自动播报"}
                 onClick={() => {
                   const next = !autoSpeakEnabled;
@@ -1030,86 +1082,37 @@ export function AssistantPage({
                 {autoSpeakEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
               </button>
             )}
-
-            <div className="p5a-hand-switch" role="tablist" aria-label="切换左手右手">
-            <button
-              type="button"
-              disabled={busy} role="tab"
-              aria-selected={hand === "left"}
-              className={hand === "left" ? "is-active" : ""}
-              onClick={() => onSelectHand("left")}
-            >
-              左手
-            </button>
-            <button
-              type="button"
-              disabled={busy} role="tab"
-              aria-selected={hand === "right"}
-              className={hand === "right" ? "is-active" : ""}
-              onClick={() => onSelectHand("right")}
-            >
-              右手
-            </button>
-            </div>
           </div>
         </div>
       </header>
 
-      {/* 主滚动区：上部居中大尺寸手部模型 + 下方靠左三栏大字快捷提问 + 康复对话与行动卡片 */}
+      {/* 主滚动区：空会话展示一张清爽欢迎卡，开始对话后只保留自然气泡流 */}
       <div className="p5a-stream">
-        <InteractiveHandModel
-          hand={hand}
-          fingers={fingerTiles}
-          disabled={busy}
-          onSelectFinger={handleSelectFinger}
-          onGoAssess={planBlocked ? undefined : onStartAssessment}
-        />
-
-        <section className="p5a-quick-col" aria-label="快捷提问入口">
-          <button
-            type="button"
-            className="p5a-quick-card is-rose"
-            disabled={busy}
-            onClick={() => setFeelSheetOpen(true)}
-          >
-            <span className="p5a-quick-icon" aria-hidden="true">
-              <HeartHandshake size={20} />
-            </span>
-            <strong>感觉累 / 酸痛</strong>
-          </button>
-
-          <button
-            type="button"
-            className="p5a-quick-card is-blue"
-            disabled={busy}
-            onClick={() => setDifficultySheetOpen(true)}
-          >
-            <span className="p5a-quick-icon" aria-hidden="true">
-              <SlidersHorizontal size={20} />
-            </span>
-            <strong>方案与记忆</strong>
-          </button>
-
-          <button
-            type="button"
-            className="p5a-quick-card is-emerald"
-            disabled={busy}
-            onClick={handleExplainReport}
-          >
-            <span className="p5a-quick-icon" aria-hidden="true">
-              <BarChart3 size={20} />
-            </span>
-            <strong>大白话看报告</strong>
-          </button>
-        </section>
-
-        <div className="coach-prompts">
-          <button type="button" disabled={busy} onClick={()=>void appendAndQuery("今天练什么？")}>今天练什么</button>
-          <button type="button" disabled={busy || planBlocked} onClick={()=>navigate("/games?hand="+hand)}>趣味游戏</button>
-          <button type="button" disabled={busy} onClick={()=>void appendAndQuery("手总是出框怎么办？")}>取景帮助</button>
-        </div>
-        {memory.enabled && memoryLabel(memory) && <button type="button" className="coach-link"
-          disabled={busy} onClick={()=>setDifficultySheetOpen(true)}>已记住 · {memoryLabel(memory)} · 管理</button>}
+        {userTurnCount === 0 && (
+          <section className="p5a-hero-card" aria-label="手部康复小助手">
+            <div className="p5a-hero-kicker">
+              <Sparkles size={14} />
+              <span>手部康复百科 · {handLabelZh(hand)}</span>
+            </div>
+            <div className="p5a-hero-inner">
+              <h2>手部康复小助手</h2>
+              <p>随时聊聊动作要领、日常放松，或让我陪你看看最近的练习情况。</p>
+              <div className="p5a-hero-prompts">
+                {STARTER_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void appendAndQuery(prompt)}
+                  >
+                    <span>{prompt}</span>
+                    <ChevronRight size={15} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* 对话与可操作卡片流 */}
         {messages.map((msg) => {
@@ -1118,6 +1121,10 @@ export function AssistantPage({
           const actionable = !!msg.card && ["task", "calibration"].includes(msg.card.kind);
           const active = actionable && !isAdopted && canActivate(msg, hand, planBlocked);
           const card = msg.card;
+          const showCardHeader =
+            !!card && ["safety", "task", "calibration", "review"].includes(card.kind);
+          const citeOpen = expandedCiteMsgId === msg.id;
+          const showFootSpeak = ttsSupported && msg.role === "assistant";
           return (
             <div
               key={msg.id}
@@ -1127,39 +1134,37 @@ export function AssistantPage({
                 <div
                   className={`p5a-bubble ${msg.safetyTriggered ? "is-safety" : ""}`}
                 >
-                  <div className="p5a-bubble-bar">
-                    <span className="p5a-source-tag">
-                      {msg.safetyTriggered && <ShieldAlert size={13} />}
-                      {msg.sourceLabel ?? "AI 康复管家"}
-                    </span>
-                    {ttsSupported && (
-                      <button
-                        type="button"
-                        className={`p5a-speak-btn ${isSpeaking ? "is-speaking" : ""}`}
-                        onClick={() => handleToggleSpeak(msg)}
-                        aria-label={isSpeaking ? "停止朗读" : "朗读这条建议"}
-                      >
-                        {isSpeaking ? <VolumeX size={15} /> : <Volume2 size={15} />}
-                        {isSpeaking ? "停止" : "朗读"}
-                      </button>
-                    )}
-                  </div>
-
                   {msg.safetyTriggered && (
                     <div className="p5a-safety-banner">
                       <ShieldAlert size={16} />
-                      <span>安全护栏已生效：疼痛、麻木或抽筋请立刻停止休息</span>
+                      <span>疼痛、麻木或抽筋时请立刻停止并休息</span>
                     </div>
                   )}
 
-                  {card && <div className={"coach-title is-" + card.kind}>
-                    <span>{{safety:"安全", calibration:"校准", task:"练习", knowledge:"知识", review:"复盘"}[card.kind]}</span>
-                    <strong>{card.title}</strong>
-                  </div>}
-                  {card?.basis && <small className="coach-basis">{card.basis}</small>}
+                  {showCardHeader && card && (
+                    <div className={`coach-title is-${card.kind}`}>
+                      <span>{{safety:"安全", calibration:"校准", task:"练习", knowledge:"知识", review:"复盘"}[card.kind]}</span>
+                      <strong>{card.title}</strong>
+                    </div>
+                  )}
+                  {showCardHeader && card?.basis && <small className="coach-basis">{card.basis}</small>}
                   <FormattedSpeechText text={msg.text} />
                   {msg.card?.kind === "review" && !!msg.card.evidence.length &&
-                    <small>依据为最近一次同侧训练记录</small>}
+                    <small className="coach-basis">依据为最近一次同侧训练记录</small>}
+
+                  {showFootSpeak && (
+                    <div className="p5a-bubble-foot">
+                      <button
+                        type="button"
+                        className={`p5a-speak-chip ${isSpeaking ? "is-speaking" : ""}`}
+                        onClick={() => handleToggleSpeak(msg)}
+                        aria-label={isSpeaking ? "停止朗读" : "朗读这条建议"}
+                      >
+                        {isSpeaking ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                        <span>{isSpeaking ? "停止" : "朗读"}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="p5a-bubble">{msg.text}</div>
@@ -1232,7 +1237,6 @@ export function AssistantPage({
                       <li key={i}>{step}</li>
                     ))}
                   </ol>
-
                 </div>
               )}
 
@@ -1254,42 +1258,29 @@ export function AssistantPage({
                 </div>}
 
               {msg.citations && msg.citations.length > 0 && (
-                <div className="p5a-cites">
-                  {msg.citations.map((c) => {
-                    const key = `${msg.id}:${c.docId}`;
-                    const open = expandedCiteKey === key;
-                    return (
-                      <div key={c.docId} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                        <button
-                          type="button"
-                          className="p5a-cite-pill"
-                          aria-expanded={open}
-                          style={{ cursor: "pointer", textAlign: "left" }}
-                          onClick={() =>
-                            setExpandedCiteKey((prev) => (prev === key ? null : key))
-                          }
-                        >
-                          依据 · {c.title}
-                        </button>
-                        {open && (
-                          <div
-                            style={{
-                              fontSize: 12.5,
-                              lineHeight: 1.45,
-                              padding: "7px 10px",
-                              borderRadius: 10,
-                              background: "#f1f5f9",
-                              color: "#334155",
-                              border: "1px solid #cbd5e1",
-                            }}
-                          >
-                            {c.snippet}
-                            {c.source && <small className="coach-basis">{c.source} · {c.version}</small>}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                <div className="p5a-ref-box">
+                  <button
+                    type="button"
+                    className="p5a-ref-toggle"
+                    aria-expanded={citeOpen}
+                    onClick={() =>
+                      setExpandedCiteMsgId((prev) => (prev === msg.id ? null : msg.id))
+                    }
+                  >
+                    <span>参考 {msg.citations.length} 篇康复资料</span>
+                    {citeOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                  </button>
+                  {citeOpen && (
+                    <ol className="p5a-ref-list">
+                      {msg.citations.map((c) => (
+                        <li key={c.docId}>
+                          <strong>{c.title}</strong>
+                          <p>{c.snippet}</p>
+                          {c.source && <small>{c.source}</small>}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
                 </div>
               )}
             </div>
@@ -1299,16 +1290,12 @@ export function AssistantPage({
         {busy && streamingText ? (
           <div className="p5a-msg is-bot">
             <div className="p5a-bubble">
-              <div className="p5a-bubble-bar">
-                <span className="p5a-source-tag">
-                  {cloudOnline
-                    ? `云端智能体 · ${health.llmModel}`
-                    : "AI 康复管家"}
-                </span>
-                {speakingId ? (
+              <FormattedSpeechText text={`${streamingText} ▍`} />
+              {speakingId && (
+                <div className="p5a-bubble-foot">
                   <button
                     type="button"
-                    className="p5a-speak-btn is-speaking"
+                    className="p5a-speak-chip is-speaking"
                     onClick={() => {
                       streamSpeakerRef.current?.cancel();
                       stopSpeaking();
@@ -1316,32 +1303,19 @@ export function AssistantPage({
                       revealCleanupRef.current?.();
                     }}
                   >
-                    <VolumeX size={15} />
-                    停止
+                    <VolumeX size={13} />
+                    <span>停止</span>
                   </button>
-                ) : (
-                  <span className="p5a-stream-pill">
-                    <Loader2 size={12} className="p5a-spin" />
-                    回复中
-                  </span>
-                )}
-              </div>
-              <FormattedSpeechText text={`${streamingText} ▍`} />
+                </div>
+              )}
             </div>
           </div>
         ) : (
           busy && (
             <div className="p5a-msg is-bot">
               <div className="p5a-bubble is-thinking">
-                <Loader2 size={18} className="p5a-spin" />
-                <div>
-                  <strong>AI 康复管家正在思考…</strong>
-                  <span>
-                    {cloudOnline
-                      ? `已结合您的${handLabelZh(hand)}记录${userTurnCount > 1 ? `与前 ${userTurnCount} 轮上下文` : ""}生成建议`
-                      : "正在整理康复建议"}
-                  </span>
-                </div>
+                <Loader2 size={17} className="p5a-spin" />
+                <span>正在整理回复…</span>
               </div>
             </div>
           )
@@ -1384,7 +1358,57 @@ export function AssistantPage({
         />
       )}
 
-      {/* 底部输入栏：默认「语音优先」大按钮（点一下启停，或按住说话），一键切键盘 */}
+      {/* 底部横向快捷芯片栏（单行可横滑，参考蚂蚁阿福输入栏上方） */}
+      <div className="p5a-chip-strip" role="region" aria-label="快捷功能">
+        <button
+          type="button"
+          className="p5a-chip-btn"
+          disabled={busy}
+          onClick={() => setHandSheetOpen(true)}
+        >
+          <Hand size={15} className="is-blue" />
+          <span>手部状态</span>
+        </button>
+        <button
+          type="button"
+          className="p5a-chip-btn"
+          disabled={busy}
+          onClick={handleExplainReport}
+        >
+          <BarChart3 size={15} className="is-emerald" />
+          <span>报告解读</span>
+        </button>
+        <button
+          type="button"
+          className="p5a-chip-btn"
+          disabled={busy}
+          onClick={() => setDifficultySheetOpen(true)}
+        >
+          <SlidersHorizontal size={15} className="is-violet" />
+          <span>方案与记忆</span>
+          {hasSavedMemory && <i className="p5a-chip-dot" aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          className="p5a-chip-btn"
+          disabled={busy}
+          onClick={() => setFeelSheetOpen(true)}
+        >
+          <HeartHandshake size={15} className="is-rose" />
+          <span>不适反馈</span>
+        </button>
+        <button
+          type="button"
+          className="p5a-chip-btn"
+          disabled={busy || planBlocked}
+          onClick={() => navigate("/games?hand=" + hand)}
+        >
+          <Gamepad2 size={15} className="is-amber" />
+          <span>趣味游戏</span>
+        </button>
+      </div>
+
+      {/* 底部悬浮圆角输入栏：默认打字问答（左语音切换，右发送/+常问） */}
       {composerMode === "voice" ? (
         <div className="p5a-composer is-voice-first">
           <button
@@ -1436,16 +1460,17 @@ export function AssistantPage({
 
           <button
             type="button"
-            className="p5a-phrase-trigger"
+            className="p5a-composer-circle"
+            aria-label="查看常用问题"
             disabled={busy}
             onClick={() => setVoicePhraseSheetOpen(true)}
           >
-            常问
+            <Plus size={20} />
           </button>
         </div>
       ) : (
         <form
-          className="p5a-composer"
+          className="p5a-composer is-pill"
           onSubmit={(e) => {
             e.preventDefault();
             void appendAndQuery(input);
@@ -1453,28 +1478,40 @@ export function AssistantPage({
         >
           <button
             type="button"
-            className="p5a-mode-toggle"
+            className="p5a-composer-circle"
             aria-label="切换为语音说话"
             onClick={() => setComposerMode("voice")}
           >
-            <Mic size={20} />
+            <Mic size={19} />
           </button>
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder={`问问${handLabelZh(hand)}记录、动作或可用时间…`}
+            placeholder="有手部康复问题尽管问我…"
             aria-label="输入康复问题"
             disabled={busy}
           />
-          <button
-            type="submit"
-            className="p5a-send"
-            disabled={busy || !input.trim()}
-            aria-label="发送"
-          >
-            <Send size={18} />
-          </button>
+          {input.trim() ? (
+            <button
+              type="submit"
+              className="p5a-send is-pill"
+              disabled={busy}
+              aria-label="发送"
+            >
+              <Send size={17} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="p5a-composer-circle"
+              aria-label="查看常用问题"
+              disabled={busy}
+              onClick={() => setVoicePhraseSheetOpen(true)}
+            >
+              <Plus size={20} />
+            </button>
+          )}
         </form>
       )}
 
@@ -1635,6 +1672,28 @@ export function AssistantPage({
           </aside>
         </div>
       )}
+
+      {/* 抽屉 0：五指状态概览（原固定占屏手模移入此处，点击手指可打开专属小训练） */}
+      <BottomSheet
+        open={handSheetOpen}
+        title={`${handLabelZh(hand)} · 五指状态概览`}
+        onClose={() => setHandSheetOpen(false)}
+      >
+        <InteractiveHandModel
+          hand={hand}
+          fingers={fingerTiles}
+          disabled={busy}
+          onSelectFinger={handleSelectFinger}
+          onGoAssess={
+            planBlocked || !onStartAssessment
+              ? undefined
+              : () => {
+                  setHandSheetOpen(false);
+                  onStartAssessment();
+                }
+          }
+        />
+      </BottomSheet>
 
       {/* 抽屉 1：适老化训练难度 3 档大按钮选择 */}
       <BottomSheet

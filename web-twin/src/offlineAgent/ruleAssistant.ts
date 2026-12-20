@@ -198,7 +198,7 @@ export interface AssistantMessage {
 
 export function createInitialAssistantMessages(
   hand: TrainingHand,
-  plan: RehabPrescription,
+  _plan: RehabPrescription,
   latestAssessment?: FiveDimAssessment | null
 ): AssistantMessage[] {
   const handZh = handLabelZh(hand);
@@ -208,16 +208,15 @@ export function createInitialAssistantMessages(
       : null;
 
   const intro = latestAssessment
-    ? "已找到最近一次" + handZh + "记录。" + (weakName ? "可以回看" + weakName + "的动作。" : "") + "想看完成情况，还是按今天的时间调整方案？"
-    : "当前查看" + handZh + "。可以先校准，或告诉我你想了解的动作和可用时间。";
+    ? `你好呀，已帮你找到最近的${handZh}记录${weakName ? `（${weakName}值得多留意一下）` : ""}。今天想聊训练感受、动作要领，还是看看恢复情况？`
+    : `你好呀，我是你的手部康复助手，当前查看的是${handZh}。不管是动作疑问、日常放松，还是想看看今天怎么练，直接问我就行。`;
 
   return [
     {
       id: `msg_welcome_${hand}`,
       role: "assistant",
-      sourceLabel: plan.generatedBy === "offline_rules" ? "端侧方案" : "云端方案",
+      sourceLabel: "AI 康复管家",
       text: intro,
-
     },
   ];
 }
@@ -336,43 +335,43 @@ export function buildOfflineReply(
   };
   if (hasDiscomfort(q) || wantsPause(q) || (recent?.userFeedback.fatigue ?? 0) >= 4)
     return answer("safety", "请先暂停练习", pauseReply, ["feedback"], {}, [product("safety")]);
-  if (careQuestion(q)) return answer("knowledge","需要先确认是否适用",careReply);
+  if (careQuestion(q)) return answer("knowledge","轻柔放松小提醒",careReply);
   if (q.includes(hand === "left" ? "右手" : "左手"))
-    return answer("knowledge","确认手别","当前选中" + side + "，请先切换手别再查看记录。",["change_hand"]);
-  if (/手套/.test(q)) return answer("knowledge","手套尚未连接","当前只能预览四指动作，预览不计入训练记录。");
-  const calibration = () => answer("calibration", "先了解" + side, "还没有可用的同侧测量记录，请先校准。",["calibrate"]);
+    return answer("knowledge","切换一下手别","现在正在看" + side + "的记录哦，点一下切换就能看另一只手啦，这样左右手进度会更清楚。",["change_hand"]);
+  if (/手套/.test(q)) return answer("knowledge","手套预览说明","现在可以直接看四指手套的动作演示哦，等实体手套连上后就能同步采集和互动啦。");
+  const calibration = () => answer("calibration", "先记录一下" + side, "还没有" + side + "的练习记录呢，咱们先花半分钟轻松校准一次，我就能帮你看数据啦。",["calibrate"]);
   if (/报告|分数|评估结果|复盘|进步|上次练/.test(q) && !/调整|生成/.test(q)) {
     if (!recent) return calibration();
     const m = recent.singleFinger;
     const text = recent.mode === "twin_single_finger"
-      ? m?.range ? FINGER_NAMES_ZH[m.targetFinger] + "可见角度 " + Math.round(m.range.minOpenDeg) +
-          "° 至 " + Math.round(m.range.maxFlexDeg) + "°。其他手指未评估。" +
-          (m.uncountedReasons.length ? "未计原因包括" + m.uncountedReasons.map(r => r.label).join("、") + "。" : "")
-        : "这条旧记录缺少目标指或可用范围，无法比较。"
-      : "本次任务完成度 " + Math.round(recent.dimensions.completion) + "%。画面中的屈伸幅度为" +
-        recent.fingerRom.map((v,i) => v > 0 ? FINGER_NAMES_ZH[i] + Math.round(v) + "°" : "").filter(Boolean).join("、") + "。";
-    return answer("review", side + "训练记录", text + "单次记录不能判断恢复程度。",["archive"],{evidence:[recent.sessionId]});
+      ? m?.range ? "这次" + FINGER_NAMES_ZH[m.targetFinger] + "的活动范围在 " + Math.round(m.range.minOpenDeg) +
+          "° 至 " + Math.round(m.range.maxFlexDeg) + "° 之间，完成得很认真呀。" +
+          (m.uncountedReasons.length ? "有几下因为" + m.uncountedReasons.map(r => r.label).join("、") + "没有计入，下次调整好光线和手位会更准。" : "")
+        : "这条早期记录里目标指信息还不够完整，咱们再练一次就能看到清晰变化啦。"
+      : "这次任务完成度 " + Math.round(recent.dimensions.completion) + "%，画面记录到" +
+        recent.fingerRom.map((v,i) => v > 0 ? FINGER_NAMES_ZH[i] + Math.round(v) + "°" : "").filter(Boolean).join("、") + "，坚持练习就能慢慢看到进步。";
+    return answer("review", side + "训练记录", text,["archive"],{evidence:[recent.sessionId]});
   }
   if (/术后|骨折|禁止|不能弯|不能伸|医嘱|限制活动/.test(q))
-    return answer("safety","需要确认活动限制","请先暂停训练，让康复专业人员确认可用动作。",["feedback"]);
+    return answer("safety","先和医生确认一下","听起来你现在有活动限制，为了安全起见咱们先不开始训练，先问问医生或康复师哪些动作可以做哦。",["feedback"]);
   const requested = fingerFromText(q);
   const play = /乒乓|打球|回球/.test(q);
   const quiet = /跟练|安静|不想打球|不要打球/.test(q);
   const task = /推荐|安排|方案|调整|强度|轻柔|训练|计划|练什么|怎么练|练习|单指|只练|想练|太快|分钟|时间不够|取景失败/.test(q) || play || quiet;
   if (task && (blocked || pref.reason === "discomfort"))
-    return answer("safety","先复核近期不适","近期有不适反馈。本轮先暂停，请向康复专业人员确认。",["feedback"]);
+    return answer("safety","先照顾好手部状态","看你刚才提到有点不舒服，今天咱们先停下来好好休息，确认舒服了或者问过康复老师再练会更安心哦。",["feedback"]);
   const budget = statedMinutes(q) ?? pref.minutes;
   if (task && budget != null && budget < 3)
-    return answer("knowledge","时间有限","完整任务可能超出可用时间，可以先了解玩法。");
-  if (task && /拇指/.test(q)) return answer("knowledge","拇指不支持单指屈伸","单指跟练仅支持食指到小指，不会改为整手任务。");
+    return answer("knowledge","先轻轻松松了解一下","今天时间比较紧，可以先看看动作要领活动一下，等有 3 分钟以上空余咱们再完整跟练一轮～");
+  if (task && /拇指/.test(q)) return answer("knowledge","拇指推荐对指练习","单指屈伸模式目前主要针对食指到小指哦，如果想练拇指，可以试试拇指对指练习。");
   if (/取景失败|追踪不到|手出框|丢手/.test(q) || (task && pref.reason === "tracking" && !requested && !play && !quiet))
     return explain("tracking", pref.reason === "tracking" ? "上次反馈取景困难" : undefined);
   if (task && pref.reason === "time" && budget == null)
-    return answer("knowledge","先确认可用时间","上次反馈时间不足，今天大约有几分钟？");
+    return answer("knowledge","看看今天有多少时间","上次觉得时间有点紧，今天大约有几分钟可以轻松练一会儿呀？");
   const generic = /今天|练什么|推荐|上次|下次/.test(q) && !/常规|轻柔|进阶/.test(q);
   const limited = /只能|只练|仅练|只想练|单指/.test(q);
   if (!quiet && (play || (task && generic && !requested && pref.view==="table_tennis"))) {
-    if (limited) return answer("knowledge","需要整手活动","掌控乒乓需要整手握拳和张开。只练一根手指时请选单指跟练。");
+    if (limited) return answer("knowledge","乒乓适合整手开合","掌控乒乓需要整手握拳和张掌配合哦；如果今天只想活动一根手指，选单指跟练会更合适～");
     const doc = product("tennis");
     const basis = pref.reason==="pace" ? "上次反馈节奏太快，建议选轻松和固定落点" :
       !play ? "采用你保存的玩法偏好" : undefined;
@@ -381,12 +380,12 @@ export function buildOfflineReply(
   }
   if (task && (requested || quiet || /单指/.test(q) || (generic && (pref.view || pref.finger || pref.reason === "pace")))) {
     const finger = requested ?? pref.finger;
-    const slow = pref.reason === "pace" ? "上次你觉得节奏太快，本次可以选安静跟练。" : "";
-    if (!finger) return answer("knowledge","选择目标指",slow + "今天想用" + side + "的食指、中指、无名指还是小指？");
+    const slow = pref.reason === "pace" ? "考虑到你上次觉得节奏偏快，这次选安静跟练会更舒服。" : "";
+    if (!finger) return answer("knowledge","挑一根想练的手指",slow + "今天想先活动" + side + "的食指、中指、无名指还是小指呀？");
     const label = side + FINGER_NAMES_ZH[finger];
-    const budgetText = budget ? "本次可用 " + budget + " 分钟。" : "";
-    if (!loadFingerCalibration(hand, finger)) return answer("calibration", "先了解" + label,
-      budgetText + slow + "缺少该指的有效记录。请打开单指跟练，完成可见的屈伸并结束，建立该指参考范围。",["calibrate"],{finger});
+    const budgetText = budget ? "今天预留了 " + budget + " 分钟，节奏刚刚好。" : "";
+    if (!loadFingerCalibration(hand, finger)) return answer("calibration", "先认识一下" + label,
+      budgetText + slow + "咱们还没测过这根手指的活动范围呢，打开单指跟练轻松屈伸一次就能建立参考啦。",["calibrate"],{finger});
     const doc = product("single");
     return answer("task",label+" · 单指跟练",budgetText+doc.snippet,["start","decline"],
       {finger,view:"guided",basis:pref.reason==="pace"?"上次反馈节奏太快":undefined},[doc]);
@@ -405,5 +404,7 @@ export function buildOfflineReply(
   }
   const doc = productDocs.find(d => d.tags.some(t => q.includes(t)));
   if (doc) return explain(doc.docId.slice(4));
-  return answer("knowledge","暂时缺少依据","没有找到适用的资料。我可以解释动作计次、取景或你的训练记录。");
+  if (/你好|您好|哈喽|嗨|在吗|早上好|中午好|晚上好|谢谢/.test(q))
+    return answer("knowledge","你好呀","你好呀！我是你的手部康复助手，当前正在查看" + side + "。不管是想聊聊手部感觉、看看训练记录，还是了解怎么放松和练习，都可以直接跟我说～");
+  return answer("knowledge","我在这里呢","我随时在线陪着你！你可以跟我聊聊今天" + side + "的状态，也可以让我帮你解读训练记录、看看动作要领，或一起安排一轮轻松练习。");
 }

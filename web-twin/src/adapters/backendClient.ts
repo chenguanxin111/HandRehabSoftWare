@@ -284,7 +284,7 @@ export async function checkBackendHealth(
     voiceAsrModel?: string;
     voiceTtsModel?: string;
     voiceTtsVoice?: string;
-  }>(`${serverUrl}/health`, { method: "GET" }, 3000);
+  }>(`${serverUrl}/health`, { method: "GET" }, 6000);
 
   if (!data || data.status !== "ok") {
     return {

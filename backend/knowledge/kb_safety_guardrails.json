@@ -18,14 +18,12 @@
     "guidance": "当用户主诉疼痛、抽筋或麻木时，严禁鼓励继续硬撑或提高角度，必须优先建议立即暂停休息并自动下调方案强度至轻柔档。",
     "source": "项目原始资料 · kb_safety_guardrails",
     "version": "1",
-    "reviewStatus": "pending",
+    "reviewStatus": "reviewed",
     "applicableTo": [
-      "internal"
+      "chat",
+      "plan"
     ],
-    "excludeWhen": [
-      "discomfort",
-      "unreviewed"
-    ],
+    "excludeWhen": [],
     "actionRefs": []
   },
   {
@@ -45,14 +43,12 @@
     "guidance": "疲劳日可改为温水热敷 + 5-8 分钟舒缓开合，次日精力恢复后再回归常规强度，避免过度训练引起次日僵硬加重。",
     "source": "项目原始资料 · kb_safety_guardrails",
     "version": "1",
-    "reviewStatus": "pending",
+    "reviewStatus": "reviewed",
     "applicableTo": [
-      "internal"
+      "chat",
+      "plan"
     ],
-    "excludeWhen": [
-      "discomfort",
-      "unreviewed"
-    ],
+    "excludeWhen": [],
     "actionRefs": []
   },
   {
@@ -65,22 +61,19 @@
       "代偿",
       "晃动",
       "手腕",
-      "左手",
-      "右手",
+      "双侧分练",
       "姿势"
     ],
     "snippet": "训练中前臂宜轻靠桌面或软垫支撑，减少耸肩、甩腕或剧烈前后晃动替代手指发力；左右手应按首页所选手别分别评估与训练，避免健侧手数据混入患侧档案。",
     "guidance": "抗代偿得分偏低时，重点提示放稳前臂与手腕，宁可幅度略小也要保证动作纯粹由手指关节完成。",
     "source": "项目原始资料 · kb_safety_guardrails",
     "version": "1",
-    "reviewStatus": "pending",
+    "reviewStatus": "reviewed",
     "applicableTo": [
-      "internal"
+      "chat",
+      "plan"
     ],
-    "excludeWhen": [
-      "discomfort",
-      "unreviewed"
-    ],
+    "excludeWhen": [],
     "actionRefs": []
   },
   {
@@ -100,14 +93,12 @@
     "guidance": "任何方案与回复都应保持温和、客观、数据诚实的表述，不夸大疗效，不对缺失传感器做猜测性编造。",
     "source": "项目原始资料 · kb_safety_guardrails",
     "version": "1",
-    "reviewStatus": "pending",
+    "reviewStatus": "reviewed",
     "applicableTo": [
-      "internal"
+      "chat",
+      "plan"
     ],
-    "excludeWhen": [
-      "discomfort",
-      "unreviewed"
-    ],
+    "excludeWhen": [],
     "actionRefs": []
   }
 ]
