@@ -86,7 +86,7 @@ def _load_hand_context(
     baseline = db.get_latest_baseline(user_id=user_id, handedness=handedness)
     baseline_rom = baseline["fingerRom"] if baseline and baseline["source"] in ("vision_front", "vision_rear") else None
 
-    recent = db.list_sessions(user_id=user_id, handedness=handedness, limit=6)
+    recent = db.list_sessions(user_id=user_id, handedness=handedness, limit=6, exclude_games=True)
     recent = [row for row in recent if row["mode"] != "twin_single_finger" and row["source"] in ("vision_front", "vision_rear")
               and "mock_glove" not in ((row.get("assessment") or {}).get("dataHonesty") or {}).get("sourcesUsed", [])]
     # Historical rows do not carry a comparable scoring version. Never infer
@@ -126,7 +126,7 @@ async def generate_prescription(
     )
     enriched_req = (
         payload
-        if (payload.latestAssessment is not None and payload.latestAssessment.mode != "twin_single_finger")
+        if (payload.latestAssessment is not None and payload.latestAssessment.mode not in ("twin_single_finger", "game_orchard", "game_table_tennis"))
         else payload.model_copy(update={"latestAssessment": stored_assessment})
     )
 
@@ -270,7 +270,7 @@ def _prepare_chat(payload: AgentChatRequest, uid: str, authorization: str | None
         if saved.enabled and (payload.memoryRevision is None or saved.revision == payload.memoryRevision):
             prefs = saved
     incoming = payload.latestAssessment
-    if incoming and incoming.mode != "twin_single_finger" and has_observation(incoming):
+    if incoming and incoming.mode not in ("twin_single_finger", "game_orchard", "game_table_tennis") and has_observation(incoming):
         whole = incoming
     review = incoming if incoming and has_observation(incoming) else None
     latest = _latest_observation(uid, payload.handedness)

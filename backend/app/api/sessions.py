@@ -10,6 +10,7 @@ from app.evaluator.five_dim import evaluate_five_dim
 from app.models.schemas import (
     CreateSessionRequest,
     CreateSessionResponse,
+    GameHistoryPage,
     HandStateFrame,
     ReplayEvent,
     ReplayResponse,
@@ -107,6 +108,9 @@ def sync_sessions(
                 else "vision_rear"
             )
         )
+        if item.game:
+            # Older devices saved only visual game outcomes, not camera facing.
+            source = "vision"
         frames_dicts = [f.model_dump() for f in item.frames]
         assessment_dict = assessment.model_dump() if assessment is not None else None
 
@@ -122,9 +126,11 @@ def sync_sessions(
                 target_reps=item.targetReps,
                 assessment_dict=assessment_dict,
                 frames=frames_dicts,
+                game=item.game.model_dump() if item.game else None,
             )
 
-            # Keep per-hand baseline table in sync when a baseline_rom assessment lands
+        except ValueError as exc:
+            raise HTTPException(409, "session_conflict") from exc
         except PermissionError as exc:
             raise HTTPException(403, "cross_account_forbidden") from exc
 
@@ -148,7 +154,7 @@ def sync_sessions(
             )
         )
 
-    return SyncSessionsResponse(syncedCount=len(results), results=results)
+    return SyncSessionsResponse(syncedCount=sum(r.status != "deleted" for r in results), results=results)
 
 
 @router.get("", response_model=list[SessionSummary])
@@ -156,28 +162,45 @@ def list_sessions(
     userId: str | None = Query(default=None),
     handedness: TrainingHandLiteral | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=200),
+    excludeGames: bool = Query(default=False),
     authorization: str | None = Header(default=None),
 ) -> list[SessionSummary]:
     """List recent training sessions ordered newest first with optional hand filter."""
     effective_uid = resolve_authorized_user(authorization, userId)
-    rows = db.list_sessions(user_id=effective_uid, handedness=handedness, limit=limit)
+    rows = db.list_sessions(user_id=effective_uid, handedness=handedness, limit=limit, exclude_games=excludeGames)
     return [SessionSummary.model_validate(row) for row in rows]
+
+
+@router.get("/games", response_model=GameHistoryPage)
+def game_history(
+    userId: str | None = Query(default=None),
+    after: str = Query(default="", max_length=128),
+    limit: int = Query(default=80, ge=1, le=100),
+    authorization: str | None = Header(default=None),
+) -> GameHistoryPage:
+    uid = resolve_authorized_user(authorization, userId)
+    return GameHistoryPage.model_validate(db.game_history(uid, after, limit))
 
 
 @router.delete("/{session_id}")
 def delete_session(
     session_id: str,
+    game: bool = Query(default=False),
     authorization: str | None = Header(default=None),
 ) -> dict[str, object]:
     """Delete a persisted training session and its frames (owner-checked)."""
     session = db.get_session(session_id)
     if session is None:
+        if game and authorization:
+            uid = resolve_authorized_user(authorization)
+            db.delete_session(session_id, uid, game=True)
+            return {"deleted": True, "sessionId": session_id}
         raise HTTPException(
             status_code=404, detail=f"Session '{session_id}' not found"
         )
     owner = str(session.get("userId") or "")
     resolve_authorized_user(authorization, owner)
-    db.delete_session(session_id)
+    db.delete_session(session_id, owner)
     return {"deleted": True, "sessionId": session_id}
 
 

@@ -4,7 +4,7 @@ export {
   TABLE_LENGTH,
   TABLE_WIDTH,
   TableTennisEngine,
-  fixedZoneForHand,
+  BALLS, levels, readPalm, type Difficulty, type Landing,
   type RippleEffect,
   type TableTennisOptions,
   type TableTennisRenderState,

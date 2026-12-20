@@ -35,9 +35,10 @@ export function canActivate(message: AssistantMessage, hand: TrainingHand, block
   const rx = message.planCard;
   if (rx) return card.actions.includes("adopt") && card.cardId === rx.prescriptionId &&
     rx.handedness === hand && !rx.userConfirmed && rx.status !== "revoked" && rx.status !== "superseded" &&
-    !!(loadBaseline(hand) || loadSessionRecords().some(r => r.handedness === hand && r.mode !== "twin_single_finger" &&
+    !!(loadBaseline(hand) || loadSessionRecords().some(r => r.handedness === hand && r.mode !== "twin_single_finger" && r.mode !== "game_orchard" &&
       r.assessment.dataHonesty.sourcesUsed.some(s => s === "vision_rear" || s === "vision_front") &&
       r.assessment.fingerRom.some(n => n > 0)));
+  if (card.view === "table_tennis") return card.actions.includes("start") && card.finger == null;
   return card.actions.includes("start") && !!card.finger && !!loadFingerCalibration(hand,card.finger) &&
-    (card.view === "guided" || card.view === "table_tennis");
+    card.view === "guided";
 }

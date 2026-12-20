@@ -1,3 +1,4 @@
+import { roundsKey, isTennis, isSynced, tennisSession, type ArchiveEntry, type TennisRound, type TennisSession } from "./tennisRounds";
 /**
  * M3 纯单机本地档案与回放存储：
  * - LocalStorage：五维评估历史报告（LocalSessionRecord[]）、当前采纳处方（RehabPrescription）、
@@ -77,99 +78,148 @@ export function downsampleFramesForReplay(
 
 // ---------- LocalStorage：报告列表与处方（按登录用户分仓隔离） ----------
 
-function readStoredRecords(): LocalSessionRecord[] {
+// Both games live in the same per-account session archive. Only assessed
+// sessions are exposed to the clinical report / recommendation code.
+function readStoredRecords(): ArchiveEntry[] {
+  let entries: ArchiveEntry[] = [];
   try {
-    const raw = window.localStorage.getItem(scopedStorageKey(REPORTS_KEY));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const key = scopedStorageKey(REPORTS_KEY);
+    const parsed = JSON.parse(window.localStorage.getItem(key) ?? "[]");
     if (!Array.isArray(parsed)) return [];
-    return (parsed as Partial<LocalSessionRecord>[]).map((item) => ({
-      ...(item as LocalSessionRecord),
+    entries = parsed.map((item) => ({
+      ...item,
       handedness: item.handedness === "left" ? "left" : "right",
     }));
+    const legacy = window.localStorage.getItem(roundsKey());
+    if (legacy) {
+      const old: TennisRound[] = JSON.parse(legacy);
+      const ids = new Set(entries.map((r) => r.sessionId));
+      for (const row of old) {
+        const item = tennisSession({
+          ...row,
+          sessionId: undefined,
+          synced: false,
+        });
+        if (!ids.has(item.sessionId)) {
+          entries.push(item);
+          ids.add(item.sessionId);
+        }
+      }
+      entries.sort((a, b) => b.createdAt - a.createdAt);
+      window.localStorage.setItem(key, JSON.stringify(entries));
+      window.localStorage.removeItem(roundsKey());
+    }
   } catch {
-    return [];
+    /* Never discard the old store on invalid data or quota exhaustion. */
   }
+  return entries;
 }
 
-const isSimulation = (record: LocalSessionRecord) =>
+const isSimulation = (record: ArchiveEntry) =>
+  !isTennis(record) &&
   record.assessment?.dataHonesty?.sourcesUsed?.includes("mock_glove") === true;
 
-export function loadSessionRecords(): LocalSessionRecord[] {
-  return readStoredRecords().filter(item => !isSimulation(item)).map(record =>
-    record.mode === "twin_single_finger" ? {
-      ...record, assessment: { ...record.assessment, weakestFinger: -1, clinicalRef: null, fingerStatus: null,
-        evidence: (record.assessment.evidence ?? []).filter(e => e.dimension === "completion") },
-    } : record);
-
+export function loadArchiveEntries(): ArchiveEntry[] {
+  return readStoredRecords().filter((r) => !isSimulation(r));
 }
 
-function writeSessionRecords(records: LocalSessionRecord[]): void {
+export function tennisRounds(): TennisRound[] {
+  return loadArchiveEntries()
+    .filter(isTennis)
+    .map((r) => ({
+      ...r.game,
+      sessionId: r.sessionId,
+      at: r.createdAt,
+      hand: r.handedness,
+      synced: isSynced(r),
+    }));
+}
+
+export function saveRound(round: TennisRound): TennisSession | null {
   try {
-    const archived = readStoredRecords().filter(isSimulation);
-    window.localStorage.setItem(
-      scopedStorageKey(REPORTS_KEY),
-      JSON.stringify([...records.filter(r => !isSimulation(r)).slice(0, MAX_LOCAL_REPORTS), ...archived])
-    );
+    const record = tennisSession({ ...round, synced: false });
+    const entries = loadArchiveEntries();
+    writeEntries([
+      record,
+      ...entries.filter((r) => r.sessionId !== record.sessionId),
+    ]);
+    return record;
   } catch {
-    // 存储空间不足或被禁用时静默降级
+    return null;
   }
 }
 
-/** 将已成功上传到云端的本地档案标记为 synced。 */
-export function markSessionsSynced(sessionIds: readonly string[]): void {
-  if (sessionIds.length === 0) return;
-  const idSet = new Set(sessionIds);
-  const current = loadSessionRecords();
-  let changed = false;
-  const updated = current.map((rec) => {
-    if (idSet.has(rec.sessionId) && rec.assessment.syncStatus !== "synced") {
-      changed = true;
-      return {
-        ...rec,
-        assessment: { ...rec.assessment, syncStatus: "synced" as const },
-      };
-    }
-    return rec;
-  });
-  if (changed) writeSessionRecords(updated);
+export function loadSessionRecords(): LocalSessionRecord[] {
+  return loadArchiveEntries()
+    .filter((r): r is LocalSessionRecord => !isTennis(r))
+    .map((record) =>
+      record.mode === "twin_single_finger"
+        ? {
+            ...record,
+            assessment: {
+              ...record.assessment,
+              weakestFinger: -1,
+              clinicalRef: null,
+              fingerStatus: null,
+              evidence: (record.assessment.evidence ?? []).filter(
+                (e) => e.dimension === "completion",
+              ),
+            },
+          }
+        : record,
+    );
 }
 
-/** 将云端拉取的训练记录合并到本地（按 sessionId 去重，保留本地已有条目的回放标记，按时间倒序）。 */
-export function mergeCloudSessionRecords(
-  cloudRecords: readonly LocalSessionRecord[]
-): LocalSessionRecord[] {
-  const existing = loadSessionRecords();
-  if (cloudRecords.length === 0) return existing;
-
-  const byId = new Map<string, LocalSessionRecord>();
-  for (const rec of existing) {
-    byId.set(rec.sessionId, rec);
-  }
-  let changed = false;
-  for (const remote of cloudRecords) {
-    const local = byId.get(remote.sessionId);
-    if (!local) {
-      byId.set(remote.sessionId, {
-        ...remote,
-        assessment: { ...remote.assessment, syncStatus: "synced" },
-      });
-      changed = true;
-    } else if (local.assessment.syncStatus !== "synced") {
-      byId.set(remote.sessionId, {
-        ...local,
-        hasReplay: local.hasReplay || remote.hasReplay,
-        frameCount: Math.max(local.frameCount, remote.frameCount),
-        assessment: { ...local.assessment, syncStatus: "synced" },
-      });
-      changed = true;
-    }
-  }
-  const merged = Array.from(byId.values()).sort(
-    (a, b) => b.createdAt - a.createdAt
+function writeEntries(records: ArchiveEntry[]): void {
+  const archived = readStoredRecords().filter(isSimulation);
+  // The rolling cap applies to uploaded reports only. Keep all game rounds
+  // for lifetime totals and never evict offline changes.
+  let reports = 0;
+  const kept = records.filter(
+    (r) =>
+      !isSimulation(r) &&
+      (isTennis(r) ||
+        r.mode === "game_orchard" ||
+        !isSynced(r) ||
+        ++reports <= MAX_LOCAL_REPORTS),
   );
-  if (changed) writeSessionRecords(merged);
-  return merged;
+  window.localStorage.setItem(
+    scopedStorageKey(REPORTS_KEY),
+    JSON.stringify([...kept, ...archived]),
+  );
+  window.dispatchEvent?.(new Event("handrehab-archive-change"));
+}
+
+export function markSessionsSynced(ids: readonly string[]) {
+  const set = new Set(ids);
+  const all = loadArchiveEntries();
+  if (!all.some((r) => set.has(r.sessionId) && !isSynced(r))) return;
+  writeEntries(
+    all.map((r) =>
+      !set.has(r.sessionId)
+        ? r
+        : isTennis(r)
+          ? { ...r, syncStatus: "synced" }
+          : { ...r, assessment: { ...r.assessment, syncStatus: "synced" } },
+    ),
+  );
+}
+
+export function mergeCloudSessionRecords(
+  cloud: readonly ArchiveEntry[],
+): LocalSessionRecord[] {
+  const byId = new Map(loadArchiveEntries().map((r) => [r.sessionId, r]));
+  let changed = false;
+  for (const remote of cloud) {
+    const local = byId.get(remote.sessionId);
+    // A GET is not an acknowledgement for an unsent edit or a conflicting id.
+    if (local) continue;
+    byId.set(remote.sessionId, remote);
+    changed = true;
+  }
+  if (changed)
+    writeEntries([...byId.values()].sort((a, b) => b.createdAt - a.createdAt));
+  return loadSessionRecords();
 }
 
 function prescriptionKeyFor(hand?: TrainingHand): string {
@@ -330,18 +380,15 @@ export async function saveCompletedSession(params: {
     assessment: normalizedAssessment,
   };
 
-  const existing = loadSessionRecords().filter(
-    (item) => item.sessionId !== record.sessionId
-  );
-  writeSessionRecords([record, ...existing]);
+  const existing=loadArchiveEntries().filter(item=>item.sessionId!==record.sessionId);
+  writeEntries([record,...existing]);
   return record;
 }
 
 export async function deleteSessionRecord(
   sessionId: string
 ): Promise<LocalSessionRecord[]> {
-  const next = loadSessionRecords().filter((item) => item.sessionId !== sessionId);
-  writeSessionRecords(next);
+  writeEntries(loadArchiveEntries().filter(item=>item.sessionId!==sessionId));
   sessionId = scopedStorageKey(sessionId);
   memoryReplayStore.delete(sessionId);
   if (hasIndexedDb()) {
@@ -358,7 +405,7 @@ export async function deleteSessionRecord(
       // ignore IndexedDB error
     }
   }
-  return next;
+  return loadSessionRecords();
 }
 
 export async function clearLocalArchive(): Promise<void> {
@@ -366,6 +413,7 @@ export async function clearLocalArchive(): Promise<void> {
   const replayKeys = readStoredRecords().map(r => scopedStorageKey(r.sessionId));
   replayKeys.forEach(k => memoryReplayStore.delete(k));
   try {
+    window.localStorage.removeItem(roundsKey());
     window.localStorage.removeItem(scopedStorageKey(REPORTS_KEY));
     window.localStorage.removeItem(scopedStorageKey(PRESCRIPTION_KEY));
     window.localStorage.removeItem(prescriptionKeyFor("left"));

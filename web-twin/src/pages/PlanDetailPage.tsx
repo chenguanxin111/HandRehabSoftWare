@@ -1,3 +1,5 @@
+import type { DynamicTaskKind } from "../training/planTasks";
+import { Gamepad2 } from "lucide-react";
 import { actionContext } from "../offlineAgent/cardActions";
 import { readMemory } from "../storage/coachMemory";
 /**
@@ -29,7 +31,7 @@ import { BottomSheet } from "../components/BottomSheet";
 import { HandIllustration } from "../components/HandIllustration";
 import {
   RehabMotionDemo,
-  type MotionDemoKind,
+
 } from "../components/RehabMotionDemo";
 import { generateOfflinePrescription } from "../offlineAgent/ruleAssistant";
 import { readMinutes } from "../storage/coachPreferences";
@@ -46,7 +48,7 @@ import { FINGER_NAMES_ZH } from "../twin/handKinematics";
 import type { RehabPrescription, TrainingHand } from "../types/protocol";
 
 interface DrillCardItem {
-  kind: MotionDemoKind;
+  kind: DynamicTaskKind;
   title: string;
   minutes: number;
   cue: string;
@@ -65,14 +67,14 @@ export function PlanDetailPage({
   hand: TrainingHand;
   onBack: () => void;
   onAdopted: () => void;
-  onStartActivity?: (kind: MotionDemoKind) => void;
+  onStartActivity?: (kind: DynamicTaskKind) => void;
 }) {
   const allRecords = useMemo(() => loadSessionRecords(), []);
   const handRecords = useMemo(
     () => allRecords.filter((r) => r.handedness === hand),
     [allRecords, hand]
   );
-  const latestAssessment = handRecords.find(r => r.mode !== "twin_single_finger")?.assessment ?? null;
+  const latestAssessment = handRecords.find(r => r.mode !== "twin_single_finger" && r.mode !== "game_orchard")?.assessment ?? null;
   const baseline = useMemo(() => loadBaseline(hand), [hand]);
   const adoptedPlan = useMemo(() => loadAdoptedPrescription(hand), [hand]);
   const preferredMinutes = useMemo(() => readMinutes(hand), [hand]);
@@ -387,12 +389,12 @@ export function PlanDetailPage({
                 className={`p5b-drill-card is-${drill.accent}`}
                 onClick={() => setPreviewDrill(drill)}
               >
-                <RehabMotionDemo
+                {drill.kind==="games" ? <Gamepad2 size={48}/> : <RehabMotionDemo
                   kind={drill.kind}
                   hand={hand}
                   focusFinger={focusFinger}
                   size={80}
-                />
+                />}
                 <div className="p5b-drill-body">
                   <div className="p5b-drill-top">
                     <span className="p5b-drill-step">第 {idx + 1} 项</span>
@@ -469,13 +471,13 @@ export function PlanDetailPage({
         {previewDrill && (
           <div className="p5b-demo-modal">
             <div className="p5b-demo-stage">
-              <RehabMotionDemo
+              {previewDrill.kind==="games" ? <Gamepad2 size={95}/> : <RehabMotionDemo
                 kind={previewDrill.kind}
                 hand={hand}
                 focusFinger={focusFinger}
                 size={188}
                 showPhasePill
-              />
+              />}
             </div>
             <ol className="p5b-demo-steps">
               {previewDrill.steps.map((s, i) => (

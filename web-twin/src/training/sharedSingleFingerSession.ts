@@ -2,7 +2,7 @@
  * M10 · C101 共享单指训练会话管理器（纯确定性核心，无 React/DOM 依赖）。
  *
  * - 直接复用 M8 的 `SingleFingerTracker` 状态机与结构化事件，不重复实现计次逻辑；
- * - 支持「单指模型跟练 (`guided`)」与「指尖乒乓 (`table_tennis`)」无缝切换，
+ * - 保留旧版单指会话视图兼容接口。整手乒乓有独立计分，
  *   沿用同一任务的 sessionId、已完成次数、有效时长、录制帧、未计原因与风险暂停状态；
  * - 每个 `cycleId` 只计一次有效动作，重复 `eventId` 幂等忽略；
  * - 仅记录游戏表现（命中 / 漏接 / 取消），漏接绝不扣减有效训练次数，也不追加任务量；
@@ -322,7 +322,7 @@ export class SharedSingleFingerSession {
   }
 
   /**
-   * 在「单指模型跟练」与「指尖乒乓」间无缝切换：
+   * 旧版单指视图切换兼容逻辑：
    * 完整保留已完成次数、有效时长、录制帧、未计原因与风险暂停锁。
    */
   switchView(nextView: SingleFingerViewKind): GameEvent {

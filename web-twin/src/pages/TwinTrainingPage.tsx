@@ -16,7 +16,6 @@ import {
   ChevronLeft,
   Eye,
   Info,
-  Repeat,
   RotateCcw,
   Camera,
   CameraOff,
@@ -148,8 +147,6 @@ export interface TwinTrainingPageProps {
   glovePreview?: boolean;
   onSwitchExpectedHand: (hand: TrainingHand) => void;
   onSwitchTargetFinger?: (finger: FourFinger) => void;
-  /** 单指主动训练无缝切到指尖乒乓（继承同一任务的已完成次数、有效时长与风险暂停态）。 */
-  onSwitchToTableTennis?: (hand: TrainingHand, finger: FourFinger) => void;
   onBack: () => void;
   /** 评估完成后直接开始跟练（切换到训练入口）。 */
   onStartTraining: () => void;
@@ -165,7 +162,6 @@ export function TwinTrainingPage({
   glovePreview = false,
   onSwitchExpectedHand,
   onSwitchTargetFinger,
-  onSwitchToTableTennis,
   onBack,
   onStartTraining,
   onCompleteToReport,
@@ -258,7 +254,7 @@ export function TwinTrainingPage({
     });
   }, [glovePreview, assessment, mode, activeUserId, expectedHand, singleFingerCfg]);
 
-  // 若从指尖乒乓切回时处于暂停或风险暂停态，立即继承锁定
+  // 若恢复会话时处于暂停或风险暂停态，立即继承锁定
   useEffect(() => {
     if (!sharedSingleSession) return;
     const s = sharedSingleSession.getSnapshot();
@@ -1331,21 +1327,6 @@ export function TwinTrainingPage({
         </div>
 
         <div className="p2v2-top-actions">
-          {!glovePreview && mode === "single_finger" && onSwitchToTableTennis && (
-            <button
-              type="button"
-              disabled={emergencyPaused || snapshot.done}
-              className="tt-switch-view-btn"
-              title="保留已完成次数与有效时长，切到 3D 指尖乒乓回球玩法"
-              onClick={() => {
-                sharedSingleSession?.switchView("table_tennis");
-                onSwitchToTableTennis(expectedHand, snapshot.singleFingerTarget);
-              }}
-            >
-              <Repeat size={14} />
-              <span>指尖乒乓</span>
-            </button>
-          )}
           <button
             type="button"
             className={`p2v2-iconbtn ${isLandscape ? "is-on" : ""}`}

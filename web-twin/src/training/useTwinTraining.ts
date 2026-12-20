@@ -177,7 +177,7 @@ export function useTwinTraining(
     paused: boolean;
     config: ExtensionConfig;
     singleFingerConfig?: SingleFingerConfig;
-    /** 可选共享单指会话（M10 / C101）：与指尖乒乓无缝继承已完成次数与有效时长。 */
+    /** 可选共享单指会话（M10 / C101）：保存单指跟练已完成次数与有效时长。 */
     sharedSingleSession?: SharedSingleFingerSession | null;
   }
 ): {

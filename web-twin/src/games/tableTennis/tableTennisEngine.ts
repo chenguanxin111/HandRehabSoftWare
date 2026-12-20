@@ -1,567 +1,486 @@
-/**
- * M10 · G101/G102 指尖乒乓纯确定性 3D 球台物理与回球动画引擎（无 React/DOM 依赖）。
- *
- * 设计目标：
- * - 慢速、单人、固定落点、「球等人」的适老化康复回球玩法；
- * - 球台采用国际标准尺寸（宽 1.525m × 长 2.74m，球网 z=0 高 0.1525m，台面 y=0）；
- * - 球拍自动对位固定舒适击球点，用户仅专注目标指的「屈曲蓄力 → 伸展回击」，无需甩腕或追球；
- * - 球在空中发生丢手、暂停、风险暂停或切后台时立即冻结，恢复时不将后台时间算作飞行时间，
- *   不突跳、不扣分、不追补回合；
- * - 对同一 `eventId` 与 `cycleId` 严格去重，绝不重复得分或重复挥拍；
- * - 漏接仅记录 `miss`，绝不取消有效训练动作，也不追加额外次数。
- */
-
-import type { GameEvent, GameOutcome, Hand } from "../../types/experience";
+import {
+  fingerMeanAngle,
+  FOUR_FINGERS,
+  handFlexion,
+  TRACKING_CONFIDENCE,
+} from "../../training/fingerMetrics";
+import type { HandStateFrame, TrainingHand } from "../../types/protocol";
 
 export const TABLE_WIDTH = 1.525;
 export const TABLE_LENGTH = 2.74;
 export const NET_HEIGHT = 0.1525;
-export const BALL_RADIUS = 0.024; // 略微放大（比赛球 20mm → 24mm）增强移动端清晰可读性
-
+export const BALL_RADIUS = 0.034;
+export const BALLS = 5;
+export const levels = {
+  easy: {
+    label: "轻松",
+    flight: 2450,
+    window: 6800,
+    radius: 0.235,
+    low: 42,
+    high: 95,
+  },
+  normal: {
+    label: "标准",
+    flight: 1920,
+    window: 4400,
+    radius: 0.18,
+    low: 50,
+    high: 88,
+  },
+  hard: {
+    label: "挑战",
+    flight: 1500,
+    window: 3100,
+    radius: 0.135,
+    low: 58,
+    high: 82,
+  },
+};
+export type Difficulty = keyof typeof levels;
+export type Landing = "fixed" | "random";
+export type Shot = "good" | "net" | "out" | "miss";
 export type TableTennisStagePhase =
-  | "waiting_ready"
+  | "intro"
+  | "countdown"
+  | "ready"
   | "serving"
   | "waiting_hit"
   | "returning"
-  | "missed"
-  | "frozen";
-
+  | "result"
+  | "done";
+export interface TableTennisOptions {
+  hand: TrainingHand;
+  difficulty: Difficulty;
+  landing: Landing;
+  reducedMotion: boolean;
+}
 export interface Vec3Tuple {
   x: number;
   y: number;
   z: number;
 }
-
 export interface RippleEffect {
   x: number;
   z: number;
   ageSec: number;
   maxAgeSec: number;
-  tone: "bounce" | "hit" | "opponent";
+  tone: "bounce" | "hit";
 }
+export type TableTennisRenderState = ReturnType<
+  TableTennisEngine["getRenderState"]
+>;
+export type TableTennisStepResult =
+  | "bounce"
+  | "paddle_hit"
+  | "opponent_hit"
+  | "complete"
+  | null;
 
-export interface TableTennisOptions {
-  hand: Hand;
-  /** 无倒计时模式（默认 true）：球在击球区无限期柔和等待，不催促不扣分。 */
-  noCountdown: boolean;
-  /** 减少动画模式：取消浮摆、尾迹和粒子抖动。 */
-  reducedMotion: boolean;
-  /** 关闭无倒计时模式时的等待宽限时长（毫秒），默认 5500ms。 */
-  waitTimeoutMs?: number;
-}
-
-export interface TableTennisStepResult {
-  outcome: GameOutcome | null;
-  soundCue: "bounce" | "paddle_hit" | "opponent_hit" | null;
-}
-
-export interface TableTennisRenderState {
-  phase: TableTennisStagePhase;
-  resumePhase: Exclude<TableTennisStagePhase, "frozen">;
-  hand: Hand;
-  /** 乒乓球 3D 世界坐标（米）。 */
-  ballPos: Vec3Tuple;
-  /** 球尾迹（最近若干位置，减少动画时为空）。 */
-  ballTrail: readonly Vec3Tuple[];
-  /** 台面固定落点（玩家侧）X/Z 坐标。 */
-  targetBouncePos: { x: number; z: number };
-  /** 玩家舒适击球点 3D 坐标。 */
-  hitZonePos: Vec3Tuple;
-  /** 玩家球拍位置与姿态。 */
-  playerPaddle: {
-    pos: Vec3Tuple;
-    /** 蓄力后引程度 0..1（随目标指弯曲平滑增加）。 */
-    windup: number;
-    /** 挥拍击球脉冲 0..1（伸展回击瞬间峰值）。 */
-    swing: number;
-  };
-  /** 远端对手球拍位置与挥拍姿态。 */
-  opponentPaddle: {
-    pos: Vec3Tuple;
-    swing: number;
-  };
-  /** 台面落点涟漪特效。 */
-  ripples: readonly RippleEffect[];
-  /** 命中与漏接表现计数（独立于训练计次）。 */
-  hitCount: number;
-  missCount: number;
-  streak: number;
-  /** 温和限时模式下的剩余等待比例 0..1；无倒计时模式下为 null。 */
-  waitRemainingRatio: number | null;
-  /** 当前状态短提示。 */
-  cueText: string;
-}
-
-const SERVE_DURATION_MS = 1280;
-const SERVE_BOUNCE_T = 0.62;
-const RETURN_DURATION_MS = 1160;
-const RETURN_BOUNCE_T = 0.64;
-const MISS_DURATION_MS = 780;
-const MAX_STEP_DT_MS = 50;
-const DEFAULT_WAIT_TIMEOUT_MS = 5500;
-const TRAIL_MAX_POINTS = 10;
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
-}
-
-function smoothstep(t: number): number {
-  const c = clamp01(t);
-  return c * c * (3 - 2 * c);
-}
-
-/** 计算给定手别对应的固定落点与击球点（右手偏右，左手镜像偏左）。 */
-export function fixedZoneForHand(hand: Hand): {
-  targetBounce: { x: number; z: number };
-  hitZone: Vec3Tuple;
-  opponentServe: Vec3Tuple;
-  opponentBounce: { x: number; z: number };
-} {
-  const side = hand === "left" ? -1 : 1;
+const clamp = (v: number, lo: number, hi: number) =>
+  Math.max(lo, Math.min(hi, v));
+const serve = { x: -0.18, y: 0.31, z: -1.32 };
+const middle = { x: 0, z: 0.8 };
+function arc(a: Vec3Tuple, b: Vec3Tuple, t: number, height: number): Vec3Tuple {
+  t = clamp(t, 0, 1);
   return {
-    targetBounce: { x: side * 0.24, z: 0.62 },
-    hitZone: { x: side * 0.34, y: 0.29, z: 1.24 },
-    opponentServe: { x: -side * 0.16, y: 0.28, z: -1.32 },
-    opponentBounce: { x: -side * 0.2, z: -0.78 },
+    x: a.x + (b.x - a.x) * t,
+    z: a.z + (b.z - a.z) * t,
+    y: a.y + (b.y - a.y) * t + 4 * height * t * (1 - t),
   };
 }
+
+// A light curl is enough to prepare. Only the final opening sets the virtual power.
+export function readPalm(frame: HandStateFrame, hand: TrainingHand) {
+  if (
+    (frame.source !== "vision_front" && frame.source !== "vision_rear") ||
+    !(frame.confidence >= TRACKING_CONFIDENCE) ||
+    frame.handedness !== hand
+  )
+    return null;
+  const [x, y] = frame.wristPos;
+  const angle = handFlexion(frame.angles15);
+  if (![x, y, angle].every(Number.isFinite)) return null;
+  const curled = FOUR_FINGERS.filter(
+    (i) => fingerMeanAngle(frame.angles15, i) >= 23,
+  ).length;
+  return { x, y, angle, closed: curled >= 3 && angle >= 31 };
+}
+export type Palm = NonNullable<ReturnType<typeof readPalm>>;
+export const openingPower = (angle: number) =>
+  Math.round(clamp((38 - angle) * 3, 0, 100));
 
 export class TableTennisEngine {
-  private options: Required<TableTennisOptions>;
-  private phase: TableTennisStagePhase = "waiting_ready";
-  private resumePhase: Exclude<TableTennisStagePhase, "frozen"> = "waiting_ready";
-  private phaseElapsedMs = 0;
-  private activeCycleId = "c_0";
-  private activeSessionId = "";
-  private fingerFlexProgress = 0; // 0=伸展, 1=弯曲到位
-  private flexedArmed = false;
-  private ballPos: Vec3Tuple;
-  private ballTrail: Vec3Tuple[] = [];
+  private phase: TableTennisStagePhase = "intro";
+  private elapsed = 0;
+  private lost = 9999;
+  private wrongHand = false;
+  private paused = false;
+  private risk = false;
+  private palm = { ...middle };
+  private target = { ...middle };
+  private ball = { ...serve };
+  private launch = { ...serve };
+  private trail: Vec3Tuple[] = [];
   private ripples: RippleEffect[] = [];
-  private bounceEmittedInPhase = false;
-  private playerWindup = 0;
-  private playerSwing = 0;
-  private opponentSwing = 0;
-  private hitCount = 0;
-  private missCount = 0;
-  private streak = 0;
-  private readonly handledEventIds = new Set<string>();
-  private readonly scoredCycleIds = new Set<string>();
-
-  constructor(options: TableTennisOptions) {
-    this.options = {
-      hand: options.hand,
-      noCountdown: options.noCountdown,
-      reducedMotion: options.reducedMotion,
-      waitTimeoutMs: options.waitTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS,
-    };
-    const zones = fixedZoneForHand(this.options.hand);
-    this.ballPos = { ...zones.opponentServe };
+  private grip = false;
+  private alignedGrip = false;
+  private gripAngle = 0;
+  private openingMs = 0;
+  private openingSamples = 0;
+  private lastPower = 0;
+  private power = 0;
+  private result: Shot | null = null;
+  private early = false;
+  private bounced = false;
+  private replay = false;
+  private counts = { good: 0, net: 0, out: 0, miss: 0 };
+  private activeMs = 0;
+  private lastInputValid = false;
+  private get level() {
+    return levels[this.options.difficulty];
   }
-
-  updateOptions(patch: Partial<TableTennisOptions>): void {
-    const prevHand = this.options.hand;
-    this.options = {
-      ...this.options,
-      ...patch,
-      waitTimeoutMs: patch.waitTimeoutMs ?? this.options.waitTimeoutMs,
-    };
-    if (this.options.reducedMotion) {
-      this.ballTrail = [];
-    }
-    if (prevHand !== this.options.hand && this.phase === "waiting_ready") {
-      this.ballPos = { ...fixedZoneForHand(this.options.hand).opponentServe };
-    }
+  private get aligned() {
+    return (
+      Math.hypot(this.palm.x - this.target.x, this.palm.z - this.target.z) <=
+      this.level.radius
+    );
   }
-
-  /**
-   * 输入实时单指弯曲进度（0..1），让球拍跟随目标指平滑后引，
-   * 仅作视觉反馈，绝不触发得分或计次。
-   */
-  setFingerFlexProgress(progress01: number): void {
-    if (this.phase === "frozen") return;
-    this.fingerFlexProgress = clamp01(progress01);
+  private get played() {
+    return Object.values(this.counts).reduce((a, b) => a + b, 0);
   }
+  constructor(
+    public options: TableTennisOptions,
+    private random = Math.random,
+  ) {}
 
-  /** 重置视觉位置以同步新会话或视图切换，不清空已有表现计数。 */
-  syncForViewAttach(params: {
-    sessionId: string;
-    frozen: boolean;
-    hitCount: number;
-    missCount: number;
-  }): void {
-    this.activeSessionId = params.sessionId;
-    this.hitCount = params.hitCount;
-    this.missCount = params.missCount;
-    this.ballTrail = [];
+  private enter(next: TableTennisStagePhase) {
+    this.phase = next;
+    this.elapsed = 0;
+    this.bounced = false;
+  }
+  private disarm() {
+    this.grip = this.alignedGrip = false;
+    this.gripAngle = this.openingMs = this.openingSamples = 0;
+  }
+  private resetBall() {
+    this.ball = { ...serve };
+    this.trail = [];
     this.ripples = [];
-    this.playerSwing = 0;
-    this.opponentSwing = 0;
-    this.flexedArmed = false;
-    const zones = fixedZoneForHand(this.options.hand);
-    this.ballPos = { ...zones.opponentServe };
-    this.phaseElapsedMs = 0;
-    this.resumePhase = "waiting_ready";
-    this.phase = params.frozen ? "frozen" : "waiting_ready";
+    this.disarm();
+    this.early = false;
+    this.power = 0;
+    this.result = null;
   }
-
-  /** 立即冻结游戏时钟、球位置与球拍姿态（丢手 / 暂停 / 切后台）。 */
-  freeze(): void {
-    if (this.phase !== "frozen") {
-      this.resumePhase = this.phase;
-      this.phase = "frozen";
-    }
+  start() {
+    if (this.phase !== "intro" || this.risk) return;
+    this.enter("countdown");
   }
-
-  /** 从冻结态原地平滑恢复（绝不追补后台经过的时间）。 */
-  unfreeze(): void {
-    if (this.phase === "frozen") {
-      this.phase = this.resumePhase;
-    }
+  pause(risk = false) {
+    if (this.phase === "done") return;
+    this.risk ||= risk;
+    this.paused = true;
+    this.disarm();
   }
-
-  /**
-   * 消费来自 `SharedSingleFingerSession` 的结构化 `GameEvent`。
-   * 返回产生的游戏表现结果（`GameOutcome`）与音效触发信号。
-   */
-  applyEvent(event: GameEvent): TableTennisStepResult {
-    if (this.handledEventIds.has(event.eventId)) {
-      return { outcome: null, soundCue: null };
-    }
-    this.handledEventIds.add(event.eventId);
-    this.activeSessionId = event.sessionId;
-
-    if (event.kind === "frozen" || event.kind === "tracking_lost") {
-      this.freeze();
-      return { outcome: null, soundCue: null };
-    }
-
-    if (event.kind === "reset") {
-      this.ballTrail = [];
-      this.flexedArmed = false;
-      this.playerSwing = 0;
-      const zones = fixedZoneForHand(this.options.hand);
-      this.ballPos = { ...zones.opponentServe };
-      this.phaseElapsedMs = 0;
-      this.resumePhase = "waiting_ready";
-      this.phase = "waiting_ready";
-      return { outcome: null, soundCue: null };
-    }
-
-    // 收到有效动作事件前若处于丢手冻结态，恢复继续
-    if (this.phase === "frozen") {
-      this.unfreeze();
-    }
-
-    if (event.kind === "ready") {
-      this.activeCycleId = event.cycleId;
-      if (this.phase === "waiting_ready" || this.phase === "missed") {
-        this.startServe();
-        return { outcome: null, soundCue: "opponent_hit" };
-      }
-      return { outcome: null, soundCue: null };
-    }
-
-    if (event.kind === "flexed") {
-      this.activeCycleId = event.cycleId;
-      this.flexedArmed = true;
-      this.fingerFlexProgress = 1;
-      // 如果还没发球就开始弯曲，立刻发球到固定击球点迎接用户
-      if (this.phase === "waiting_ready") {
-        this.startServe();
-        return { outcome: null, soundCue: "opponent_hit" };
-      }
-      return { outcome: null, soundCue: null };
-    }
-
-    if (event.kind === "returned" || event.kind === "rep_valid") {
-      this.activeCycleId = event.cycleId;
-      if (this.scoredCycleIds.has(event.cycleId)) {
-        return { outcome: null, soundCue: null };
-      }
-      this.scoredCycleIds.add(event.cycleId);
-      this.flexedArmed = false;
-      this.hitCount += 1;
-      this.streak += 1;
-      this.startReturnSwing();
-      const outcome: GameOutcome = {
-        sessionId: event.sessionId,
-        cycleId: event.cycleId,
-        outcome: "hit",
+  resume() {
+    if (this.risk || !this.paused) return;
+    this.paused = false;
+    this.lost = 9999;
+    this.lastInputValid = false;
+    if (this.phase === "serving" || this.phase === "waiting_hit") this.retry();
+    if (this.phase === "countdown") this.elapsed = 0;
+  }
+  private retry() {
+    this.resetBall();
+    this.replay = true;
+    this.enter("ready");
+  }
+  private serveBall() {
+    if (!this.replay && this.options.landing === "random") {
+      this.target = {
+        x: (this.random() - 0.5) * 0.94,
+        z: 0.57 + this.random() * 0.47,
       };
-      return { outcome, soundCue: "paddle_hit" };
     }
-
-    return { outcome: null, soundCue: null };
+    this.replay = false;
+    this.enter("serving");
   }
-
-  private startServe(): void {
-    const zones = fixedZoneForHand(this.options.hand);
-    this.phase = "serving";
-    this.resumePhase = "serving";
-    this.phaseElapsedMs = 0;
-    this.bounceEmittedInPhase = false;
-    this.opponentSwing = 1;
-    this.ballPos = { ...zones.opponentServe };
-    this.ballTrail = [];
-  }
-
-  private startReturnSwing(): void {
-    const zones = fixedZoneForHand(this.options.hand);
-    this.phase = "returning";
-    this.resumePhase = "returning";
-    this.phaseElapsedMs = 0;
-    this.bounceEmittedInPhase = false;
-    this.playerSwing = 1;
-    this.ballPos = { ...zones.hitZone };
-    this.ballTrail = [];
-    this.ripples.push({
-      x: zones.hitZone.x,
-      z: zones.hitZone.z,
-      ageSec: 0,
-      maxAgeSec: 0.55,
-      tone: "hit",
-    });
-  }
-
-  /**
-   * 固定/变步长推进 3D 球台物理与动画状态。
-   * 冻结态下严格零推进；单帧 dt 上限钳制 50ms，杜绝后台切回突跳。
-   */
-  step(rawDtMs: number): TableTennisStepResult {
-    if (this.phase === "frozen" || rawDtMs <= 0) {
-      return { outcome: null, soundCue: null };
+  input(sample: Palm | null, wrongHand = false) {
+    if (this.paused || this.phase === "done") return;
+    this.wrongHand = wrongHand;
+    this.lastInputValid = !!sample;
+    if (!sample) {
+      this.disarm();
+      return;
     }
-    const dtMs = Math.min(MAX_STEP_DT_MS, rawDtMs);
-    const dtSec = dtMs / 1000;
-    this.phaseElapsedMs += dtMs;
+    const smooth = this.lost > 240 ? 1 : 0.6;
+    this.lost = 0;
+    this.palm.x += (clamp(sample.x * 1.02, -0.67, 0.67) - this.palm.x) * smooth;
+    this.palm.z +=
+      (clamp(0.8 - sample.y * 0.78, 0.32, 1.26) - this.palm.z) * smooth;
+    if (this.phase !== "serving" && this.phase !== "waiting_hit") return;
 
-    // 衰减球拍挥拍与涟漪
-    this.playerSwing = Math.max(0, this.playerSwing - dtSec * 3.4);
-    this.opponentSwing = Math.max(0, this.opponentSwing - dtSec * 3.2);
-    const targetWindup = this.flexedArmed ? 1 : this.fingerFlexProgress;
-    const windupLerp = this.options.reducedMotion ? 1 : Math.min(1, dtSec * 10);
-    this.playerWindup = lerp(this.playerWindup, targetWindup, windupLerp);
-
-    this.ripples = this.ripples
-      .map((r) => ({ ...r, ageSec: r.ageSec + dtSec }))
-      .filter((r) => r.ageSec < r.maxAgeSec);
-
-    const zones = fixedZoneForHand(this.options.hand);
-    let soundCue: TableTennisStepResult["soundCue"] = null;
-    let outcome: GameOutcome | null = null;
-
-    if (this.phase === "waiting_ready") {
-      const bob = this.options.reducedMotion
-        ? 0
-        : Math.sin(this.phaseElapsedMs * 0.004) * 0.014;
-      this.ballPos = {
-        x: zones.opponentServe.x,
-        y: zones.opponentServe.y + bob,
-        z: zones.opponentServe.z,
-      };
-    } else if (this.phase === "serving") {
-      const t = clamp01(this.phaseElapsedMs / SERVE_DURATION_MS);
-      if (t < SERVE_BOUNCE_T) {
-        // 第一段：对手拍 → 优雅越过球网 → 落在本方固定落点
-        const u = t / SERVE_BOUNCE_T;
-        const x = lerp(zones.opponentServe.x, zones.targetBounce.x, u);
-        const z = lerp(zones.opponentServe.z, zones.targetBounce.z, u);
-        // 抛物线确保在 z=0（u≈0.66）清晰高于球网（y > 0.30 > NET_HEIGHT 0.1525）
-        const linearY = lerp(zones.opponentServe.y, BALL_RADIUS, u);
-        const arcY = 4 * 0.25 * u * (1 - u);
-        this.ballPos = { x, y: linearY + arcY, z };
+    if (this.openingMs) {
+      if (!this.aligned || sample.closed) {
+        this.power = 0;
+        this.disarm();
       } else {
-        if (!this.bounceEmittedInPhase) {
-          this.bounceEmittedInPhase = true;
-          soundCue = "bounce";
-          this.ripples.push({
-            x: zones.targetBounce.x,
-            z: zones.targetBounce.z,
-            ageSec: 0,
-            maxAgeSec: 0.75,
-            tone: "bounce",
-          });
-        }
-        // 第二段：台面弹起 → 慢速稳稳升至固定舒适击球区
-        const u = (t - SERVE_BOUNCE_T) / (1 - SERVE_BOUNCE_T);
-        const ease = smoothstep(u);
-        const x = lerp(zones.targetBounce.x, zones.hitZone.x, ease);
-        const z = lerp(zones.targetBounce.z, zones.hitZone.z, ease);
-        const baseY = lerp(BALL_RADIUS, zones.hitZone.y, ease);
-        const liftY = 4 * 0.075 * u * (1 - u);
-        this.ballPos = { x, y: baseY + liftY, z };
+        // Ignore a one-frame spike from an occluded fingertip.
+        const current = openingPower(sample.angle);
+        const stable = Math.min(this.lastPower, current);
+        this.power =
+          this.openingSamples === 1 ? stable : Math.max(this.power, stable);
+        this.lastPower = current;
+        this.openingSamples++;
+        return;
       }
-
-      this.pushTrail();
-
+    }
+    if (sample.closed) {
+      this.grip = true;
+      this.gripAngle = Math.max(this.gripAngle, sample.angle);
+      this.alignedGrip = this.aligned;
+      this.early = false;
+      this.power = 0;
+    } else if (this.grip) {
+      if (!this.aligned) this.alignedGrip = false;
+      if (sample.angle <= Math.min(29, this.gripAngle - 5)) {
+        if (this.phase === "waiting_hit" && this.aligned && this.alignedGrip) {
+          this.openingMs = 1;
+          this.openingSamples = 1;
+          this.power = this.lastPower = openingPower(sample.angle);
+        } else {
+          this.disarm();
+          this.early = true;
+        }
+      }
+    }
+  }
+  private ripple(tone: RippleEffect["tone"]) {
+    this.ripples = [{ ...this.ball, tone, ageSec: 0, maxAgeSec: 0.48 }];
+  }
+  private strike() {
+    const { low, high } = this.level;
+    this.result = this.power < low ? "net" : this.power > high ? "out" : "good";
+    this.counts[this.result]++;
+    this.launch = { ...this.ball };
+    this.ripple("hit");
+    this.disarm();
+    this.enter("returning");
+  }
+  step(deltaMs: number): TableTennisStepResult {
+    if (this.paused || this.phase === "intro" || this.phase === "done")
+      return null;
+    const dt = clamp(deltaMs, 0, 100);
+    this.elapsed += dt;
+    this.lost += dt;
+    if (this.lost > 230) this.disarm();
+    if (
+      this.lost > 720 &&
+      (this.phase === "serving" || this.phase === "waiting_hit")
+    ) {
+      this.retry();
+      return null;
+    }
+    this.ripples = this.ripples.filter(
+      (r) => (r.ageSec += dt / 1000) < r.maxAgeSec,
+    );
+    if (this.phase === "countdown") {
+      if (this.elapsed >= 3000) this.enter("ready");
+      return null;
+    }
+    if (this.phase === "ready") {
+      if (this.lost < 230 && this.lastInputValid) {
+        this.serveBall();
+        return "opponent_hit";
+      }
+      return null;
+    }
+    this.activeMs += dt;
+    if (!this.options.reducedMotion)
+      this.trail = [...this.trail.slice(-7), this.ball];
+    const bounce = { ...this.target, y: BALL_RADIUS };
+    if (this.phase === "serving") {
+      const t = this.elapsed / this.level.flight;
+      const first = {
+        x: (serve.x + this.target.x) / 2,
+        y: BALL_RADIUS,
+        z: -0.68,
+      };
+      this.ball =
+        t < 0.29
+          ? arc(serve, first, t / 0.29, 0.09)
+          : arc(first, bounce, (t - 0.29) / 0.71, 0.32);
       if (t >= 1) {
-        this.phase = "waiting_hit";
-        this.resumePhase = "waiting_hit";
-        this.phaseElapsedMs = 0;
-        this.ballPos = { ...zones.hitZone };
+        this.enter("waiting_hit");
+        this.ripple("bounce");
+        return "bounce";
+      }
+      if (!this.bounced && t >= 0.29) {
+        this.bounced = true;
+        this.ripple("bounce");
+        return "bounce";
       }
     } else if (this.phase === "waiting_hit") {
-      // 球等人模式：球在舒适击球点柔和浮停，绝不催促用户
-      const hover = this.options.reducedMotion
-        ? 0
-        : Math.sin(this.phaseElapsedMs * 0.0055) * 0.016;
-      this.ballPos = {
-        x: zones.hitZone.x,
-        y: zones.hitZone.y + hover,
-        z: zones.hitZone.z,
+      this.ball = {
+        ...bounce,
+        y:
+          BALL_RADIUS +
+          0.165 * (1 - Math.exp(-this.elapsed / 135)) +
+          (this.options.reducedMotion
+            ? 0
+            : 0.019 * Math.sin(this.elapsed / 165)),
       };
-
-      if (
-        !this.options.noCountdown &&
-        this.phaseElapsedMs >= this.options.waitTimeoutMs
-      ) {
-        this.phase = "missed";
-        this.resumePhase = "missed";
-        this.phaseElapsedMs = 0;
-        this.missCount += 1;
-        this.streak = 0;
-        const missKey = `miss_${this.activeCycleId}_${this.missCount}`;
-        if (this.activeSessionId && !this.scoredCycleIds.has(missKey)) {
-          this.scoredCycleIds.add(missKey);
-          outcome = {
-            sessionId: this.activeSessionId,
-            cycleId: missKey,
-            outcome: "miss",
-          };
+      if (this.openingMs) {
+        this.openingMs += dt;
+        if (
+          this.openingMs >= 450 &&
+          this.openingSamples >= 2 &&
+          this.lost < 180
+        ) {
+          this.strike();
+          return "paddle_hit";
         }
+      } else if (
+        this.elapsed >= this.level.window &&
+        this.lost < 230 &&
+        this.lastInputValid
+      ) {
+        this.result = "miss";
+        this.counts.miss++;
+        this.launch = this.ball;
+        this.enter("result");
       }
     } else if (this.phase === "returning") {
-      const t = clamp01(this.phaseElapsedMs / RETURN_DURATION_MS);
-      if (t < RETURN_BOUNCE_T) {
-        // 回球第一段：本方击球点 → 高弧线过网 → 落对面台面
-        const u = t / RETURN_BOUNCE_T;
-        const x = lerp(zones.hitZone.x, zones.opponentBounce.x, u);
-        const z = lerp(zones.hitZone.z, zones.opponentBounce.z, u);
-        const linearY = lerp(zones.hitZone.y, BALL_RADIUS, u);
-        const arcY = 4 * 0.28 * u * (1 - u);
-        this.ballPos = { x, y: linearY + arcY, z };
-      } else {
-        if (!this.bounceEmittedInPhase) {
-          this.bounceEmittedInPhase = true;
-          soundCue = "bounce";
-          this.ripples.push({
-            x: zones.opponentBounce.x,
-            z: zones.opponentBounce.z,
-            ageSec: 0,
-            maxAgeSec: 0.65,
-            tone: "opponent",
-          });
+      const net = this.result === "net";
+      const t = this.elapsed / (net ? 630 : 1470 - this.power * 5);
+      const end = net
+        ? { x: this.launch.x * 0.58, y: 0.105, z: BALL_RADIUS }
+        : {
+            x: -this.launch.x * 0.62,
+            y: BALL_RADIUS,
+            z:
+              this.result === "out"
+                ? -1.84
+                : -0.48 - (this.power - this.level.low) * 0.015,
+          };
+      this.ball = arc(this.launch, end, t, net ? 0.055 : 0.285);
+      if (t >= 1) {
+        this.ripple("bounce");
+        this.launch = this.ball;
+        this.enter("result");
+        return "bounce";
+      }
+    } else if (this.phase === "result") {
+      const net = this.result === "net";
+      const t = this.elapsed / 880;
+      this.ball = arc(
+        this.launch,
+        {
+          ...this.launch,
+          y: net ? BALL_RADIUS : -0.65,
+          z:
+            this.launch.z + (net ? 0.4 : this.result === "miss" ? 1.18 : -1.32),
+        },
+        t,
+        net ? 0.04 : 0.38,
+      );
+      if (this.elapsed >= 1650) {
+        if (this.played >= BALLS) {
+          this.enter("done");
+          return "complete";
         }
-        // 回球第二段：对面台面弹起 → 对手球拍接住
-        const u = (t - RETURN_BOUNCE_T) / (1 - RETURN_BOUNCE_T);
-        const ease = smoothstep(u);
-        const x = lerp(zones.opponentBounce.x, zones.opponentServe.x, ease);
-        const z = lerp(zones.opponentBounce.z, zones.opponentServe.z, ease);
-        const y = lerp(BALL_RADIUS, zones.opponentServe.y, ease) + 4 * 0.06 * u * (1 - u);
-        this.ballPos = { x, y, z };
-      }
-
-      this.pushTrail();
-
-      if (t >= 1) {
-        // 对手稳稳接住，立刻发出下一颗慢球，形成流畅连贯的对打节奏
-        this.startServe();
-        soundCue = "opponent_hit";
-      }
-    } else if (this.phase === "missed") {
-      const t = clamp01(this.phaseElapsedMs / MISS_DURATION_MS);
-      this.ballPos = {
-        x: zones.hitZone.x,
-        y: Math.max(-0.22, zones.hitZone.y - t * 0.44),
-        z: zones.hitZone.z + t * 0.36,
-      };
-      if (t >= 1) {
-        this.startServe();
-        soundCue = "opponent_hit";
+        this.resetBall();
+        this.enter("ready");
       }
     }
-
-    return { outcome, soundCue };
+    return null;
   }
-
-  private pushTrail(): void {
-    if (this.options.reducedMotion) return;
-    this.ballTrail.push({ ...this.ballPos });
-    if (this.ballTrail.length > TRAIL_MAX_POINTS) {
-      this.ballTrail.shift();
+  private hint() {
+    if (this.risk) return "已因不适暂停，请结束本轮";
+    if (this.paused) return "已暂停，继续后重新就位";
+    if (this.phase === "intro") return "先轻握，再移动，最后张开";
+    if (this.phase === "countdown") return "掌心放进画面，准备接球";
+    if (this.phase === "done") return "本轮结束";
+    if (this.phase === "returning") return "已击球，看落点";
+    if (this.result)
+      return {
+        good: "好球！保持这个幅度",
+        net: "下网了，下次多张开一点",
+        out: "出界了，下次少张开一点",
+        miss: "漏接了，下一球先握拳对准",
+      }[this.result];
+    if (this.wrongHand)
+      return "请换回" + (this.options.hand === "left" ? "左手" : "右手");
+    if (this.lost > 350 || this.phase === "ready")
+      return this.replay
+        ? "手掌回到镜头内，这球重新发"
+        : "让手掌完整入镜，准备发球";
+    if (this.openingMs) return "保持张开，正在击球";
+    if (this.early) return "张早了，重新轻握对准";
+    if (!this.grip) return "轻轻握拳，准备接球";
+    if (!this.alignedGrip) {
+      const dx = this.target.x - this.palm.x,
+        dz = this.target.z - this.palm.z;
+      return (
+        "保持握拳，向" +
+        (Math.abs(dx) > Math.abs(dz)
+          ? dx > 0
+            ? "右"
+            : "左"
+          : dz > 0
+            ? "下"
+            : "上") +
+        "移到黄圈"
+      );
     }
+    return this.phase === "serving" ? "已对准，等球落台" : "现在张开手掌！";
   }
-
-  getRenderState(): TableTennisRenderState {
-    const zones = fixedZoneForHand(this.options.hand);
-    const side = this.options.hand === "left" ? -1 : 1;
-
-    // 球拍固定对齐落点，随屈曲后引（z 增大、x 外展）、挥拍前推（z 减小）
-    const windupZ = this.playerWindup * 0.22;
-    const windupX = side * this.playerWindup * 0.1;
-    const swingZ = -this.playerSwing * 0.28;
-    const swingY = this.playerSwing * 0.055;
-
-    const playerPaddlePos: Vec3Tuple = {
-      x: zones.hitZone.x + side * 0.15 + windupX,
-      y: zones.hitZone.y + 0.01 + swingY,
-      z: zones.hitZone.z + 0.26 + windupZ + swingZ,
-    };
-
-    const opponentPaddlePos: Vec3Tuple = {
-      x: zones.opponentServe.x,
-      y: zones.opponentServe.y + 0.02,
-      z: zones.opponentServe.z - 0.09 + this.opponentSwing * 0.16,
-    };
-
-    const waitRemainingRatio =
-      this.phase === "waiting_hit" && !this.options.noCountdown
-        ? clamp01(1 - this.phaseElapsedMs / this.options.waitTimeoutMs)
-        : null;
-
-    const cueText =
-      this.phase === "frozen"
-        ? "球台已冻结 · 就位后继续"
-        : this.phase === "waiting_ready"
-          ? "伸直目标指准备接球"
-          : this.phase === "serving"
-            ? "来球啦 · 准备弯曲蓄力"
-            : this.phase === "waiting_hit"
-              ? this.flexedArmed
-                ? "蓄力到位 · 伸直手指挥拍！"
-                : "球在等你 · 弯曲目标指拉拍"
-              : this.phase === "returning"
-                ? "好球！漂亮回击"
-                : "没关系 · 下一球慢慢来";
-
+  getRenderState() {
+    const swing =
+      this.phase === "returning" ? Math.max(0, 1 - this.elapsed / 360) : 0;
+    const contact =
+      this.phase === "returning"
+        ? swing
+        : clamp((this.openingMs - 315) / 135, 0, 1);
+    const aim = { ...this.palm };
+    const paddle = arc(
+      { x: aim.x, y: 0.115, z: aim.z + 0.205 },
+      { ...this.target, y: 0.195, z: this.target.z + 0.018 },
+      contact,
+      0,
+    );
     return {
       phase: this.phase,
-      resumePhase: this.resumePhase,
-      hand: this.options.hand,
-      ballPos: { ...this.ballPos },
-      ballTrail: this.options.reducedMotion ? [] : [...this.ballTrail],
-      targetBouncePos: { ...zones.targetBounce },
-      hitZonePos: { ...zones.hitZone },
-      playerPaddle: {
-        pos: playerPaddlePos,
-        windup: this.playerWindup,
-        swing: this.playerSwing,
-      },
+      countdown: Math.max(1, 3 - Math.floor(this.elapsed / 1000)),
+      paused: this.paused,
+      risk: this.risk,
+      tracked: this.lost < 350,
+      wrongHand: this.wrongHand,
+      cueText: this.hint(),
+      power: this.power,
+      result: this.result,
+      activeMs: this.activeMs,
+      counts: { ...this.counts },
+      played: this.played,
+      closed: this.grip,
+      aligned: this.alignedGrip,
+      opening: !!this.openingMs,
+      radius: this.level.radius,
+      targetBouncePos: { ...this.target },
+      waitRemainingRatio:
+        this.phase === "waiting_hit"
+          ? Math.max(0, 1 - this.elapsed / this.level.window)
+          : null,
+      ballPos: this.ball,
+      ballTrail: this.trail,
+      ripples: this.ripples,
+      aim,
+      playerPaddle: { pos: paddle, windup: this.grip ? 1 : 0, swing },
       opponentPaddle: {
-        pos: opponentPaddlePos,
-        swing: this.opponentSwing,
+        pos: { ...serve, z: serve.z - 0.06 },
+        swing:
+          this.phase === "serving" ? Math.max(0, 1 - this.elapsed / 350) : 0,
       },
-      ripples: [...this.ripples],
-      hitCount: this.hitCount,
-      missCount: this.missCount,
-      streak: this.streak,
-      waitRemainingRatio,
-      cueText,
     };
   }
 }

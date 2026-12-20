@@ -364,27 +364,32 @@ export function buildOfflineReply(
   const budget = statedMinutes(q) ?? pref.minutes;
   if (task && budget != null && budget < 3)
     return answer("knowledge","时间有限","完整任务可能超出可用时间，可以先了解玩法。");
-  if (task && /拇指/.test(q)) return answer("knowledge","拇指不支持单指屈伸","单指跟练和乒乓仅支持食指到小指，不会改为整手任务。");
+  if (task && /拇指/.test(q)) return answer("knowledge","拇指不支持单指屈伸","单指跟练仅支持食指到小指，不会改为整手任务。");
   if (/取景失败|追踪不到|手出框|丢手/.test(q) || (task && pref.reason === "tracking" && !requested && !play && !quiet))
     return explain("tracking", pref.reason === "tracking" ? "上次反馈取景困难" : undefined);
   if (task && pref.reason === "time" && budget == null)
     return answer("knowledge","先确认可用时间","上次反馈时间不足，今天大约有几分钟？");
   const generic = /今天|练什么|推荐|上次|下次/.test(q) && !/常规|轻柔|进阶/.test(q);
-  if (task && (requested || play || quiet || /单指/.test(q) || (generic && (pref.view || pref.finger || pref.reason === "pace")))) {
+  const limited = /只能|只练|仅练|只想练|单指/.test(q);
+  if (!quiet && (play || (task && generic && !requested && pref.view==="table_tennis"))) {
+    if (limited) return answer("knowledge","需要整手活动","掌控乒乓需要整手握拳和张开。只练一根手指时请选单指跟练。");
+    const doc = product("tennis");
+    const basis = pref.reason==="pace" ? "上次反馈节奏太快，建议选轻松和固定落点" :
+      !play ? "采用你保存的玩法偏好" : undefined;
+    return answer("task",side+" · 掌控乒乓",doc.snippet,["start","decline"],
+      {view:"table_tennis",basis},[doc]);
+  }
+  if (task && (requested || quiet || /单指/.test(q) || (generic && (pref.view || pref.finger || pref.reason === "pace")))) {
     const finger = requested ?? pref.finger;
-    const slow = pref.reason === "pace" ? "上次你觉得节奏太快，本次可选无倒计时回球或安静跟练。" : "";
+    const slow = pref.reason === "pace" ? "上次你觉得节奏太快，本次可以选安静跟练。" : "";
     if (!finger) return answer("knowledge","选择目标指",slow + "今天想用" + side + "的食指、中指、无名指还是小指？");
     const label = side + FINGER_NAMES_ZH[finger];
     const budgetText = budget ? "本次可用 " + budget + " 分钟。" : "";
     if (!loadFingerCalibration(hand, finger)) return answer("calibration", "先了解" + label,
       budgetText + slow + "缺少该指的有效记录。请打开单指跟练，完成可见的屈伸并结束，建立该指参考范围。",["calibrate"],{finger});
-    const tennis = !quiet && (play || pref.view === "table_tennis");
-    const basis = pref.reason === "pace" ? "上次反馈节奏太快" :
-      pref.view && !quiet && !play ? "采用你保存的玩法偏好" : undefined;
-    const doc = product(tennis ? "tennis" : "single");
-    return answer("task", label + (tennis ? " · 指尖乒乓" : " · 单指跟练"),
-      budgetText + doc.snippet + "沿用当前目标，不增加训练量。",["start","decline"],
-      {finger, view:tennis ? "table_tennis" : "guided", basis}, [doc]);
+    const doc = product("single");
+    return answer("task",label+" · 单指跟练",budgetText+doc.snippet,["start","decline"],
+      {finger,view:"guided",basis:pref.reason==="pace"?"上次反馈节奏太快":undefined},[doc]);
   }
   if (/怎么做|怎么练|如何|玩法/.test(q) && !/计划|方案/.test(q)) {
     const known = productDocs.find(d => d.tags.some(t => q.includes(t)));

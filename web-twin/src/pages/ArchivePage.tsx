@@ -1,3 +1,6 @@
+import { captureLogin } from "../storage/authStore";
+import { collectGames, gameCatalog, gameDuration, gameStats } from "../storage/gameActivity";
+import { GameStats } from "./GamesPage";
 import { singleFingerKey } from "../storage/localArchive";
 /**
  * P06 本地康复档案与 3D 动作回放（对齐 ai_raozhirou_p06_archive.svg）：
@@ -31,14 +34,17 @@ import {
 import {
   hydrateReplayFrames,
   queueCloudDeleteAndFlush,
+  pendingArchiveCount,
   syncAllForCurrentUser,
 } from "../storage/cloudSync";
 import {
   clearLocalArchive,
   computeArchiveSummary,
   deleteSessionRecord,
-  formatShortDate,
+  formatShortDate, formatHourMinute,
   loadSessionRecords,
+  tennisRounds,
+  loadArchiveEntries,
 } from "../storage/localArchive";
 import { clearPracticeRecords, handLabelZh } from "../training/baselineStore";
 import { FINGER_REFERENCE_ROM_DEG } from "../training/fingerMetrics";
@@ -51,23 +57,25 @@ import type {
 } from "../types/protocol";
 
 type HandFilter = "all" | TrainingHand;
-type ModeFilter = "all" | TaskMode;
+type ModeFilter = "all" | "games" | TaskMode;
 
 const MODE_FILTER_OPTIONS: ReadonlyArray<{ key: ModeFilter; label: string }> = [
   { key: "all", label: "全部项目" },
   { key: "twin_extension", label: "五指伸展" },
   { key: "twin_pinch", label: "拇指对指" },
   { key: "twin_single_finger", label: "单指屈伸" },
-  { key: "game_orchard", label: "抓取苹果" },
+  { key: "games", label: "趣味游戏" },
 ];
 
 export function ArchivePage({
+  initialGamesHand,
   onStartTraining,
   currentUser,
   loginMode,
   onSwitchUser,
   onLogout,
 }: {
+  initialGamesHand?: TrainingHand;
   onStartTraining: () => void;
   currentUser?: AuthUserProfile;
   loginMode?: "cloud" | "offline";
@@ -77,8 +85,13 @@ export function ArchivePage({
   const [records, setRecords] = useState<LocalSessionRecord[]>(() =>
     loadSessionRecords()
   );
-  const [handFilter, setHandFilter] = useState<HandFilter>("all");
-  const [modeFilter, setModeFilter] = useState<ModeFilter>("all");
+  const [handFilter, setHandFilter] = useState<HandFilter>(initialGamesHand??"all");
+  const [modeFilter, setModeFilter] = useState<ModeFilter>(initialGamesHand?"games":"all");
+  const [gameLimit,setGameLimit]=useState(6);
+  const localTennis = tennisRounds();
+  const totalRecords = records.length+localTennis.length;
+  const games=gameStats(collectGames(records,localTennis),handFilter);
+  const showGames = modeFilter==="games" || (modeFilter==="all" && games.rounds.length>0);
   const [range, setRange] = useState<"4w" | "all">("4w");
   const [romFinger, setRomFinger] = useState(0);
   const [clinInfoOpen, setClinInfoOpen] = useState(false);
@@ -89,7 +102,7 @@ export function ArchivePage({
   } | null>(null);
   const [loadingReplayId, setLoadingReplayId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<
-    null | { kind: "single"; record: LocalSessionRecord } | { kind: "all" }
+    null | { kind: "single"; record: Pick<LocalSessionRecord,"handedness"|"createdAt"|"modeLabel"|"hasReplay"|"sessionId"> & {mode:string} } | { kind: "all" }
   >(null);
   const [toast, setToast] = useState<string | null>(null);
   const [syncState, setSyncState] = useState<"syncing" | "synced" | "offline">(
@@ -97,13 +110,17 @@ export function ArchivePage({
   );
 
   const runSilentSync = useCallback(async (manual = false) => {
+    const current = captureLogin();
     setSyncState("syncing");
     const result = await syncAllForCurrentUser();
+    if (!current()) return;
     setRecords(result.records);
     setSyncState(result.reachable ? "synced" : "offline");
     if (manual) {
       if (!result.reachable) {
-        setToast("暂未连接云端，本地档案已安全保存");
+        setToast("同步未完成，已保留本地档案");
+      } else if (result.pendingCount) {
+        setToast(`仍有 ${result.pendingCount} 条变更待同步`);
       } else if (result.uploadedCount > 0 || result.pulledCount > 0) {
         setToast(
           `同步完成：上传 ${result.uploadedCount} 条，拉取 ${result.pulledCount} 条`
@@ -116,7 +133,10 @@ export function ArchivePage({
 
   useEffect(() => {
     setRecords(loadSessionRecords());
+    const refresh = () => setRecords(loadSessionRecords());
+    window.addEventListener("handrehab-archive-change", refresh);
     void runSilentSync(false);
+    return () => window.removeEventListener("handrehab-archive-change", refresh);
   }, [runSilentSync]);
 
   useEffect(() => {
@@ -131,7 +151,7 @@ export function ArchivePage({
     () =>
       records.filter(
         (r) =>
-          (handFilter === "all" || r.handedness === handFilter) &&
+          r.mode!=="game_orchard" && (handFilter === "all" || r.handedness === handFilter) &&
           (modeFilter === "all" || r.mode === modeFilter)
       ),
     [records, handFilter, modeFilter]
@@ -204,37 +224,44 @@ export function ArchivePage({
   };
 
   const confirmDelete = async () => {
+    const current = captureLogin();
     const target = deleteTarget;
     if (!target) return;
     setDeleteTarget(null);
     if (target.kind === "all") {
-      const allIds = records.map((r) => r.sessionId);
+      const allIds = loadArchiveEntries().map((r) => r.sessionId);
+      const sync = queueCloudDeleteAndFlush(allIds);
       await clearLocalArchive();
+      if (!current()) return;
       clearPracticeRecords();
       setRecords([]);
-      void queueCloudDeleteAndFlush(allIds);
+      void sync.then(() => {
+        if (current()) setRecords(loadSessionRecords());
+      });
       setToast("已清空全部档案");
       return;
     }
     const deletedHand = target.record.handedness;
     const deletedId = target.record.sessionId;
+    const sync = queueCloudDeleteAndFlush([deletedId]);
     const remaining = await deleteSessionRecord(deletedId);
+    if (!current()) return;
     if (
+      target.record.mode === "baseline_rom" &&
       !remaining.some(
-        (r) => r.mode === "baseline_rom" && r.handedness === deletedHand
+        (r) => r.mode === "baseline_rom" && r.handedness === deletedHand,
       )
     ) {
       clearPracticeRecords(deletedHand);
     }
     setRecords(remaining);
-    void queueCloudDeleteAndFlush([deletedId]);
+    void sync.then(() => {
+      if (current()) setRecords(loadSessionRecords());
+    });
     setToast("已删除该条记录");
   };
 
-  const pendingSyncCount = useMemo(
-    () => records.filter((r) => r.assessment.syncStatus !== "synced").length,
-    [records]
-  );
+  const pendingSyncCount = pendingArchiveCount();
 
   const visionSources = useMemo(() => {
     const s = new Set<string>();
@@ -323,7 +350,7 @@ export function ArchivePage({
       <header className="p6-header">
         <h1>康复档案</h1>
         <div className="p6-header-right">
-          {records.length > 0 && (
+          {totalRecords > 0 && (
             <button
               type="button"
               className="p6-clear-btn"
@@ -336,7 +363,7 @@ export function ArchivePage({
           <button
             type="button"
             className={`p6-sync-pill is-${syncState}`}
-            disabled={syncState === "syncing"}
+            disabled={syncState === "syncing" || loginMode === "offline"}
             onClick={() => void runSilentSync(true)}
           >
             {syncState === "syncing" ? (
@@ -347,7 +374,7 @@ export function ArchivePage({
               <CloudOff size={12} />
             )}
             <span>
-              {syncState === "syncing"
+              {loginMode === "offline" ? "仅本机" : syncState === "syncing"
                 ? "同步中…"
                 : pendingSyncCount > 0
                   ? `待同步 ${pendingSyncCount}`
@@ -397,13 +424,14 @@ export function ArchivePage({
         ))}
       </div>
 
+      {modeFilter!=="games" && <>
       <section className="p6-stats" aria-label="累计统计">
         <div className="p6-stat">
-          <strong>{summary.totalSessions}</strong>
+          <strong>{summary.totalSessions+(showGames?games.rounds.length:0)}</strong>
           <span>累计训练(次)</span>
         </div>
         <div className="p6-stat">
-          <strong>{summary.totalMinutes}</strong>
+          <strong>{showGames ? Math.max(1,Math.round((games.seconds+filteredRecords.reduce((sum,r)=>sum+r.assessment.durationSec,0))/60)) : summary.totalMinutes}</strong>
           <span>总时长(分)</span>
         </div>
         <div className="p6-stat is-accent">
@@ -532,6 +560,31 @@ export function ArchivePage({
         </p>
       </section>
 
+      </>}
+      {showGames && <section className="p6-card" aria-label="趣味游戏">
+        <div className="p6-card-head"><h2>趣味游戏</h2><span className="p6-sub-hint">近七天局数</span></div>
+        <GameStats stats={games}/>
+        <p className="p6-sub-hint">所有玩法合并统计，游戏成绩不参与康复趋势。</p>
+        {games.rounds.length===0 && <p>还没有保存过游戏记录。</p>}
+        {games.rounds.slice(0,gameLimit).map(g=>{
+          const rec=g.record;
+          const name=gameCatalog.find(item=>item.id===g.game)?.name;
+          return <article className="fun-round" key={g.id}>
+            <div><strong>{name} · {handLabelZh(g.hand)}</strong><small>{formatShortDate(g.at)} {formatHourMinute(g.at)}</small></div>
+            <p>{g.detail}</p>
+            <div><small>{gameDuration(g.seconds)} · {g.synced?"已同步":loginMode==="offline"?"本机":"待同步"}</small>
+              <span style={{flex:1}}/>
+              {rec?.hasReplay && <button onClick={()=>void openReplay(rec)}><Play size={13}/>回放</button>}
+              <button aria-label={"删除"+name+"记录"} onClick={()=>{
+                if(rec) return setDeleteTarget({kind:"single",record:rec});
+                setDeleteTarget({kind:"single",record:{sessionId:g.id,mode:"game_table_tennis",modeLabel:"掌控乒乓",createdAt:g.at,handedness:g.hand,hasReplay:false}});
+              }}><Trash2 size={15}/></button>
+            </div>
+          </article>;
+        })}
+        {gameLimit<games.rounds.length && <button className="p6-collapse-all-btn" onClick={()=>setGameLimit(n=>n+10)}>查看更多</button>}
+      </section>}
+      {modeFilter!=="games" && (filteredRecords.length>0 || !showGames) &&
       <section className="p6-card" aria-label="近期训练记录">
         <div className="p6-card-head">
           <div className="p6-head-left">
@@ -554,7 +607,7 @@ export function ArchivePage({
             <Activity size={28} />
             <p>
               {handFilter === "all"
-                ? "完成一次手部评估、五指伸展、对指或抓取苹果训练后，报告与 3D 动作录像将自动保存在这里。"
+                ? "完成一次手部评估、五指伸展或对指训练后，报告与 3D 动作录像将自动保存在这里。"
                 : `暂无${handLabelZh(handFilter)}训练记录，可切换首页至${handLabelZh(handFilter)}开始训练。`}
             </p>
             <button
@@ -662,7 +715,7 @@ export function ArchivePage({
             })}
           </div>
         )}
-      </section>
+      </section>}
 
       {currentUser && onSwitchUser && onLogout && (
         <section className="p6-card" aria-label="账号管理与切换">
@@ -745,15 +798,16 @@ export function ArchivePage({
 
       <BottomSheet
         open={deleteTarget !== null}
-        title={deleteTarget?.kind === "all" ? "清空本地康复档案" : "删除训练记录"}
+        title={deleteTarget?.kind === "all" ? "清空康复档案" : "删除训练记录"}
         onClose={() => setDeleteTarget(null)}
       >
         <p className="sheet-lead">
           {deleteTarget?.kind === "all"
-            ? `确定要删除全部 ${records.length} 条记录及对应的 3D 动作回放吗？`
+            ? `确定要删除全部 ${totalRecords} 条记录（包括趣味游戏）及对应的 3D 动作回放吗？`
             : deleteTarget
-              ? `确定删除「${formatShortDate(deleteTarget.record.createdAt)} · ${deleteTarget.record.modeLabel}」及其 3D 回放吗？`
+              ? `确定删除「${formatShortDate(deleteTarget.record.createdAt)} · ${deleteTarget.record.modeLabel}」${deleteTarget.record.hasReplay?"及其 3D 回放":""}吗？`
               : ""}
+          {loginMode==="cloud" && "联网后将同步删除此账号的云端记录。"}
         </p>
         <div className="sheet-actions">
           <button

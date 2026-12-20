@@ -17,7 +17,7 @@ import type {
 import { handLabelZh, type HandBaseline } from "./baselineStore";
 import { resolveExtensionConfig } from "./extensionTracker";
 
-export type DynamicTaskKind = "extension" | "pinch" | "orchard";
+export type DynamicTaskKind = "extension" | "pinch" | "games";
 
 export interface DynamicTaskItem {
   id: string;
@@ -77,6 +77,7 @@ export function buildTodayPlanState(params: {
   adoptedPrescription: RehabPrescription | null;
   handRecords: readonly LocalSessionRecord[];
   todayRecords: readonly LocalSessionRecord[];
+  playedToday?: boolean;
   preferredMinutes: number | null;
   /** When true (e.g. PlanDetailPage previewing a candidate), renders tasks even if uncalibrated. */
   previewCandidate?: RehabPrescription | null;
@@ -151,7 +152,7 @@ export function buildTodayPlanState(params: {
   const todayModes = new Set(todayRecords.map((r) => r.mode));
   const doneExt = todayModes.has("twin_extension");
   const donePinch = todayModes.has("twin_pinch");
-  const doneOrchard = todayModes.has("game_orchard");
+  const doneGames = params.playedToday ?? todayModes.has("game_orchard");
 
   const tasks: DynamicTaskItem[] = [
     {
@@ -191,18 +192,18 @@ export function buildTodayPlanState(params: {
 
   if (taskCount >= 3) {
     tasks.push({
-      id: "task-orchard",
-      kind: "orchard",
-      title: "抓取苹果游戏",
-      cue: "整手抓放练习 · 随时可暂停",
+      id: "task-games",
+      kind: "games",
+      title: "趣味游戏",
+      cue: "任选一款游戏练习",
       estMinutes: mins[2],
-      targetReps: 8,
-      completed: doneOrchard,
+      targetReps: 1,
+      completed: doneGames,
       accent: "rose",
       steps: [
-        "张开手掌靠近果园中的红苹果。",
-        "五指平稳合拢抓住苹果，避免甩腕代偿。",
-        "轻移至下方果篮处松手释放。",
+        "在趣味游戏中选择一种玩法。",
+        "跟随示范练习，觉得不适可随时停止。",
+        "保存一局记录即可完成今天的游戏任务。",
       ],
     });
   }

@@ -117,7 +117,7 @@ export function fingerFromText(text: string): FourFinger | undefined {
 }
 
 export function memoryLabel(m: Preference) {
-  return [m.view === "table_tennis" ? "指尖乒乓" : m.view ? "安静跟练" : "",
+  return [m.view === "table_tennis" ? "掌控乒乓" : m.view ? "安静跟练" : "",
     m.finger && ["", "食指","中指","无名指","小指"][m.finger],
     m.minutes && m.minutes + " 分钟", m.reason && reasons[m.reason]].filter(Boolean).join(" · ");
 }

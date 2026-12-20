@@ -135,7 +135,7 @@ const DIFFICULTY_TIERS: readonly {
   {
     level: 2,
     title: "常规稳步档",
-    desc: "适合日常稳定锻炼，五指开合搭配抓取苹果",
+    desc: "适合日常稳定锻炼，五指开合搭配趣味游戏",
   },
   {
     level: 3,
@@ -166,9 +166,9 @@ export function AssistantPage({
     [allRecords, hand]
   );
   const latestRecord = handRecords[0] ?? null;
-  const latestAssessment = handRecords.find(r => r.mode !== "twin_single_finger")?.assessment ?? null;
+  const latestAssessment = handRecords.find(r => r.mode !== "twin_single_finger" && r.mode !== "game_orchard")?.assessment ?? null;
   const recentScores = useMemo(
-    () => handRecords.filter(r => r.mode !== "twin_single_finger").slice(0, 6).map((r) => r.assessment.overall),
+    () => handRecords.filter(r => r.mode !== "twin_single_finger" && r.mode !== "game_orchard").slice(0, 6).map((r) => r.assessment.overall),
     [handRecords]
   );
   const baseline = useMemo(() => loadBaseline(hand), [hand]);
@@ -516,7 +516,7 @@ export function AssistantPage({
     const last = messages.at(-1);
     const nextView = last?.pendingView;
     const query = nextView && /^(左手|右手)?(食指|中指|无名指|小指)[。！]?$/.test(trimmed)
-      ? "我想练" + trimmed + (nextView === "table_tennis" ? "指尖乒乓" : "单指跟练") : trimmed;
+      ? "我想练" + trimmed + (nextView === "table_tennis" ? "掌控乒乓" : "单指跟练") : trimmed;
     const history = messages.filter(m => !m.preference && !m.card?.basis && !m.preferenceHandled &&
       !(m.role === "user" && preferenceFromText(m.text)));
     const historyTurns = extractRecentHistoryTurns(history);
@@ -548,7 +548,7 @@ export function AssistantPage({
     const replyId = `cloud_${Date.now()}`;
     let usedStreamSpeaker = false;
 
-    if (local.safetyTriggered || careQuestion(query) || (memory.dirty && !isOfflineOnlySession()) || (planBlocked && local.card?.kind !== "review")) {
+    if (local.card?.view === "table_tennis" || /乒乓|打球|回球/.test(query) || local.safetyTriggered || careQuestion(query) || (memory.dirty && !isOfflineOnlySession()) || (planBlocked && local.card?.kind !== "review")) {
       replyMsg = local;
     }
     if (!replyMsg && !isOfflineOnlySession() && health.reachable && !hasDiscomfort(query)) {
@@ -798,7 +798,7 @@ export function AssistantPage({
   const updateMessage = (msg: AssistantMessage, patch: Partial<AssistantMessage>) =>
     commitMessages(messages.map(m => m.id === msg.id ? {...m, ...patch} : m));
 
-  const activate = (msg: AssistantMessage, action: "start" | "detail" | "adopt", alternate = false) => {
+  const activate = (msg: AssistantMessage, action: "start" | "detail" | "adopt") => {
     if (busy || !login() || !canActivate(msg, hand, planBlocked)) {
       setVoiceToast("当前状态已变化，请重新询问后确认");
       return;
@@ -812,10 +812,9 @@ export function AssistantPage({
       setVoiceToast("需要在手机端使用摄像头，桌面仿真不能建立个人记录");
       return;
     }
+    if (msg.card?.view === "table_tennis") return navigate("/table-tennis?hand="+hand);
     if (!msg.card?.finger) return onStartAssessment?.();
-    const tennis = msg.card.kind === "task" && ((msg.card.view === "table_tennis") !== alternate);
-    const route = tennis ? "/table-tennis?wait=1" : "/twin?mode=single_finger&entry=train";
-    navigate(route + "&hand=" + hand + "&finger=" + msg.card.finger);
+    navigate("/twin?mode=single_finger&entry=train&hand=" + hand + "&finger=" + msg.card.finger);
   };
 
   // Open the report for the same hand without uploading a new message or
@@ -1106,7 +1105,7 @@ export function AssistantPage({
 
         <div className="coach-prompts">
           <button type="button" disabled={busy} onClick={()=>void appendAndQuery("今天练什么？")}>今天练什么</button>
-          <button type="button" disabled={busy} onClick={()=>void appendAndQuery("我想打指尖乒乓")}>指尖乒乓</button>
+          <button type="button" disabled={busy || planBlocked} onClick={()=>navigate("/games?hand="+hand)}>趣味游戏</button>
           <button type="button" disabled={busy} onClick={()=>void appendAndQuery("手总是出框怎么办？")}>取景帮助</button>
         </div>
         {memory.enabled && memoryLabel(memory) && <button type="button" className="coach-link"
@@ -1173,9 +1172,7 @@ export function AssistantPage({
               {active && !msg.planCard && <div className="coach-actions">
                 <button type="button" disabled={busy} onClick={() => activate(msg,"start")}>
                   {card?.kind === "calibration" ? card.finger ? "打开单指校准跟练" : "去校准"
-                    : card?.view === "table_tennis" ? "开始慢速回球" : "开始单指跟练"}</button>
-                {card?.kind === "task" && <button type="button" disabled={busy} onClick={() => activate(msg,"start",true)}>
-                  {card.view === "table_tennis" ? "改为安静跟练" : "改为慢速回球"}</button>}
+                    : card?.view === "table_tennis" ? "选择难度与落点" : "开始单指跟练"}</button>
               </div>}
               {actionable && !active && <small className="coach-basis">{msg.dismissed ? "已跳过本次建议" : isAdopted ? "已采纳到首页" :
                 planBlocked ? "已暂停训练操作" : "记录或偏好有变化，请重新询问"}</small>}

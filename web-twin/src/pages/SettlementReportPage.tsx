@@ -58,7 +58,7 @@ const RADAR_AXES: readonly { key: keyof FiveDimScores; label: string }[] = [
   { key: "completion", label: "完成度" },
 ];
 
-export type NextTrainingStep = "extension" | "pinch" | "orchard";
+export type NextTrainingStep = "extension" | "pinch" | "games";
 
 export function SettlementReportPage({
   onBack,
@@ -105,7 +105,7 @@ export function SettlementReportPage({
     } else if (baseAssessment.mode === "twin_pinch") {
       clipId = "stage_done_pinch";
       fallbackText =
-        "拇指对指已完成，真棒！您可以保存本次记录，或者点击下方继续抓取苹果游戏。";
+        "拇指对指已完成，真棒！您可以保存本次记录，或者点击下方进入趣味游戏。";
     } else {
       clipId = "stage_done_all";
       fallbackText =
@@ -218,7 +218,7 @@ export function SettlementReportPage({
     }
   };
 
-  // 按标准三步链路推导下一项：五指伸展 -> 拇指对指 -> 抓取苹果游戏 -> 再练一轮
+  // 按标准三步链路推导下一项：五指伸展 -> 拇指对指 -> 趣味游戏 -> 再练一轮
   const nextStepInfo: {
     step: NextTrainingStep;
     label: string;
@@ -228,7 +228,7 @@ export function SettlementReportPage({
     enrichedAssessment.mode === "baseline_rom"
       ? { step: "pinch", label: "继续：拇指对指" }
       : enrichedAssessment.mode === "twin_pinch"
-        ? { step: "orchard", label: "继续：抓取苹果" }
+        ? { step: "games", label: "进入趣味游戏" }
         : { step: "extension", label: "再来一轮训练", isRestart: true };
 
   const handleSaveToArchive = async () => {
@@ -464,7 +464,8 @@ export function SettlementReportPage({
             },
             {
               label: "同步状态",
-              value: "仅保存在本机离线档案（local_only）",
+              value: pending ? "待保存，云端账号联网后自动同步" :
+                fallbackRecord?.assessment.syncStatus === "synced" ? "已同步" : "已保存在本机",
             },
           ]}
         />

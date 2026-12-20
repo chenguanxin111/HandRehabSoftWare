@@ -1,3 +1,4 @@
+import { isTennis, type ArchiveEntry, type TennisResult } from "../storage/tennisRounds";
 /**
  * 端云协同 HTTP 客户端（默认直连云服务器，保留 USB adb reverse `http://127.0.0.1:8000` 与局域网手动覆盖）：
  * - 所有云端调用均带超时与异常兜底，断网/未启动后端时返回 null，绝不阻塞端侧主流程；
@@ -14,7 +15,6 @@ import type {
   FiveDimAssessment,
   HandStateFrame,
   KnowledgeCitation,
-  LocalSessionRecord,
   RehabPrescription,
   TrainingHand,
 } from "../types/protocol";
@@ -638,10 +638,10 @@ export async function confirmCloudPrescription(
 
 /** 批量同步本地未上传的训练档案（可选携带抽样 3D 关键帧）到云端（幂等）。 */
 export async function syncLocalSessionsToCloud(
-  records: readonly LocalSessionRecord[],
-  framesBySessionId?: ReadonlyMap<string, readonly HandStateFrame[]>
-): Promise<{ syncedIds: string[] } | null> {
-  if (records.length === 0) return { syncedIds: [] };
+  records: readonly ArchiveEntry[],
+  framesBySessionId?: ReadonlyMap<string, readonly HandStateFrame[]>,
+): Promise<{ syncedIds: string[]; deletedIds: string[] } | null> {
+  if (records.length === 0) return { syncedIds: [], deletedIds: [] };
   const serverUrl = loadServerUrl();
   const userId = loadUserId();
 
@@ -655,8 +655,12 @@ export async function syncLocalSessionsToCloud(
       createdAt: r.createdAt,
       completedReps: r.completedReps,
       targetReps: r.targetReps,
-      assessment: r.assessment,
-      frames: framesBySessionId?.get(r.sessionId) ?? [],
+      ...(isTennis(r)
+        ? { game: r.game, frames: [] }
+        : {
+            assessment: r.assessment,
+            frames: framesBySessionId?.get(r.sessionId) ?? [],
+          }),
     })),
   };
 
@@ -670,14 +674,45 @@ export async function syncLocalSessionsToCloud(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     },
-    12000
+    12000,
   );
 
-  if (!data) return null;
-  return { syncedIds: data.results.map((item) => item.sessionId) };
+  if (!Array.isArray(data?.results)) return null;
+  const requested = new Set(payload.sessions.map((s) => s.sessionId));
+  const results = data.results.filter((r) => requested.has(r.sessionId));
+  return {
+    syncedIds: results
+      .filter((r) =>
+        ["created", "already_synced", "updated"].includes(r.status),
+      )
+      .map((r) => r.sessionId),
+    deletedIds: results
+      .filter((r) => r.status === "deleted")
+      .map((r) => r.sessionId),
+  };
+}
+
+interface GameHistoryPage {
+  sessions: CloudSessionItem[];
+  deleted: string[];
+  nextCursor: string | null;
+}
+export async function fetchCloudGamesPage(
+  after: string,
+): Promise<GameHistoryPage | null> {
+  const query = new URLSearchParams({ userId: loadUserId(), after });
+  const page = await fetchJsonWithTimeout<GameHistoryPage>(
+    `${loadServerUrl()}/api/sessions/games?${query}`,
+    { method: "GET" },
+    8000,
+  );
+  return Array.isArray(page?.sessions) && Array.isArray(page?.deleted)
+    ? page
+    : null;
 }
 
 export interface CloudSessionItem {
+  game?: TennisResult | null;
   sessionId: string;
   userId: string;
   mode: string;
@@ -692,26 +727,26 @@ export interface CloudSessionItem {
 
 /** 拉取当前用户在云端的全部训练会话摘要（供换机恢复与双向合并）。 */
 export async function fetchCloudSessions(
-  limit = 60
+  limit = 60,
 ): Promise<CloudSessionItem[] | null> {
   const serverUrl = loadServerUrl();
   const userId = encodeURIComponent(loadUserId());
   return fetchJsonWithTimeout<CloudSessionItem[]>(
-    `${serverUrl}/api/sessions?userId=${userId}&limit=${limit}`,
+    `${serverUrl}/api/sessions?userId=${userId}&limit=${limit}&excludeGames=true`,
     { method: "GET" },
-    8000
+    8000,
   );
 }
 
 /** 按需拉取某条云端训练记录的 3D 动作回放帧序列。 */
 export async function fetchCloudReplayFrames(
-  sessionId: string
+  sessionId: string,
 ): Promise<HandStateFrame[] | null> {
   const serverUrl = loadServerUrl();
   const data = await fetchJsonWithTimeout<{ frames?: HandStateFrame[] }>(
     `${serverUrl}/api/sessions/${encodeURIComponent(sessionId)}/replay`,
     { method: "GET" },
-    10000
+    10000,
   );
   if (!data || !Array.isArray(data.frames)) return null;
   return data.frames;
@@ -720,9 +755,9 @@ export async function fetchCloudReplayFrames(
 /** 删除云端训练记录；404 视为已删除返回 true，网络异常返回 false 保留墓碑重试。 */
 export async function deleteCloudSession(sessionId: string): Promise<boolean> {
   const resp = await fetchRawWithTimeout(
-    `${loadServerUrl()}/api/sessions/${encodeURIComponent(sessionId)}`,
+    `${loadServerUrl()}/api/sessions/${encodeURIComponent(sessionId)}${/^(tennis-|orchard_)/.test(sessionId) ? "?game=true" : ""}`,
     { method: "DELETE" },
-    5000
+    5000,
   );
   if (!resp) return false;
   return resp.ok || resp.status === 404;

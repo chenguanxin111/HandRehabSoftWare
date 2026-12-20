@@ -23,7 +23,7 @@ export function CoachMemoryPanel({ hand, memory }: {hand: TrainingHand; memory: 
       <label>偏好玩法
         <select aria-label="偏好玩法" value={memory.view ?? ""} onChange={e =>
           updateMemory(hand,{view:(e.target.value || null) as CoachMemory["view"],source:"settings"})}>
-          <option value="">不指定</option><option value="guided">安静跟练</option><option value="table_tennis">指尖乒乓</option>
+          <option value="">不指定</option><option value="guided">安静跟练</option><option value="table_tennis">掌控乒乓</option>
         </select>
       </label>
       <label>上次遇到的问题

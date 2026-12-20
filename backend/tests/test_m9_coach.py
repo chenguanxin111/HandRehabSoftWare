@@ -30,7 +30,9 @@ def test_m9_cards_and_consent(tmp_path: Path):
         request = {"message": "今天练什么？", "calibratedFingers":[1]}
         response = c.post(chat, headers=a, json=request).json()
         card = response["card"]
-        assert card["view"] == "table_tennis" and card["finger"] == 1 and "太快" in card["basis"]
+        assert card["view"] == "table_tennis" and card.get("finger") is None and "太快" in card["basis"]
+        assert "张掌" in card["summary"]
+        assert "start" not in c.post(chat, headers=a, json={"message":"只能练食指，想打球"}).json()["card"]["actions"]
         assert "start" in card["actions"] and response["citations"][0]["docId"] == "app_tennis"
         assert c.post(chat,headers=b,json={**request,"threadId":response["threadId"]}).status_code == 403
         assert c.post(chat,headers=a,json={"message":"我只能练中指，今天只有3分钟"}).json()["card"]["kind"] == "calibration"

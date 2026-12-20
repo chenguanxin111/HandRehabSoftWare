@@ -192,41 +192,54 @@ class RehabCoachService:
         if task and budget is not None and budget < 3:
             return reply("knowledge", "时间有限", "完整任务可能超出本次可用时间。可以先了解玩法，稍后再练。")
         if task and finger == 0:
-            return reply("knowledge", "拇指不支持单指屈伸", "单指跟练和乒乓仅支持食指到小指，不会自动改为整手任务。")
+            return reply("knowledge", "拇指不支持单指屈伸", "单指跟练仅支持食指到小指，不会自动改为整手任务。")
         if re.search("取景失败|追踪不到|手出框|丢手", text) or (task and prefs and prefs.reason == "tracking" and not (match or quiet or play)):
             return self._product_card(req, "tracking", "上次反馈取景困难" if prefs and prefs.reason == "tracking" else None)
         if task and prefs and prefs.reason == "time" and budget is None:
             return reply("knowledge", "先确认可用时间", "上次你反馈时间不够。今天大约有几分钟？")
         generic = bool(re.search("今天|练什么|推荐|上次|下次", text)) and not _infer_difficulty_override(text)
-        if task and (play or quiet or finger or "单指" in text or (prefs and generic and (prefs.view or prefs.finger or prefs.reason == "pace"))):
+        if not quiet and (play or (task and generic and not match and prefs and prefs.view == "table_tennis")):
+            if re.search("只能|只练|仅练|只想练|单指", text):
+                return reply("knowledge", "需要整手活动", "掌控乒乓需要整手握拳和张开。只练一根手指时请选单指跟练。")
+            doc = self._kb.get_by_id("app_tennis")
+            if not doc or doc.review_status != "product":
+                return reply("knowledge", "暂时缺少依据", "暂时没有可用的游戏说明。")
+            result = reply("task", hand + " · 掌控乒乓", doc.snippet, ["start", "decline"], [doc.doc_id])
+            result.citations = [doc.to_citation()]
+            result.card = result.card.model_copy(update={
+                "view": "table_tennis", "expiresAt": int(time.time()*1000) + 1800000,
+                "basis": "上次反馈节奏太快，建议选轻松和固定落点" if prefs and prefs.reason == "pace"
+                         else "采用你保存的玩法偏好" if not play else None,
+            })
+            return result
+        if task and (quiet or finger or "单指" in text or (prefs and generic and (prefs.view or prefs.finger or prefs.reason == "pace"))):
             if not finger and prefs:
                 finger = prefs.finger
             if not finger:
-                intro = "根据上次的节奏反馈，建议选无倒计时回球或安静跟练。" if prefs and prefs.reason == "pace" else ""
+                intro = "根据上次的节奏反馈，建议选安静跟练。" if prefs and prefs.reason == "pace" else ""
                 return reply("knowledge", "选择目标指", intro + f"今天想用{hand}的食指、中指、无名指还是小指？")
             label = hand + FINGER_NAMES_ZH[finger]
             prefix = f"本次可用 {budget} 分钟。" if budget else ""
             if prefs and prefs.reason == "pace":
-                prefix += "上次你觉得节奏太快，本次可以选择安静跟练或让球等你。"
+                prefix += "上次你觉得节奏太快，本次可以选择安静跟练。"
             if finger not in req.calibratedFingers:
                 response = reply("calibration", f"先了解{label}", prefix + "缺少该指的有效记录。可先打开单指跟练，完成一次可见的屈伸并结束，建立该指参考范围。", ["calibrate"])
                 response.card = response.card.model_copy(update={"hand": req.handedness, "finger": finger})
                 return response
-            tennis = not quiet and (play or (prefs and prefs.view == "table_tennis"))
-            name = "指尖乒乓" if tennis else "单指跟练"
+            name = "单指跟练"
             basis = None
             if prefs and prefs.reason == "pace":
                 basis = "上次反馈节奏太快"
             elif prefs and prefs.view and not (quiet or play):
                 basis = "采用你保存的玩法偏好"
-            body = prefix + ("球在落点等你，漏接不加练。" if tennis else "按屏幕提示完成屈曲和伸回。") + "沿用该指当前目标，启动前可以改选玩法。"
+            body = prefix + "按屏幕提示完成屈曲和伸回，沿用该指当前目标。"
             result = reply("task", label + " · " + name, body, ["start", "decline"])
-            doc = self._kb.get_by_id("app_tennis" if tennis else "app_single")
+            doc = self._kb.get_by_id("app_single")
             if doc:
                 result.citations = [doc.to_citation()]
             result.card = result.card.model_copy(update={
                 "hand": req.handedness, "finger": finger, "basis": basis,
-                "view": "table_tennis" if tennis else "guided", "evidence": [d.docId for d in result.citations],
+                "view": "guided", "evidence": [d.docId for d in result.citations],
                 "expiresAt": int(time.time()*1000) + 1800000,
             })
             return result

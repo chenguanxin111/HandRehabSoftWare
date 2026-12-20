@@ -1,18 +1,15 @@
-/**
- * M10 · G101/G102 第一人称 3D 康复乒乓球馆舞台（Three.js + React Three Fiber）。
- *
- * 视觉与交互对标专业康复乒乓球产品：
- * - 明亮温暖的室内体育馆（浅桦木实木拼花地板、经典墨绿护墙板、暖白上墙与柔和顶光、
- *   暖橙弧形观众联排座椅、双层木质球具架与相邻训练球台）；
- * - 完整透视的比赛蓝 3D 乒乓球台（前端黑钢裙边与立体台腿、环境底影、高清白边线与中线、
- *   半透明编织网格球网、实时球影、固定落点发光靶环与弹跳涟漪）；
- * - 第一人称特写红胶皮原木柄 3D 球拍（左手/右手自动镜像），随目标指屈曲平滑后引蓄力、
- *   伸展瞬间挥拍过网击球；
- * - 右侧竖向实时屈伸能量条（标明蓄力阈值线与实时角度），兼顾横竖屏与手机视口；
- * - 所有游戏状态严格由只读快照与 `TableTennisEngine` 驱动，组件绝不自行写入训练次数。
- */
-
-import { Component, useEffect, useMemo, useRef, type MutableRefObject, type ReactNode } from "react";
+import { HandRig3D } from "../../twin/HandRig3D";
+import { generateMockPatternAngles } from "../../twin/handKinematics";
+import type { HandStateFrame } from "../../types/protocol";
+/** 3D 球馆。游戏时钟由页面管理，WebGL 降级后仍可完成同一局。 */
+import {
+  Component,
+  useEffect,
+  useMemo,
+  useRef,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 
@@ -24,8 +21,7 @@ import {
   type TableTennisEngine,
   type TableTennisRenderState,
 } from "./tableTennisEngine";
-import type { GameOutcome, Hand } from "../../types/experience";
-import type { RehabGameAudio } from "./gameAudio";
+import type { Hand } from "../../types/experience";
 
 // ---------- 程序化轻量纹理（零外部网络/图片依赖，自动释放） ----------
 
@@ -43,7 +39,7 @@ function createWoodFloorTexture(): THREE.CanvasTexture | null {
   const plankH = 32;
   for (let row = 0; row < 16; row += 1) {
     const y = row * plankH;
-    const shift = ((row * 7) % 5 - 2) * 5;
+    const shift = (((row * 7) % 5) - 2) * 5;
     const r = Math.min(255, Math.max(0, 232 + shift));
     const g = Math.min(255, Math.max(0, 211 + shift));
     const b = Math.min(255, Math.max(0, 170 + shift));
@@ -155,7 +151,7 @@ function createFloorShadowTexture(): THREE.CanvasTexture | null {
 
 // ---------- 响应视口宽高比自动微调相机（兼顾宽屏横板与手机竖屏 390×844） ----------
 
-function ResponsiveCameraRig() {
+function ResponsiveCameraRig({ demo }: { demo: boolean }) {
   const { camera, size } = useThree();
   useEffect(() => {
     const aspect = size.width / Math.max(1, size.height);
@@ -163,16 +159,16 @@ function ResponsiveCameraRig() {
     if (aspect < 0.92) {
       // 手机竖屏：略微拉远相机并稍微抬高俯角，保证球台全宽与右侧球拍完整入镜
       persp.fov = 52;
-      persp.position.set(0, 0.92, 3.05);
+      persp.position.set(0, 1.42, Math.max(3.12, 1.18 + 1.5 / aspect));
       persp.lookAt(0, -0.08, -0.18);
     } else {
       // 宽屏/横屏：复刻第一人称专业球馆透视，前端黑裙边与立体台腿清晰可见
-      persp.fov = 40;
-      persp.position.set(0, 0.72, 2.74);
+      persp.fov = demo ? 51 : 40;
+      persp.position.set(0, 1.24, demo ? 3.46 : 2.87);
       persp.lookAt(0, -0.05, -0.22);
     }
     persp.updateProjectionMatrix();
-  }, [camera, size.width, size.height]);
+  }, [camera, size.width, size.height, demo]);
   return null;
 }
 
@@ -185,13 +181,17 @@ function TableTennisPaddleMesh({
   isOpponent?: boolean;
   mirrorX?: 1 | -1;
 }) {
-  const scale = isOpponent ? 0.78 : 1.24;
+  const scale = isOpponent ? 0.85 : 0.94;
   return (
     <group scale={[scale, scale, scale]}>
       {/* 白色护边胶条 + 柔和木芯叠层 */}
       <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
         <cylinderGeometry args={[0.104, 0.104, 0.013, 44]} />
-        <meshStandardMaterial color="#f1f5f9" roughness={0.45} metalness={0.05} />
+        <meshStandardMaterial
+          color="#f1f5f9"
+          roughness={0.45}
+          metalness={0.05}
+        />
       </mesh>
       {/* 外侧薄木夹层 */}
       <mesh rotation={[Math.PI / 2, 0, 0]}>
@@ -208,14 +208,22 @@ function TableTennisPaddleMesh({
         />
       </mesh>
       {/* 背面深炭黑胶皮 */}
-      <mesh position={[0, 0, -0.0055]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+      <mesh
+        position={[0, 0, -0.0055]}
+        rotation={[Math.PI / 2, 0, 0]}
+        castShadow
+      >
         <cylinderGeometry args={[0.099, 0.099, 0.0045, 44]} />
-        <meshStandardMaterial color="#1e2430" roughness={0.7} metalness={0.04} />
+        <meshStandardMaterial
+          color="#1e2430"
+          roughness={0.7}
+          metalness={0.04}
+        />
       </mesh>
       {/* 统一坐标轴的原木手柄组件（严丝合缝、无错位，复刻经典横握木柄质感） */}
       <group
-        position={[-mirrorX * 0.082, -0.012, 0]}
-        rotation={[0, 0, mirrorX * 1.44]}
+        position={[-mirrorX * 0.068, -0.048, 0]}
+        rotation={[0, 0, mirrorX * 2.14]}
       >
         {/* 拍肩过渡底板 */}
         <mesh position={[0, 0.014, 0]} castShadow>
@@ -225,7 +233,11 @@ function TableTennisPaddleMesh({
         {/* 锥形原木手柄主体 */}
         <mesh position={[0, 0.072, 0]} castShadow>
           <cylinderGeometry args={[0.0195, 0.0165, 0.118, 22]} />
-          <meshStandardMaterial color="#cfa066" roughness={0.46} metalness={0.04} />
+          <meshStandardMaterial
+            color="#cfa066"
+            roughness={0.46}
+            metalness={0.04}
+          />
         </mesh>
         {/* 中段深木装饰环 */}
         <mesh position={[0, 0.082, 0]}>
@@ -277,10 +289,7 @@ function RehabGymEnvironment({
       </mesh>
 
       {/* 主球台地面柔和环境遮蔽投影（大幅提升立体落地感） */}
-      <mesh
-        position={[0, floorY + 0.003, 0]}
-        rotation={[-Math.PI / 2, 0, 0]}
-      >
+      <mesh position={[0, floorY + 0.003, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[TABLE_WIDTH + 0.9, TABLE_LENGTH + 0.8]} />
         <meshBasicMaterial
           map={shadowTexture ?? undefined}
@@ -311,7 +320,11 @@ function RehabGymEnvironment({
 
       {/* 顶棚柔和漫射灯带（仅增加空间通透感） */}
       {[-2.2, 0, 2.2].map((lx) => (
-        <mesh key={lx} position={[lx, 2.9, -1.6]} rotation={[Math.PI / 2, 0, 0]}>
+        <mesh
+          key={lx}
+          position={[lx, 2.9, -1.6]}
+          rotation={[Math.PI / 2, 0, 0]}
+        >
           <planeGeometry args={[1.4, 0.32]} />
           <meshBasicMaterial color="#ffffff" />
         </mesh>
@@ -332,7 +345,11 @@ function RehabGymEnvironment({
         {/* 金属联排横梁 */}
         <mesh position={[1.3, 0.34, 0.02]}>
           <boxGeometry args={[3.1, 0.045, 0.05]} />
-          <meshStandardMaterial color="#334155" roughness={0.5} metalness={0.4} />
+          <meshStandardMaterial
+            color="#334155"
+            roughness={0.5}
+            metalness={0.4}
+          />
         </mesh>
         {[0, 0.52, 1.04, 1.56, 2.08, 2.6].map((ox) => (
           <group key={ox} position={[ox, 0, 0]}>
@@ -395,7 +412,9 @@ function RehabGymEnvironment({
             <meshStandardMaterial color="#4276c4" roughness={0.52} />
           </mesh>
           <mesh position={[0, -0.06, 0]}>
-            <boxGeometry args={[TABLE_WIDTH - 0.06, 0.045, TABLE_LENGTH - 0.06]} />
+            <boxGeometry
+              args={[TABLE_WIDTH - 0.06, 0.045, TABLE_LENGTH - 0.06]}
+            />
             <meshStandardMaterial color="#182130" roughness={0.55} />
           </mesh>
           {[-0.56, 0.56].map((lx) =>
@@ -404,7 +423,7 @@ function RehabGymEnvironment({
                 <boxGeometry args={[0.045, Math.abs(floorY) - 0.05, 0.045]} />
                 <meshStandardMaterial color="#182130" roughness={0.55} />
               </mesh>
-            ))
+            )),
           )}
         </group>
       ))}
@@ -413,13 +432,21 @@ function RehabGymEnvironment({
       {/* 经典哑光比赛蓝桌面 */}
       <mesh position={[0, -0.022, 0]} receiveShadow castShadow>
         <boxGeometry args={[TABLE_WIDTH, 0.044, TABLE_LENGTH]} />
-        <meshStandardMaterial color="#4780d6" roughness={0.42} metalness={0.06} />
+        <meshStandardMaterial
+          color="#4780d6"
+          roughness={0.42}
+          metalness={0.06}
+        />
       </mesh>
 
       {/* 黑色金属围框裙边 + 正面清晰品牌标识 */}
       <mesh position={[0, -0.068, 0]} castShadow>
         <boxGeometry args={[TABLE_WIDTH - 0.02, 0.056, TABLE_LENGTH - 0.02]} />
-        <meshStandardMaterial color="#141c28" roughness={0.48} metalness={0.35} />
+        <meshStandardMaterial
+          color="#141c28"
+          roughness={0.48}
+          metalness={0.35}
+        />
       </mesh>
       {apronTexture && (
         <mesh position={[halfW - 0.25, -0.068, halfL - 0.008]}>
@@ -437,7 +464,11 @@ function RehabGymEnvironment({
       ].map(([lx, lz], i) => (
         <mesh key={i} position={[lx, floorY / 2 - 0.04, lz]} castShadow>
           <boxGeometry args={[0.052, Math.abs(floorY) - 0.06, 0.052]} />
-          <meshStandardMaterial color="#121926" roughness={0.45} metalness={0.45} />
+          <meshStandardMaterial
+            color="#121926"
+            roughness={0.45}
+            metalness={0.45}
+          />
         </mesh>
       ))}
       {/* 前后横向拉杆 */}
@@ -454,9 +485,16 @@ function RehabGymEnvironment({
         <group key={cx}>
           <mesh position={[cx, floorY / 2 - 0.04, 0]}>
             <boxGeometry args={[0.044, Math.abs(floorY) - 0.08, 0.08]} />
-            <meshStandardMaterial color="#182130" roughness={0.5} metalness={0.4} />
+            <meshStandardMaterial
+              color="#182130"
+              roughness={0.5}
+              metalness={0.4}
+            />
           </mesh>
-          <mesh position={[cx, floorY + 0.045, 0]} rotation={[0, 0, Math.PI / 2]}>
+          <mesh
+            position={[cx, floorY + 0.045, 0]}
+            rotation={[0, 0, Math.PI / 2]}
+          >
             <cylinderGeometry args={[0.045, 0.045, 0.032, 16]} />
             <meshStandardMaterial color="#0f172a" roughness={0.6} />
           </mesh>
@@ -501,11 +539,19 @@ function RehabGymEnvironment({
         <group key={px} position={[px, 0, 0]}>
           <mesh position={[0, NET_HEIGHT / 2, 0]} castShadow>
             <cylinderGeometry args={[0.011, 0.013, NET_HEIGHT + 0.04, 12]} />
-            <meshStandardMaterial color="#1e293b" roughness={0.35} metalness={0.6} />
+            <meshStandardMaterial
+              color="#1e293b"
+              roughness={0.35}
+              metalness={0.6}
+            />
           </mesh>
           <mesh position={[px > 0 ? -0.02 : 0.02, -0.02, 0]}>
             <boxGeometry args={[0.06, 0.05, 0.04]} />
-            <meshStandardMaterial color="#1e293b" roughness={0.4} metalness={0.5} />
+            <meshStandardMaterial
+              color="#1e293b"
+              roughness={0.4}
+              metalness={0.5}
+            />
           </mesh>
         </group>
       ))}
@@ -517,16 +563,10 @@ function RehabGymEnvironment({
 
 function TableTennisActors({
   engineRef,
-  audioRef,
-  onOutcome,
-  onHudSync,
   hand,
   reducedMotion,
 }: {
   engineRef: MutableRefObject<TableTennisEngine>;
-  audioRef: MutableRefObject<RehabGameAudio>;
-  onOutcome: (outcome: GameOutcome) => void;
-  onHudSync: (state: TableTennisRenderState) => void;
   hand: Hand;
   reducedMotion: boolean;
 }) {
@@ -537,26 +577,15 @@ function TableTennisActors({
   const targetRingRef = useRef<THREE.Mesh | null>(null);
   const rippleMeshRef = useRef<THREE.Mesh | null>(null);
   const trailRefs = useRef<Array<THREE.Mesh | null>>([]);
-  const lastHudMsRef = useRef(0);
+  const aimRef = useRef<THREE.Mesh | null>(null);
 
   const mirrorX: 1 | -1 = hand === "left" ? -1 : 1;
 
-  useFrame((clockState, deltaSec) => {
-    const engine = engineRef.current;
-    const stepRes = engine.step(deltaSec * 1000);
-    if (stepRes.soundCue === "bounce") {
-      audioRef.current.playBounce();
-    } else if (stepRes.soundCue === "paddle_hit") {
-      audioRef.current.playPaddleHit(false);
-    } else if (stepRes.soundCue === "opponent_hit") {
-      audioRef.current.playPaddleHit(true);
+  useFrame((clockState) => {
+    const s = engineRef.current.getRenderState();
+    if (aimRef.current) {
+      aimRef.current.position.set(s.aim.x, 0.009, s.aim.z);
     }
-    if (stepRes.outcome) {
-      onOutcome(stepRes.outcome);
-    }
-
-    const s = engine.getRenderState();
-
     // 1. 更新乒乓球位置
     if (ballRef.current) {
       ballRef.current.position.set(s.ballPos.x, s.ballPos.y, s.ballPos.z);
@@ -583,14 +612,14 @@ function TableTennisActors({
       playerPaddleRef.current.position.set(
         s.playerPaddle.pos.x,
         s.playerPaddle.pos.y,
-        s.playerPaddle.pos.z
+        s.playerPaddle.pos.z,
       );
       const windup = s.playerPaddle.windup;
       const swing = s.playerPaddle.swing;
       playerPaddleRef.current.rotation.set(
         -0.06 - windup * 0.22 + swing * 0.48,
-        mirrorX * (-0.28 - windup * 0.32 + swing * 0.46),
-        mirrorX * (0.04 - windup * 0.12 + swing * 0.1)
+        mirrorX * (-0.28 - windup * 0.44 + swing * 0.46),
+        mirrorX * (0.04 - windup * 0.12 + swing * 0.1),
       );
     }
 
@@ -599,12 +628,12 @@ function TableTennisActors({
       opponentPaddleRef.current.position.set(
         s.opponentPaddle.pos.x,
         s.opponentPaddle.pos.y,
-        s.opponentPaddle.pos.z
+        s.opponentPaddle.pos.z,
       );
       opponentPaddleRef.current.rotation.set(
         0.15 - s.opponentPaddle.swing * 0.4,
         0,
-        0
+        0,
       );
     }
 
@@ -613,15 +642,15 @@ function TableTennisActors({
       targetRingRef.current.position.set(
         s.targetBouncePos.x,
         0.005,
-        s.targetBouncePos.z
+        s.targetBouncePos.z,
       );
       const pulse =
-        reducedMotion || s.phase === "frozen"
+        reducedMotion || s.paused
           ? 1
           : 1 + Math.sin(clockState.clock.elapsedTime * 4.5) * 0.07;
-      targetRingRef.current.scale.set(pulse, pulse, 1);
+      targetRingRef.current.scale.setScalar((pulse * s.radius) / 0.18);
       const mat = targetRingRef.current.material as THREE.MeshBasicMaterial;
-      if (s.phase === "waiting_hit" && s.playerPaddle.windup > 0.75) {
+      if (s.aligned) {
         mat.color.set("#10b981");
         mat.opacity = 0.95;
       } else if (s.phase === "waiting_hit" || s.phase === "serving") {
@@ -642,7 +671,10 @@ function TableTennisActors({
         rippleMeshRef.current.position.set(
           latestRipple.x,
           0.006,
-          Math.min(TABLE_LENGTH * 0.49, Math.max(-TABLE_LENGTH * 0.49, latestRipple.z))
+          Math.min(
+            TABLE_LENGTH * 0.49,
+            Math.max(-TABLE_LENGTH * 0.49, latestRipple.z),
+          ),
         );
         const sc = 0.55 + p * 1.9;
         rippleMeshRef.current.scale.set(sc, sc, 1);
@@ -671,13 +703,6 @@ function TableTennisActors({
         mat.opacity = ratio * 0.34;
       }
     }
-
-    // ~10Hz 同步轻量 HUD
-    const nowMs = performance.now();
-    if (nowMs - lastHudMsRef.current >= 95) {
-      lastHudMsRef.current = nowMs;
-      onHudSync(s);
-    }
   });
 
   return (
@@ -697,7 +722,12 @@ function TableTennisActors({
       {/* 球体台面实时阴影 */}
       <mesh ref={shadowRef} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
         <circleGeometry args={[0.048, 24]} />
-        <meshBasicMaterial color="#0f172a" transparent opacity={0.38} depthWrite={false} />
+        <meshBasicMaterial
+          color="#0f172a"
+          transparent
+          opacity={0.38}
+          depthWrite={false}
+        />
       </mesh>
 
       {/* 球体弧线尾迹 */}
@@ -710,20 +740,43 @@ function TableTennisActors({
           visible={false}
         >
           <sphereGeometry args={[BALL_RADIUS * 0.85, 10, 10]} />
-          <meshBasicMaterial color="#fef08a" transparent opacity={0.3} depthWrite={false} />
+          <meshBasicMaterial
+            color="#fef08a"
+            transparent
+            opacity={0.3}
+            depthWrite={false}
+          />
         </mesh>
       ))}
 
-      {/* 本方固定落点引导靶环 */}
+      <mesh ref={aimRef} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.052, 0.068, 36]} />
+        <meshBasicMaterial
+          color="#ffffff"
+          transparent
+          opacity={0.95}
+          depthWrite={false}
+        />
+      </mesh>
       <mesh ref={targetRingRef} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.068, 0.098, 36]} />
-        <meshBasicMaterial color="#fde047" transparent opacity={0.8} depthWrite={false} />
+        <ringGeometry args={[0.158, 0.18, 48]} />
+        <meshBasicMaterial
+          color="#fde047"
+          transparent
+          opacity={0.8}
+          depthWrite={false}
+        />
       </mesh>
 
       {/* 碰台/击球瞬间涟漪 */}
       <mesh ref={rippleMeshRef} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
         <ringGeometry args={[0.06, 0.088, 32]} />
-        <meshBasicMaterial color="#fde047" transparent opacity={0.6} depthWrite={false} />
+        <meshBasicMaterial
+          color="#fde047"
+          transparent
+          opacity={0.6}
+          depthWrite={false}
+        />
       </mesh>
 
       {/* 玩家第一人称特写红胶皮木柄 3D 球拍 */}
@@ -754,11 +807,76 @@ class CanvasErrorBoundary extends Component<
   }
 }
 
-function TableTennisSceneContent(props: {
+function DemoHand({
+  engineRef,
+  hand,
+  curl,
+}: {
   engineRef: MutableRefObject<TableTennisEngine>;
-  audioRef: MutableRefObject<RehabGameAudio>;
-  onOutcome: (outcome: GameOutcome) => void;
-  onHudSync: (state: TableTennisRenderState) => void;
+  hand: Hand;
+  curl: MutableRefObject<number>;
+}) {
+  const group = useRef<THREE.Group>(null);
+  const frame = useRef<HandStateFrame>({
+    v: 1,
+    type: "hand_frame",
+    source: "mock_glove",
+    seq: 0,
+    ts: 0,
+    sessionId: null,
+    confidence: 1,
+    handedness: hand,
+    angles15: generateMockPatternAngles("open", 0),
+    palmQuat: [0, 0, 0, 1],
+    wristPos: [0, 0, 0],
+    landmarks21: null,
+    tension5: null,
+    imu: null,
+  });
+  useFrame(() => {
+    const s = engineRef.current.getRenderState();
+    const sign = hand === "left" ? -1 : 1;
+    const node = group.current;
+    if (!node) return;
+    // Use real table depth and perspective. Keep the aiming ring visible
+    // between the fingers and paddle, including on the near side.
+    node.position.set(
+      s.aim.x * 0.74 - sign * 0.028,
+      -0.057,
+      1.82 + (s.aim.z - 0.8) * 0.68 - 0.046 * s.playerPaddle.swing,
+    );
+    node.rotation.set(
+      -0.36 - 0.14 * s.playerPaddle.swing,
+      -sign * 0.18,
+      sign * 0.06,
+    );
+    const phase =
+      Math.acos(1 - 2 * (0.08 + 0.8 * curl.current)) / (2 * Math.PI * 0.45);
+    frame.current = {
+      ...frame.current,
+      seq: frame.current.seq + 1,
+      ts: performance.now(),
+      angles15: generateMockPatternAngles("fist", phase),
+    };
+  });
+  return (
+    <group ref={group} scale={0.204}>
+      <HandRig3D
+        frameRef={frame}
+        handedness={hand}
+        variant="guide"
+        lockToStage
+        dampingLambda={28}
+        fingerStatus={["green", "green", "green", "green", "green"]}
+        highlightFinger={null}
+      />
+    </group>
+  );
+}
+
+function TableTennisSceneContent(props: {
+  demoCurl?: MutableRefObject<number>;
+  engineRef: MutableRefObject<TableTennisEngine>;
   hand: Hand;
   reducedMotion: boolean;
 }) {
@@ -778,7 +896,7 @@ function TableTennisSceneContent(props: {
 
   return (
     <>
-      <ResponsiveCameraRig />
+      <ResponsiveCameraRig demo={!!props.demoCurl} />
       <color attach="background" args={["#ecefe9"]} />
       <fog attach="fog" args={["#ecefe9", 6.8, 14]} />
       <hemisphereLight args={["#ffffff", "#d8be90", 1.24]} />
@@ -795,7 +913,11 @@ function TableTennisSceneContent(props: {
         shadow-camera-top={2.8}
         shadow-camera-bottom={-2.8}
       />
-      <directionalLight position={[-2.4, 2.6, -1.4]} intensity={0.46} color="#e0f2fe" />
+      <directionalLight
+        position={[-2.4, 2.6, -1.4]}
+        intensity={0.46}
+        color="#e0f2fe"
+      />
       <RehabGymEnvironment
         woodTexture={woodTexture}
         netTexture={netTexture}
@@ -803,140 +925,62 @@ function TableTennisSceneContent(props: {
         shadowTexture={shadowTexture}
       />
       <TableTennisActors {...props} />
+      {props.demoCurl && (
+        <DemoHand
+          engineRef={props.engineRef}
+          hand={props.hand}
+          curl={props.demoCurl}
+        />
+      )}
     </>
   );
 }
 
 export interface TableTennisStageProps {
+  demoCurl?: MutableRefObject<number>;
   engineRef: MutableRefObject<TableTennisEngine>;
-  audioRef: MutableRefObject<RehabGameAudio>;
   hand: Hand;
-  fingerLabel: string;
-  targetAngle: number | null;
-  flexTargetDeg: number;
-  openMaxDeg: number;
-  completedReps: number;
-  targetReps: number;
-  renderState: TableTennisRenderState;
   reducedMotion: boolean;
-  frozen: boolean;
-  onOutcome: (outcome: GameOutcome) => void;
-  onHudSync: (state: TableTennisRenderState) => void;
+  renderState: TableTennisRenderState;
 }
 
 export function TableTennisStage({
-  engineRef,
-  audioRef,
-  hand,
-  fingerLabel,
-  targetAngle,
-  flexTargetDeg,
-  openMaxDeg,
-  completedReps,
-  targetReps,
-  renderState,
-  reducedMotion,
-  frozen,
-  onOutcome,
-  onHudSync,
+  renderState: s,
+  ...props
 }: TableTennisStageProps) {
-  const flexSpan = Math.max(10, flexTargetDeg - openMaxDeg);
-  const fillPct =
-    targetAngle === null
-      ? 0
-      : Math.max(0, Math.min(100, ((targetAngle - openMaxDeg) / flexSpan) * 100));
-  const flexReached = targetAngle !== null && targetAngle >= flexTargetDeg;
-
-  const fallback2D = (
-    <div className="tt-fallback-2d" role="img" aria-label="指尖乒乓球台平面视图">
-      <div className="tt-fallback-table">
-        <div className="tt-fallback-net" />
-        <div className="tt-fallback-ball" />
-        <div className="tt-fallback-paddle" />
+  function place(p: { x: number; z: number }) {
+    return {
+      left: 50 + (p.x / TABLE_WIDTH) * 100 + "%",
+      top: 50 + (p.z / TABLE_LENGTH) * 100 + "%",
+    };
+  }
+  const fallback = (
+    <div className="tt-flat">
+      <div>
+        <i style={place(s.targetBouncePos)} />
+        <b style={place(s.aim)} />
+        {props.demoCurl && (
+          <em style={{ position: "absolute", ...place(s.aim), fontSize: 42 }}>
+            {props.demoCurl.current > 0.45 ? "✊" : "✋"}
+          </em>
+        )}
+        <span style={place(s.ballPos)} />
       </div>
-      <p>{renderState.cueText}</p>
     </div>
   );
-
   return (
-    <div className={`tt-stage ${frozen ? "is-frozen" : ""}`}>
-      <CanvasErrorBoundary fallback={fallback2D}>
+    <div className="tt-stage">
+      <CanvasErrorBoundary fallback={fallback}>
         <Canvas
+          fallback={fallback}
           shadows
-          dpr={[1, 2]}
-          camera={{ position: [0, 0.72, 2.74], fov: 40, near: 0.08, far: 25 }}
+          dpr={[1, 1.5]}
+          camera={{ position: [0, 1.42, 3.12], fov: 52, near: 0.08, far: 25 }}
           gl={{ antialias: true, powerPreference: "high-performance" }}
         >
-          <TableTennisSceneContent
-            engineRef={engineRef}
-            audioRef={audioRef}
-            onOutcome={onOutcome}
-            onHudSync={onHudSync}
-            hand={hand}
-            reducedMotion={reducedMotion}
-          />
+          <TableTennisSceneContent {...props} />
         </Canvas>
       </CanvasErrorBoundary>
-
-      {/* 顶部居中轻量计分徽章（留出左上 AI 字幕与右上相机 PiP 安全区） */}
-      <div className="tt-score-pill" aria-live="polite">
-        <span className="tt-score-main">
-          <strong>{completedReps}</strong>
-          <small> / {targetReps} 次</small>
-        </span>
-        <span className="tt-score-sep" aria-hidden="true" />
-        <span className="tt-score-hits">命中 {renderState.hitCount}</span>
-      </div>
-
-      {/* 底部偏左动作提示胶囊（绝不遮挡右侧近景红胶皮球拍与手柄） */}
-      <div
-        className={`tt-cue-pill ${
-          renderState.phase === "returning"
-            ? "is-hit"
-            : flexReached
-              ? "is-ready"
-              : renderState.phase === "frozen"
-                ? "is-frozen"
-                : ""
-        }`}
-        role="status"
-      >
-        <span>{renderState.cueText}</span>
-        {renderState.waitRemainingRatio !== null && (
-          <i className="tt-wait-bar" aria-hidden="true">
-            <b style={{ width: `${Math.round(renderState.waitRemainingRatio * 100)}%` }} />
-          </i>
-        )}
-      </div>
-
-      {/* 右侧竖向实时屈伸能量条（对标专业康复产品直观幅度反馈条） */}
-      <div
-        className={`tt-gauge ${flexReached ? "is-reached" : ""}`}
-        aria-label={`${fingerLabel}弯曲幅度指示`}
-      >
-        <span className="tt-gauge-top">蓄力</span>
-        <div className="tt-gauge-track">
-          <div className="tt-gauge-target-line" title={`目标 ≥ ${flexTargetDeg}°`} />
-          <div
-            className="tt-gauge-fill"
-            style={{ height: `${fillPct.toFixed(0)}%` }}
-          />
-        </div>
-        <strong className="tt-gauge-deg">
-          {targetAngle === null ? "--" : `${targetAngle}°`}
-        </strong>
-        <span className="tt-gauge-finger">{fingerLabel}</span>
-      </div>
-
-      {/* 冻结态柔和遮罩 */}
-      {frozen && (
-        <div className="tt-frozen-overlay" aria-live="polite">
-          <div className="tt-frozen-card">
-            <strong>球台已冻结</strong>
-            <span>保持位置不扣分，恢复或重新就位后平滑继续</span>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

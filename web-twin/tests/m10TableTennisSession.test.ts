@@ -1,10 +1,13 @@
-import { evaluateFiveDim, buildShortRecommendations } from "../src/evaluator/fiveDimEvaluator";
+import {
+  evaluateFiveDim,
+  buildShortRecommendations,
+} from "../src/evaluator/fiveDimEvaluator";
 import { describe, expect, it, beforeEach } from "vitest";
 
 import {
   NET_HEIGHT,
   TableTennisEngine,
-  fixedZoneForHand,
+  readPalm,
 } from "../src/games/tableTennis/tableTennisEngine";
 import {
   SharedSingleFingerSession,
@@ -26,7 +29,7 @@ function makeFrame(
   ts: number,
   seq: number,
   indexDeg: number,
-  handedness: "left" | "right" = "right"
+  handedness: "left" | "right" = "right",
 ): HandStateFrame {
   const angles: Angles15 = [
     [10, 10, 10],
@@ -78,272 +81,115 @@ function buildValidIndexTrajectory(repCount: number): HandStateFrame[] {
   return frames;
 }
 
-describe("M10 · T19/T20 共享单指会话与 3D 指尖乒乓引擎", () => {
-  beforeEach(() => {
-    clearSharedSingleFingerSession();
-  });
-
-  it("T19: 同一段 3 次有效轨迹在跟练、全命中、先漏接、中途切玩法下有效训练计次严格一致", () => {
-    const trajectory = buildValidIndexTrajectory(3);
-    const baseCfg = {
-      targetFinger: 1 as const,
-      expectedHand: "right" as const,
-      ...DEFAULT_SINGLE_FINGER_CONFIG,
-      repsPerSet: 5,
-      targetSets: 1,
+describe("掌控乒乓 · 整手回球", () => {
+  beforeEach(() => clearSharedSingleFingerSession());
+  function game(random = false) {
+    const engine = new TableTennisEngine(
+      {
+        hand: "right",
+        difficulty: "normal",
+        landing: random ? "random" : "fixed",
+        reducedMotion: false,
+      },
+      () => 0.99,
+    );
+    const tick = (ms: number, angle = 36, x = 0, y = 0) => {
+      for (let t = 0; t < ms; t += 25) {
+        engine.input({ angle, x, y, closed: angle >= 31 });
+        engine.step(25);
+      }
+      return engine.getRenderState();
     };
+    engine.start();
+    return { engine, tick };
+  }
 
-    // 1. 纯模型跟练
-    const sGuided = new SharedSingleFingerSession({
-      userId: "patient01",
-      hand: "right",
-      config: baseCfg,
-      initialView: "guided",
-    });
-    trajectory.forEach((f) => sGuided.pushFrame(f));
-
-    // 2. 指尖乒乓全部命中
-    const sHit = new SharedSingleFingerSession({
-      userId: "patient01",
-      hand: "right",
-      config: baseCfg,
-      initialView: "table_tennis",
-    });
-    const engineHit = new TableTennisEngine({
-      hand: "right",
-      noCountdown: true,
-      reducedMotion: false,
-    });
-    for (const f of trajectory) {
-      const evs = sHit.pushFrame(f);
-      for (const ev of evs) {
-        const res = engineHit.applyEvent(ev);
-        if (res.outcome) sHit.recordGameOutcome(res.outcome);
-      }
-      engineHit.step(33);
-    }
-
-    // 3. 指尖乒乓先触发超时漏接（关闭无倒计时），再执行相同轨迹
-    const sMissThenPlay = new SharedSingleFingerSession({
-      userId: "patient01",
-      hand: "right",
-      config: baseCfg,
-      initialView: "table_tennis",
-    });
-    const engineMiss = new TableTennisEngine({
-      hand: "right",
-      noCountdown: false,
-      reducedMotion: false,
-      waitTimeoutMs: 400,
-    });
-    // 先发一球并推进到超时漏接
-    const readyEv = {
-      sessionId: sMissThenPlay.sessionId,
-      taskId: sMissThenPlay.taskId,
-      eventId: "synthetic_ready_1",
-      cycleId: "c_miss_0",
-      activeMs: 0,
-      kind: "ready" as const,
-    };
-    engineMiss.applyEvent(readyEv);
-    for (let i = 0; i < 60; i += 1) {
-      const res = engineMiss.step(40);
-      if (res.outcome) sMissThenPlay.recordGameOutcome(res.outcome);
-    }
-    expect(sMissThenPlay.getSnapshot().missCount).toBeGreaterThanOrEqual(1);
-    // 再喂入同样的 3 次轨迹（不记游戏命中，只验证训练次数不受漏接扣减）
-    for (const f of trajectory) {
-      sMissThenPlay.pushFrame(f);
-    }
-
-    // 4. 中途无缝切换玩法：第 1 次在 guided，切到 table_tennis 完成第 2 次，再切回 guided 完成第 3 次
-    const sSwitch = new SharedSingleFingerSession({
-      userId: "patient01",
-      hand: "right",
-      config: baseCfg,
-      initialView: "guided",
-    });
-    const engineSwitch = new TableTennisEngine({
-      hand: "right",
-      noCountdown: true,
-      reducedMotion: false,
-    });
-    let switchedToGame = false;
-    let switchedBack = false;
-    for (const f of trajectory) {
-      const evs = sSwitch.pushFrame(f);
-      if (sSwitch.activeView === "table_tennis") {
-        for (const ev of evs) {
-          const res = engineSwitch.applyEvent(ev);
-          if (res.outcome) sSwitch.recordGameOutcome(res.outcome);
-        }
-        engineSwitch.step(33);
-      }
-      const repsNow = sSwitch.getSnapshot().completedReps;
-      if (!switchedToGame && repsNow === 1) {
-        switchedToGame = true;
-        const swEv = sSwitch.switchView("table_tennis");
-        engineSwitch.applyEvent(swEv);
-      } else if (!switchedBack && repsNow === 2) {
-        switchedBack = true;
-        sSwitch.switchView("guided");
-      }
-    }
-
-    // 四种回放的有效训练计次完全一致（均为 3 次），任务目标量不变，而游戏命中数彼此独立
-    expect(sGuided.getSnapshot().completedReps).toBe(3);
-    expect(sHit.getSnapshot().completedReps).toBe(3);
-    expect(sMissThenPlay.getSnapshot().completedReps).toBe(3);
-    expect(sSwitch.getSnapshot().completedReps).toBe(3);
-
-    expect(sGuided.getSnapshot().targetReps).toBe(5);
-    expect(sHit.getSnapshot().targetReps).toBe(5);
-    expect(sMissThenPlay.getSnapshot().targetReps).toBe(5);
-    expect(sSwitch.getSnapshot().targetReps).toBe(5);
-
-    expect(sGuided.getSnapshot().hitCount).toBe(0);
-    expect(sHit.getSnapshot().hitCount).toBe(3);
-    expect(sSwitch.getSnapshot().hitCount).toBe(1);
+  it("uses the palm position and multiple fingers, not just the index", () => {
+    const frame = makeFrame(1, 1, 85);
+    expect(readPalm(frame, "right")?.closed).toBe(false);
+    frame.angles15[2] = frame.angles15[3] = [32, 32, 32];
+    expect(readPalm(frame, "right")?.closed).toBe(true);
+    expect(readPalm(frame, "left")).toBeNull();
+    expect(readPalm({ ...frame, confidence: 0 }, "right")).toBeNull();
+    const { tick } = game();
+    const left = tick(500, 32, -0.4, -0.3);
+    const right = tick(500, 32, 0.4, 0.3);
+    expect(left.playerPaddle.pos.x).toBeLessThan(right.playerPaddle.pos.x);
+    expect(left.playerPaddle.pos.z).toBeGreaterThan(right.playerPaddle.pos.z);
+    expect(right.phase).toBe("countdown");
   });
 
-  it("T19: 重复重放同一 eventId 与 cycleId 绝不重复得分或重复计数", () => {
-    const engine = new TableTennisEngine({
-      hand: "right",
-      noCountdown: true,
-      reducedMotion: false,
-    });
-    const dupEvent = {
-      sessionId: "sess_dup",
-      taskId: "task_1",
-      eventId: "ev_same_1",
-      cycleId: "c_1",
-      activeMs: 1200,
-      kind: "rep_valid" as const,
-    };
-
-    const first = engine.applyEvent(dupEvent);
-    const second = engine.applyEvent(dupEvent);
-    const thirdDifferentEventSameCycle = engine.applyEvent({
-      ...dupEvent,
-      eventId: "ev_same_2",
-    });
-
-    expect(first.outcome?.outcome).toBe("hit");
-    expect(second.outcome).toBeNull();
-    expect(thirdDifferentEventSameCycle.outcome).toBeNull();
-    expect(engine.getRenderState().hitCount).toBe(1);
+  it.each([
+    [27, "net"],
+    [16, "good"],
+    [5, "out"],
+  ] as const)("scores opening %i as %s exactly once", (angle, outcome) => {
+    const { tick } = game();
+    expect(tick(5050, 32).phase).toBe("waiting_hit");
+    const shot = tick(550, angle);
+    expect(shot.result).toBe(outcome);
+    expect(shot.played).toBe(1);
+    expect(tick(2000, angle).played).toBe(1);
   });
 
-  it("T20: 球在空中丢手、暂停、切后台时立即冻结，不突跳、不扣分、不追补回合", () => {
-    const engine = new TableTennisEngine({
-      hand: "right",
-      noCountdown: false,
-      reducedMotion: false,
-      waitTimeoutMs: 1000,
-    });
-    engine.applyEvent({
-      sessionId: "s1",
-      taskId: "t1",
-      eventId: "e1",
-      cycleId: "c_1",
-      activeMs: 0,
-      kind: "ready",
-    });
-
-    // 球飞至半空
-    for (let i = 0; i < 12; i += 1) engine.step(30);
-    const beforeFreeze = engine.getRenderState();
-    expect(beforeFreeze.phase).toBe("serving");
-
-    // 空中丢手 / 切后台冻结
-    engine.applyEvent({
-      sessionId: "s1",
-      taskId: "t1",
-      eventId: "e2",
-      cycleId: "lost",
-      activeMs: 360,
-      kind: "tracking_lost",
-    });
-    expect(engine.getRenderState().phase).toBe("frozen");
-
-    // 即使经过很长后台时间，球位置完全不动且绝不触发漏接
-    for (let i = 0; i < 100; i += 1) {
-      const r = engine.step(500);
-      expect(r.outcome).toBeNull();
-    }
-    const stillFrozen = engine.getRenderState();
-    expect(stillFrozen.ballPos).toEqual(beforeFreeze.ballPos);
-    expect(stillFrozen.missCount).toBe(0);
-
-    // 恢复后从原冻结位置平滑前进（单帧大 dt 也被钳制，不会突跳）
-    engine.unfreeze();
-    engine.step(2000); // 模拟后台切回第一帧超大 delta
-    const afterResume = engine.getRenderState();
-    expect(afterResume.phase).toBe("serving");
-    expect(
-      Math.hypot(
-        afterResume.ballPos.x - beforeFreeze.ballPos.x,
-        afterResume.ballPos.y - beforeFreeze.ballPos.y,
-        afterResume.ballPos.z - beforeFreeze.ballPos.z
-      )
-    ).toBeLessThan(0.25);
+  it("requires a closed approach to the actual random landing before opening", () => {
+    const { tick } = game(true);
+    const state = tick(5050);
+    expect(state.targetBouncePos.x).toBeGreaterThan(0.4);
+    expect(tick(600, 16).played).toBe(0);
+    expect(tick(600, 16, 0.45, -0.3).played).toBe(0);
+    expect(tick(350, 34, 0.45, -0.3).aligned).toBe(true);
+    expect(tick(550, 16, 0.45, -0.3).counts.good).toBe(1);
   });
 
-  it("T20: 无倒计时模式（球等人）在固定落点无限期等待，绝不催促或判漏接", () => {
-    const engine = new TableTennisEngine({
-      hand: "right",
-      noCountdown: true,
-      reducedMotion: true,
-    });
-    engine.applyEvent({
-      sessionId: "s_wait",
-      taskId: "t1",
-      eventId: "e_ready",
-      cycleId: "c_1",
-      activeMs: 0,
-      kind: "ready",
-    });
-    // 推进 30 秒，球应安稳停在 waiting_hit 固定击球点，0 漏接
-    for (let i = 0; i < 600; i += 1) {
-      const res = engine.step(50);
-      expect(res.outcome).toBeNull();
+  it("rejects early release, checks net clearance both ways, and counts timeout once", () => {
+    const { tick } = game();
+    tick(3150);
+    let min = 1;
+    for (let i = 0; i < 82; i++) {
+      const p = tick(25, 16).ballPos;
+      if (Math.abs(p.z) < 0.04) min = Math.min(min, p.y);
     }
-    const state = engine.getRenderState();
-    expect(state.phase).toBe("waiting_hit");
-    expect(state.waitRemainingRatio).toBeNull();
-    expect(state.missCount).toBe(0);
-    expect(state.ballTrail.length).toBe(0); // reducedMotion 下不产生尾迹
+    expect(min).toBeGreaterThan(NET_HEIGHT + 0.034);
+    expect(tick(4500, 16).counts.miss).toBe(1);
+    const next = tick(4000);
+    expect(next.phase).toBe("waiting_hit");
+    min = 1;
+    for (let i = 0; i < 65; i++) {
+      const p = tick(25, 16).ballPos;
+      if (Math.abs(p.z) < 0.04) min = Math.min(min, p.y);
+    }
+    expect(min).toBeGreaterThan(NET_HEIGHT + 0.034);
+    expect(min).toBeLessThan(1);
   });
 
-  it("T20: 发球与回球弧线均清晰越过球网，且左右手固定落点严格镜像对称", () => {
-    const leftZones = fixedZoneForHand("left");
-    const rightZones = fixedZoneForHand("right");
-    expect(leftZones.targetBounce.x).toBeCloseTo(-rightZones.targetBounce.x, 5);
-    expect(leftZones.hitZone.x).toBeCloseTo(-rightZones.hitZone.x, 5);
-
-    const engine = new TableTennisEngine({
-      hand: "right",
-      noCountdown: true,
-      reducedMotion: false,
+  it("brief loss keeps motion, long loss re-serves, risk pause cannot resume", () => {
+    const { engine, tick } = game();
+    const before = tick(3900);
+    engine.input(null);
+    engine.step(90);
+    expect(engine.getRenderState().ballPos.z).toBeGreaterThan(before.ballPos.z);
+    for (let i = 0; i < 12; i++) engine.step(80);
+    expect(engine.getRenderState()).toMatchObject({
+      phase: "ready",
+      played: 0,
     });
-    engine.applyEvent({
-      sessionId: "s_net",
-      taskId: "t1",
-      eventId: "e_r",
-      cycleId: "c_1",
-      activeMs: 0,
-      kind: "ready",
-    });
+    expect(tick(100).phase).toBe("serving");
+    engine.pause();
+    engine.resume();
+    expect(tick(100).phase).toBe("serving");
+    engine.pause(true);
+    engine.resume();
+    expect(tick(6000)).toMatchObject({ paused: true, risk: true, played: 0 });
+  });
 
-    let minNetClearance = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < 60; i += 1) {
-      engine.step(25);
-      const b = engine.getRenderState().ballPos;
-      if (Math.abs(b.z) < 0.08) {
-        minNetClearance = Math.min(minNetClearance, b.y);
-      }
-    }
-    expect(minNetClearance).toBeGreaterThan(NET_HEIGHT);
+  it("finishes after five serves including missed shots", () => {
+    const { tick } = game();
+    expect(tick(50000, 10)).toMatchObject({
+      phase: "done",
+      counts: { miss: 5 },
+      played: 5,
+    });
   });
 
   it("T03/C101: 风险暂停跨视图切到指尖乒乓仍保持锁定，且切账号彻底隔离会话", () => {
@@ -386,20 +232,36 @@ describe("M10 · T19/T20 共享单指会话与 3D 指尖乒乓引擎", () => {
 
 it("does not score inactive fingers or join a rep across one lost frame", () => {
   const frames = buildValidIndexTrajectory(1);
-  for (const bad of [{ confidence:0 }, { handedness:"left" as const }]) {
-    const session = new SharedSingleFingerSession({userId:"test",hand:"right",
-      config:{...DEFAULT_SINGLE_FINGER_CONFIG,targetFinger:1}});
-    frames.forEach((f,i)=>session.pushFrame(i===12 ? {...f,...bad} : f));
+  for (const bad of [{ confidence: 0 }, { handedness: "left" as const }]) {
+    const session = new SharedSingleFingerSession({
+      userId: "test",
+      hand: "right",
+      config: { ...DEFAULT_SINGLE_FINGER_CONFIG, targetFinger: 1 },
+    });
+    frames.forEach((f, i) =>
+      session.pushFrame(i === 12 ? { ...f, ...bad } : f),
+    );
     expect(session.getSnapshot().completedReps).toBe(0);
     expect(session.getSnapshot().uncountedReasons.length).toBeGreaterThan(0);
     session.pause(true);
     session.reset();
     expect(session.resume()).toBe(false);
   }
-  const assessment = evaluateFiveDim({sessionId:"single",mode:"twin_single_finger",frames,
-    taskMetrics:{completedReps:1,targetReps:1},
-    singleFinger:{targetFinger:1,range:{minOpenDeg:12,maxFlexDeg:64},algorithm:"single-v1",
-      flexTargetDeg:52,openMaxDeg:26,holdMs:220,uncountedReasons:[]}});
+  const assessment = evaluateFiveDim({
+    sessionId: "single",
+    mode: "twin_single_finger",
+    frames,
+    taskMetrics: { completedReps: 1, targetReps: 1 },
+    singleFinger: {
+      targetFinger: 1,
+      range: { minOpenDeg: 12, maxFlexDeg: 64 },
+      algorithm: "single-v1",
+      flexTargetDeg: 52,
+      openMaxDeg: 26,
+      holdMs: 220,
+      uncountedReasons: [],
+    },
+  });
   expect(assessment.weakestFinger).toBe(-1);
   expect(assessment.fingerStatus).toBeNull();
   expect(assessment.clinicalRef).toBeNull();

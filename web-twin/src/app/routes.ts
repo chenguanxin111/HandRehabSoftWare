@@ -12,6 +12,7 @@ export type TabPath = "/train" | "/assistant" | "/archive";
 export type RoutePath =
   | TabPath
   | "/twin"
+  | "/games"
   | "/game"
   | "/table-tennis"
   | "/report"
@@ -33,6 +34,7 @@ export const TAB_PATHS: readonly TabPath[] = [
 const KNOWN_PATHS: readonly string[] = [
   ...TAB_PATHS,
   "/twin",
+  "/games",
   "/game",
   "/table-tennis",
   "/report",

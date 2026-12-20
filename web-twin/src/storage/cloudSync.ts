@@ -1,3 +1,4 @@
+import { isSynced, isTennis, tennisSession, type ArchiveEntry } from "./tennisRounds";
 /**
  * P04 / P06 档案自动双向静默云端同步引擎（本地优先 + 墓碑防删除复活 + 换机秒恢复）：
  *
@@ -15,6 +16,8 @@ import {
   fetchCloudBaseline,
   fetchCloudReplayFrames,
   fetchCloudSessions,
+  fetchCloudGamesPage,
+  loadUserId,
   fetchLatestCloudPrescription,
   isOfflineOnlySession,
   pushCloudBaseline,
@@ -39,6 +42,8 @@ import {
   loadAdoptedPrescription,
   loadReplayFrames,
   loadSessionRecords,
+  loadArchiveEntries,
+  deleteSessionRecord,
   markSessionsSynced,
   mergeCloudSessionRecords,
   saveAdoptedPrescription,
@@ -203,7 +208,7 @@ function savePendingDeletes(ids: readonly string[]): void {
     } else {
       window.localStorage.setItem(
         scopedStorageKey(PENDING_DELETES_KEY),
-        JSON.stringify(unique.slice(0, 200))
+        JSON.stringify(unique)
       );
     }
   } catch {
@@ -232,8 +237,27 @@ export function compactFramesForCloud(
   return sampled;
 }
 
-function cloudItemToLocalRecord(item: CloudSessionItem): LocalSessionRecord | null {
-  if (!item.assessment || item.assessment.dataHonesty.sourcesUsed.includes("mock_glove")) return null;
+function cloudItemToLocalRecord(item: CloudSessionItem): ArchiveEntry | null {
+  if (item.userId !== loadUserId()) return null;
+  if (item.mode === "game_table_tennis") {
+    if (!item.game) return null;
+    try {
+      return tennisSession({
+        ...item.game,
+        sessionId: item.sessionId,
+        hand: item.handedness,
+        at: item.createdAt,
+        synced: true,
+      });
+    } catch {
+      return null;
+    }
+  }
+  if (
+    !item.assessment ||
+    item.assessment.dataHonesty.sourcesUsed.includes("mock_glove")
+  )
+    return null;
   const mode = item.mode as TaskMode;
   return {
     sessionId: item.sessionId,
@@ -261,24 +285,34 @@ async function flushPendingDeletes(): Promise<Set<string>> {
   for (const sid of pending) {
     const ok = await deleteCloudSession(sid);
     if (!current()) return new Set();
-    if (ok) savePendingDeletes(loadPendingDeletes().filter(id => id !== sid));
+    if (ok) savePendingDeletes(loadPendingDeletes().filter((id) => id !== sid));
   }
   return new Set(loadPendingDeletes());
 }
 
+let deleteRevision = 0;
+
+export function pendingArchiveCount() {
+  return (
+    loadArchiveEntries().filter((r) => !isSynced(r)).length +
+    loadPendingDeletes().length
+  );
+}
+
 /** 记录删除墓碑并立即尝试静默删除云端记录（断网时留待下次重连补删）。 */
 export async function queueCloudDeleteAndFlush(
-  sessionIds: readonly string[]
+  sessionIds: readonly string[],
 ): Promise<void> {
   if (sessionIds.length === 0) return;
+  deleteRevision++;
   savePendingDeletes([...loadPendingDeletes(), ...sessionIds]);
   await flushPendingDeletes();
 }
 
 /** P04 保存后静默后台上云：上传单条记录 + 抽样关键帧 + 同步该手最新基线，永不抛错阻塞页面。 */
 export async function syncSingleRecordInBackground(
-  record: LocalSessionRecord,
-  frames: readonly HandStateFrame[]
+  record: ArchiveEntry,
+  frames: readonly HandStateFrame[],
 ): Promise<boolean> {
   const current = captureLogin();
   if (isOfflineOnlySession()) return false;
@@ -289,14 +323,20 @@ export async function syncSingleRecordInBackground(
 
     const res = await syncLocalSessionsToCloud([record], frameMap);
     if (!current() || !res) return false;
+    if (res.deletedIds.includes(record.sessionId)) {
+      await deleteSessionRecord(record.sessionId);
+      return false;
+    }
+    if (!res.syncedIds.includes(record.sessionId)) return false;
     markSessionsSynced(res.syncedIds);
+    if (isTennis(record)) return true;
 
     const localBase = loadBaseline(record.handedness);
     if (localBase) {
       void pushCloudBaseline(
         record.handedness,
         localBase.fingerRom,
-        localBase.capturedAt
+        localBase.capturedAt,
       );
     }
     return true;
@@ -316,15 +356,23 @@ export function syncAllForCurrentUser(): Promise<FullSyncResult> {
   return run;
 }
 
-async function performFullSync(current: () => boolean): Promise<FullSyncResult> {
-  const stale: FullSyncResult = {reachable:false, uploadedCount:0, pulledCount:0, pendingCount:0, records:[]};
+async function performFullSync(
+  current: () => boolean,
+): Promise<FullSyncResult> {
+  const stale: FullSyncResult = {
+    reachable: false,
+    uploadedCount: 0,
+    pulledCount: 0,
+    pendingCount: 0,
+    records: [],
+  };
   if (isOfflineOnlySession()) {
     const localOnly = loadSessionRecords();
     return {
       reachable: false,
       uploadedCount: 0,
       pulledCount: 0,
-      pendingCount: localOnly.filter((r) => r.assessment.syncStatus !== "synced").length,
+      pendingCount: pendingArchiveCount(),
       records: localOnly,
     };
   }
@@ -339,44 +387,79 @@ async function performFullSync(current: () => boolean): Promise<FullSyncResult> 
   if (!current()) return stale;
 
   // 2. 推送本地未同步记录（含抽样回放帧）
-  const localRecords = loadSessionRecords();
-  const unsynced = localRecords.filter(
-    (r) =>
-      r.assessment.syncStatus !== "synced" &&
-      !stillPendingDeletes.has(r.sessionId)
+  const unsynced = loadArchiveEntries().filter(
+    (r) => !isSynced(r) && !stillPendingDeletes.has(r.sessionId),
   );
-  if (unsynced.length > 0) {
+  for (let start = 0; start < unsynced.length; start += 10) {
+    const batch = unsynced.slice(start, start + 10);
     const frameMap = new Map<string, readonly HandStateFrame[]>();
-    for (const rec of unsynced.slice(0, 10)) {
-      if (rec.hasReplay) {
-        const frames = await loadReplayFrames(rec.sessionId);
-        if (!current()) return stale;
-        if (frames.length > 0) {
-          frameMap.set(rec.sessionId, compactFramesForCloud(frames));
-        }
-      }
+    for (const rec of batch) {
+      if (!rec.hasReplay) continue;
+      const frames = await loadReplayFrames(rec.sessionId);
+      if (!current()) return stale;
+      if (frames.length)
+        frameMap.set(rec.sessionId, compactFramesForCloud(frames));
     }
-    const pushRes = await syncLocalSessionsToCloud(unsynced, frameMap);
+    const existing = new Set(loadArchiveEntries().map((r) => r.sessionId));
+    const pushRes = await syncLocalSessionsToCloud(
+      batch.filter((r) => existing.has(r.sessionId)),
+      frameMap,
+    );
     if (!current()) return stale;
-    if (pushRes) {
-      reachable = true;
-      uploadedCount = pushRes.syncedIds.length;
-      markSessionsSynced(pushRes.syncedIds);
+    if (!pushRes) break;
+    reachable = true;
+    uploadedCount += pushRes.syncedIds.length;
+    markSessionsSynced(pushRes.syncedIds);
+    for (const id of pushRes.deletedIds) {
+      await deleteSessionRecord(id);
+      if (!current()) return stale;
     }
   }
 
-  // 3. 拉取云端会话列表并合并（过滤尚未删掉的墓碑）
-  const cloudList = await fetchCloudSessions(60);
+  // 游戏独立分页，避免普通会话的 60 条上限截断跨设备累计统计。
+  const revision = deleteRevision;
+  const [recent, firstPage] = await Promise.all([
+    fetchCloudSessions(60),
+    fetchCloudGamesPage(""),
+  ]);
   if (!current()) return stale;
-  if (cloudList !== null) {
-    reachable = true;
-    const beforeIds = new Set(loadSessionRecords().map((r) => r.sessionId));
-    const converted = cloudList
-      .filter((item) => !stillPendingDeletes.has(item.sessionId))
-      .map(cloudItemToLocalRecord)
-      .filter((r): r is LocalSessionRecord => r !== null);
-    pulledCount = converted.filter((r) => !beforeIds.has(r.sessionId)).length;
-    mergeCloudSessionRecords(converted);
+  const cloudList = Array.isArray(recent) ? [...recent] : [];
+  reachable ||= Array.isArray(recent) || !!firstPage;
+  const deleted = new Set(stillPendingDeletes);
+  let historyComplete = false;
+  let page = firstPage;
+  let cursor = "";
+  while (page) {
+    cloudList.push(...page.sessions);
+    for (const id of page.deleted) deleted.add(id);
+    if (!page.nextCursor) {
+      historyComplete = true;
+      break;
+    }
+    if (page.nextCursor <= cursor) break;
+    cursor = page.nextCursor;
+    page = await fetchCloudGamesPage(cursor);
+    if (!current()) return stale;
+  }
+  const localGames = loadArchiveEntries().filter(
+    (r) => isTennis(r) || r.mode === "game_orchard",
+  );
+  for (const game of localGames) {
+    if (!deleted.has(game.sessionId)) continue;
+    await deleteSessionRecord(game.sessionId);
+    if (!current()) return stale;
+  }
+  // A local deletion while the GET was in flight invalidates this snapshot.
+  if (revision === deleteRevision) {
+    const known = new Set(loadArchiveEntries().map((r) => r.sessionId));
+    const incoming = new Map<string, ArchiveEntry>();
+    for (const item of cloudList) {
+      if (deleted.has(item.sessionId) || known.has(item.sessionId)) continue;
+      const entry = cloudItemToLocalRecord(item);
+      if (entry) incoming.set(entry.sessionId, entry);
+    }
+    pulledCount = incoming.size;
+    if (pulledCount) mergeCloudSessionRecords([...incoming.values()]);
   }
 
   // 4. 双向同步左右手基线与已采纳处方（支撑换 OPPO 手机登录秒恢复）
@@ -386,12 +469,19 @@ async function performFullSync(current: () => boolean): Promise<FullSyncResult> 
       const localBase = loadBaseline(hand);
       const cloudBase = await fetchCloudBaseline(hand);
       if (!current()) return stale;
-      if (cloudBase && cloudBase.source !== "mock_glove" && (!localBase || cloudBase.createdAt > localBase.capturedAt)) {
+      if (
+        cloudBase &&
+        cloudBase.source !== "mock_glove" &&
+        (!localBase || cloudBase.createdAt > localBase.capturedAt)
+      ) {
         saveBaseline(
           buildBaseline(cloudBase.fingerRom, cloudBase.createdAt),
-          hand
+          hand,
         );
-      } else if (localBase && (!cloudBase || localBase.capturedAt > cloudBase.createdAt)) {
+      } else if (
+        localBase &&
+        (!cloudBase || localBase.capturedAt > cloudBase.createdAt)
+      ) {
         void pushCloudBaseline(hand, localBase.fingerRom, localBase.capturedAt);
       }
 
@@ -399,8 +489,13 @@ async function performFullSync(current: () => boolean): Promise<FullSyncResult> 
       const cloudRx = await fetchLatestCloudPrescription(hand);
       if (!current()) return stale;
       const localRx = loadAdoptedPrescription(hand);
-      if (cloudRx === undefined || loadPendingPrescriptionConfirms().some(q => q.handedness === hand) ||
-          before?.prescriptionId !== localRx?.prescriptionId || before?.adoptedAt !== localRx?.adoptedAt) continue;
+      if (
+        cloudRx === undefined ||
+        loadPendingPrescriptionConfirms().some((q) => q.handedness === hand) ||
+        before?.prescriptionId !== localRx?.prescriptionId ||
+        before?.adoptedAt !== localRx?.adoptedAt
+      )
+        continue;
       if (cloudRx === null) {
         if (localRx) discardPrescription(hand, localRx.prescriptionId);
       } else if (!localRx || (cloudRx.version ?? 0) >= (localRx.version ?? 0)) {
@@ -410,11 +505,9 @@ async function performFullSync(current: () => boolean): Promise<FullSyncResult> 
   }
 
   const finalRecords = loadSessionRecords();
-  const pendingCount = finalRecords.filter(
-    (r) => r.assessment.syncStatus !== "synced"
-  ).length;
+  const pendingCount = pendingArchiveCount();
   return {
-    reachable,
+    reachable: reachable && historyComplete && Array.isArray(recent),
     uploadedCount,
     pulledCount,
     pendingCount,

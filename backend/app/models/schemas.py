@@ -370,6 +370,23 @@ class CreateSessionResponse(BaseModel):
     sessionId: str
 
 
+class TennisCounts(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    good: int = Field(ge=0, le=5)
+    net: int = Field(ge=0, le=5)
+    out: int = Field(ge=0, le=5)
+    miss: int = Field(ge=0, le=5)
+
+
+class TennisResult(BaseModel):
+    """A saved game carries no inferred clinical scores or camera frames."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    difficulty: Literal["easy", "normal", "hard"]
+    landing: Literal["fixed", "random"]
+    activeMs: float = Field(gt=0, allow_inf_nan=False)
+    counts: TennisCounts
+
+
 class SessionSummary(BaseModel):
     """Summary row for GET /api/sessions."""
 
@@ -386,6 +403,13 @@ class SessionSummary(BaseModel):
     targetReps: int = 0
     overallScore: float | None = None
     assessment: FiveDimAssessment | None = None
+    game: TennisResult | None = None
+
+
+class GameHistoryPage(BaseModel):
+    sessions: list[SessionSummary]
+    deleted: list[str]
+    nextCursor: str | None
 
 
 class SyncSessionItem(BaseModel):
@@ -393,13 +417,26 @@ class SyncSessionItem(BaseModel):
 
     sessionId: str = Field(..., min_length=1, max_length=128)
     userId: str = Field(default="default_user", min_length=1, max_length=64)
-    mode: TaskModeLiteral
+    mode: TaskModeLiteral | Literal["game_table_tennis"]
     handedness: TrainingHandLiteral = "right"
     createdAt: int = Field(..., ge=0)
     completedReps: int = Field(default=0, ge=0)
     targetReps: int = Field(default=0, ge=0)
     assessment: FiveDimAssessment | None = None
     frames: list[HandStateFrame] = Field(default_factory=list)
+    game: TennisResult | None = None
+
+    @model_validator(mode="after")
+    def validate_game(self):
+        if self.mode == "game_table_tennis":
+            if self.game is None or self.frames or self.assessment is not None:
+                raise ValueError("invalid_game_payload")
+            played = sum(self.game.counts.model_dump().values())
+            if not (1 <= played <= 5 and self.completedReps == played and self.targetReps == 5):
+                raise ValueError("invalid_game_counts")
+        elif self.game is not None:
+            raise ValueError("unexpected_game_payload")
+        return self
 
 
 class SyncSessionsRequest(BaseModel):
@@ -413,7 +450,7 @@ class SyncedSessionResult(BaseModel):
     """Per-session outcome returned by POST /api/sessions/sync."""
 
     sessionId: str
-    status: Literal["created", "updated", "already_synced"]
+    status: Literal["created", "updated", "already_synced", "deleted"]
     frameCount: int
     reEvaluated: bool = False
     overallScore: float | None = None

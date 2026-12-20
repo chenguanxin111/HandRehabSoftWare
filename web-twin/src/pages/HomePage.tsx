@@ -1,3 +1,4 @@
+import { collectGames, gameStats } from "../storage/gameActivity";
 import { readMinutes } from "../storage/coachPreferences";
 import { buildTodayPlanState } from "../training/planTasks";
 /**
@@ -12,6 +13,7 @@ import {
   Check,
   ChevronRight,
   Flame,
+  Gamepad2,
   Hand,
   Info,
   Play,
@@ -152,14 +154,14 @@ function buildDailyCoachAdvice(params: {
     };
   }
 
-  // 2. 今日进行中：只差第 3 关（抓取苹果）
+  // 2. 今日进行中：只差第 3 关（趣味游戏）
   if (completedCount === 2 && currentKey === "game") {
     const scorePart = todayAvg !== null ? `前两关均分 ${todayAvg} 分，状态很稳！` : "前两关已经顺利完成！";
     return {
       tag: "差最后一关",
       text: pickVariant(daySeed, [
-        `${scorePart}最后来玩一局「抓取苹果」放松收尾，掌心对准苹果再慢慢张开手掌放进果篮。`,
-        `${scorePart}就差第 3 关趣味抓握啦，跟着节奏自然握拳再完全舒展，顺便巩固刚才的手感。`,
+        `${scorePart}最后去「趣味游戏」里选个喜欢的玩法，保存一局就完成了。`,
+        `${scorePart}果园丰收和掌控乒乓都可以，选择一款完成今天的趣味游戏。`,
       ]),
     };
   }
@@ -278,7 +280,7 @@ function buildDailyCoachAdvice(params: {
   };
 }
 
-function computeStreak(records: LocalSessionRecord[]): number {
+function computeStreak(records: {createdAt:number}[]): number {
   const days = new Set(records.map((r) => dayKey(r.createdAt)));
   if (days.size === 0) return 0;
   const now = new Date();
@@ -329,7 +331,12 @@ export function HomePage({
     const update = () => setPrescription(loadAdoptedPrescription(selectedHand));
     update();
     window.addEventListener("handrehab-plan-change", update);
-    return () => window.removeEventListener("handrehab-plan-change", update);
+    const refresh = () => setRecords(loadSessionRecords());
+    window.addEventListener("handrehab-archive-change", refresh);
+    return () => {
+      window.removeEventListener("handrehab-plan-change", update);
+      window.removeEventListener("handrehab-archive-change", refresh);
+    };
   }, [selectedHand]);
 
   useEffect(() => {
@@ -342,7 +349,8 @@ export function HomePage({
   const handText = handLabelZh(selectedHand);
 
   // 真实档案派生数据
-  const handRecords = records.filter((r) => r.handedness === selectedHand && r.mode !== "twin_single_finger");
+  const activity = gameStats(collectGames(records),selectedHand);
+  const handRecords = records.filter((r) => r.handedness === selectedHand && r.mode !== "twin_single_finger" && r.mode!=="game_orchard");
   const todayStart = startOfToday();
   const todayRecords = handRecords.filter((r) => r.createdAt >= todayStart);
   const preferredMinutes = readMinutes(selectedHand);
@@ -353,6 +361,7 @@ export function HomePage({
     adoptedPrescription: prescription,
     handRecords,
     todayRecords,
+    playedToday:activity.today>0,
     preferredMinutes,
   });
 
@@ -364,8 +373,13 @@ export function HomePage({
   const progressPct = planState.progressPct;
   const remaining = Math.max(0, totalCount - completedCount);
   const estMinutes = planState.remainingEstMinutes ?? 0;
-  const streak = computeStreak(handRecords);
-  const dayCount = new Set(handRecords.map((r) => dayKey(r.createdAt))).size;
+  const visits = [
+    ...records.filter(r=>r.handedness===selectedHand && r.mode!=="game_orchard").map(r=>({createdAt:r.createdAt})),
+    ...activity.rounds.map(r=>({createdAt:r.at})),
+  ];
+  const streak = computeStreak(visits);
+  const activeDays = new Set(visits.map(r => dayKey(r.createdAt)));
+  const dayCount = activeDays.size;
   const summary = computeArchiveSummary(handRecords, "4w");
   const improvement = summary.improvementPct;
 
@@ -386,7 +400,7 @@ export function HomePage({
       ? "ext"
       : planState.nextTask?.kind === "pinch"
         ? "pinch"
-        : planState.nextTask?.kind === "orchard"
+        : planState.nextTask?.kind === "games"
           ? "game"
           : "done";
 
@@ -402,7 +416,7 @@ export function HomePage({
       return;
     }
     const kind = planState.nextTask?.kind ?? "extension";
-    if (kind === "orchard") onStartGame();
+    if (kind === "games") onStartGame();
     else onStartTraining(kind);
   };
 
@@ -433,7 +447,7 @@ export function HomePage({
     return weekLabels.map((label, i) => {
       const day = new Date(monday.getTime() + i * 86400000);
       const key = dayKey(day.getTime());
-      const done = new Set(handRecords.map((r) => dayKey(r.createdAt))).has(key);
+      const done = activeDays.has(key);
       const isToday = dayKey(now.getTime()) === key;
       return { label, done, isToday };
     });
@@ -448,7 +462,7 @@ export function HomePage({
           <h1>{timeGreeting()} 👋</h1>
           <p>
             {handText}康复第 {Math.max(1, dayCount)} 天 · 已完成{" "}
-            {handRecords.length} 次训练
+            {visits.length} 次训练
           </p>
         </div>
         <div className="p1-top-right">
@@ -638,7 +652,7 @@ export function HomePage({
                   ) : task.kind === "pinch" ? (
                     <PinchGlyph />
                   ) : (
-                    <AppleGlyph />
+                    <Gamepad2 size={22} />
                   );
                 return (
                   <LevelRow
@@ -650,7 +664,7 @@ export function HomePage({
                     icon={icon}
                     badge={task.completed ? task.targetReps : undefined}
                     onClick={() =>
-                      task.kind === "orchard"
+                      task.kind === "games"
                         ? onStartGame()
                         : onStartTraining(task.kind)
                     }
@@ -691,37 +705,15 @@ export function HomePage({
                   去训练 <ChevronRight size={13} />
                 </span>
               </button>
-              <button
-                type="button"
-                className="p1-node"
-                onClick={() => {
-                  const targetFinger =
-                    focusFinger !== null && focusFinger >= 1 && focusFinger <= 4
-                      ? focusFinger
-                      : 1;
-                  navigate(
-                    `/table-tennis?hand=${selectedHand}&finger=${targetFinger}`
-                  );
-                }}
-              >
-                <span className="p1-thumb is-now">
-                  <Sparkles size={20} />
-                </span>
+              {!planState.tasks.some(t=>t.kind==="games") && <button
+                type="button" className="p1-node" onClick={onStartGame}>
+                <span className="p1-thumb is-now"><Gamepad2 size={21}/></span>
                 <span className="p1-node-main">
-                  <span className="p1-nm">
-                    指尖乒乓 ·{" "}
-                    {FINGER_NAMES_ZH[
-                      focusFinger !== null && focusFinger >= 1 && focusFinger <= 4
-                        ? focusFinger
-                        : 1
-                    ]}
-                  </span>
-                  <span className="p1-sub">3D 慢速固定落点回球 · 与单指跟练共享计数</span>
+                  <span className="p1-nm">趣味游戏</span>
+                  <span className="p1-sub">{activity.today ? "今日已玩 "+activity.today+" 局 · " : ""}果园丰收、掌控乒乓</span>
                 </span>
-                <span className="p1-state is-now">
-                  去打球 <ChevronRight size={13} />
-                </span>
-              </button>
+                <span className="p1-state is-now">去看看 <ChevronRight size={13}/></span>
+              </button>}
           </div>
         </div>
 
@@ -749,7 +741,7 @@ export function HomePage({
             <div className="p1-kpis" aria-label="近 7 天核心指标">
               <div className="p1-kpi">
                 <strong className="p1-kpi-val">
-                  {recent7Records.length}
+                  {visits.filter(r=>r.createdAt>=sevenDaysAgo).length}
                   <small>次</small>
                 </strong>
                 <span className="p1-kpi-label">近 7 天训练</span>
@@ -1072,15 +1064,6 @@ function PinchGlyph() {
       <circle cx="9" cy="12" r="3" />
       <circle cx="16" cy="9" r="2.4" />
       <path d="M6 20c0-3 2-5 5-5" />
-    </svg>
-  );
-}
-function AppleGlyph() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="14" r="6" />
-      <path d="M12 8c0-2 1-3 3-3" />
-      <path d="M12 8c-1.5-.5-2.5-1-3-2" />
     </svg>
   );
 }

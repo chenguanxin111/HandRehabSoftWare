@@ -1,3 +1,4 @@
+import { GamesPage } from "./pages/GamesPage";
 /**
  * Main application shell for HandRehab2027 Web-Twin (M3 pure offline mobile loop).
  *
@@ -230,11 +231,6 @@ function MobileShell({
               { replace: true }
             );
           }}
-          onSwitchToTableTennis={(targetHand, targetFinger) => {
-            navigate(`/table-tennis?hand=${targetHand}&finger=${targetFinger}`, {
-              replace: true,
-            });
-          }}
           onBack={() => goBack("/train")}
           onStartTraining={() =>
             navigate(`/twin?mode=extension&entry=train&hand=${routeHand}`, {
@@ -243,30 +239,17 @@ function MobileShell({
           }
           onCompleteToReport={() => navigate("/report", { replace: true })}
         />
+      ) : route.path === "/games" ? (
+        <GamesPage hand={routeHand} onHand={handleSelectHand}/>
       ) : route.path === "/table-tennis" ? (
         <TableTennisGame
-          key={`tt_${routeHand}_${routeFinger}`}
+          key={`tt_${routeHand}`}
           expectedHand={routeHand}
-          targetFinger={routeFinger}
           onSwitchExpectedHand={(nextHand) => {
             handleSelectHand(nextHand);
-            navigate(`/table-tennis?hand=${nextHand}&finger=${routeFinger}`, {
-              replace: true,
-            });
+            navigate(`/table-tennis?hand=${nextHand}`, { replace:true });
           }}
-          onSwitchTargetFinger={(nextFinger) => {
-            navigate(`/table-tennis?hand=${routeHand}&finger=${nextFinger}`, {
-              replace: true,
-            });
-          }}
-          onSwitchToGuided={(targetHand, targetFinger) => {
-            navigate(
-              `/twin?mode=single_finger&entry=train&hand=${targetHand}&finger=${targetFinger}`,
-              { replace: true }
-            );
-          }}
-          onBack={() => goBack("/train")}
-          onCompleteToReport={() => navigate("/report", { replace: true })}
+          onBack={() => goBack("/games?hand="+routeHand)}
         />
       ) : route.path === "/game" ? (
         <OrchardHarvestGame
@@ -276,7 +259,7 @@ function MobileShell({
             handleSelectHand(nextHand);
             navigate(`/game?hand=${nextHand}`, { replace: true });
           }}
-          onBack={() => goBack("/train")}
+          onBack={() => goBack("/games?hand="+routeHand)}
           onCompleteToReport={() => navigate("/report", { replace: true })}
         />
       ) : isSecondaryLight ? (
@@ -290,8 +273,8 @@ function MobileShell({
             onSavedToArchive={() => navigate("/archive", { replace: true })}
             onSaveAndContinue={(nextStep, hand) => {
               handleSelectHand(hand);
-              if (nextStep === "orchard") {
-                navigate(`/game?hand=${hand}`, { replace: true });
+              if (nextStep === "games") {
+                navigate(`/games?hand=${hand}`, { replace: true });
               } else {
                 navigate(`/twin?mode=${nextStep}&entry=train&hand=${hand}`, {
                   replace: true,
@@ -309,8 +292,8 @@ function MobileShell({
               navigate("/train", { replace: true });
             }}
             onStartActivity={(kind) => {
-              if (kind === "orchard") {
-                navigate(`/game?hand=${selectedHand}`);
+              if (kind === "games") {
+                navigate(`/games?hand=${selectedHand}`);
               } else {
                 navigate(`/twin?mode=${kind}&entry=train&hand=${selectedHand}`);
               }
@@ -345,6 +328,8 @@ function MobileShell({
               />
             ) : route.path === "/archive" ? (
               <ArchivePage
+                key={auth.user.userId+"-"+route.query.toString()}
+                initialGamesHand={route.query.get("mode")==="games" ? routeHand : undefined}
                 currentUser={auth.user}
                 loginMode={auth.loginMode}
                 onSwitchUser={onSwitchUser}
@@ -362,7 +347,7 @@ function MobileShell({
                 onStartTraining={(mode: TwinMode) =>
                   navigate(`/twin?mode=${mode}&entry=train&hand=${selectedHand}`)
                 }
-                onStartGame={() => navigate(`/game?hand=${selectedHand}`)}
+                onStartGame={() => navigate(`/games?hand=${selectedHand}`)}
                 onAssess={() => navigate(`/twin?entry=assess&hand=${selectedHand}`)}
                 onSelectVision={selectVision}
                 onPreviewMock={openGlovePreview}

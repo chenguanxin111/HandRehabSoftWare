@@ -106,6 +106,14 @@ class DatabaseManager:
                     summary_json TEXT
                 );
 
+                CREATE TABLE IF NOT EXISTS deleted_games (
+                    user_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    PRIMARY KEY(user_id, session_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_games_user_session ON sessions(user_id, session_id)
+                    WHERE mode IN ('game_orchard', 'game_table_tennis');
+
                 CREATE TABLE IF NOT EXISTS session_frames (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     session_id TEXT NOT NULL,
@@ -300,6 +308,7 @@ class DatabaseManager:
         target_reps: int,
         assessment_dict: dict[str, Any] | None,
         frames: list[dict[str, Any]],
+        game: dict[str, Any] | None = None,
     ) -> tuple[str, int]:
         """Idempotently persist an offline session and its replay frames.
 
@@ -317,12 +326,17 @@ class DatabaseManager:
             if assessment_dict is not None
             else None
         )
+        if game is not None:
+            summary_json = json.dumps({"game": game}, separators=(",", ":"))
         now_ms = int(time.time() * 1000)
 
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM deleted_games WHERE user_id=? AND session_id=?",
+                            (user_id, session_id)).fetchone():
+                return ("deleted", 0)
             existing = conn.execute(
-                "SELECT user_id, frame_count, summary_json FROM sessions WHERE session_id = ?",
+                "SELECT user_id, mode, handedness, created_at, frame_count, summary_json FROM sessions WHERE session_id = ?",
                 (session_id,),
             ).fetchone()
 
@@ -354,6 +368,11 @@ class DatabaseManager:
 
             if existing["user_id"] != user_id:
                 raise PermissionError("cross_account_forbidden")
+            if existing["mode"] != mode:
+                raise ValueError("session_mode_conflict")
+            if game is not None and (existing["summary_json"] != summary_json
+                                     or existing["handedness"] != safe_hand or existing["created_at"] != created_at):
+                raise ValueError("game_conflict")
             # Idempotent re-sync: only update if frames or assessment changed
             existing_count = int(existing["frame_count"])
             same_summary = existing["summary_json"] == summary_json
@@ -424,13 +443,37 @@ class DatabaseManager:
         )
         return len(rows)
 
-    def delete_session(self, session_id: str) -> bool:
-        """Delete a session and cascade-delete its frames."""
+    def delete_session(self, session_id: str, user_id: str, game: bool = False) -> bool:
+        """Keep only an owner-scoped game id to reject late uploads from other devices."""
         with self.connect() as conn:
-            cur = conn.execute(
-                "DELETE FROM sessions WHERE session_id = ?", (session_id,)
-            )
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT mode FROM sessions WHERE session_id=? AND user_id=?",
+                               (session_id, user_id)).fetchone()
+            if (row and row["mode"] in ("game_orchard", "game_table_tennis")) or (not row and game):
+                conn.execute("INSERT OR IGNORE INTO deleted_games(user_id, session_id) VALUES (?,?)",
+                             (user_id, session_id))
+            cur = conn.execute("DELETE FROM sessions WHERE session_id=? AND user_id=?",
+                               (session_id, user_id))
             return cur.rowcount > 0
+
+    def game_history(self, user_id: str, after: str, limit: int) -> dict[str, Any]:
+        # Page by stable id, independent of the ordinary recent-session window.
+        with self.connect() as conn:
+            conn.execute("BEGIN")
+            ids = conn.execute("""
+                SELECT session_id FROM sessions WHERE user_id=? AND session_id>?
+                AND mode IN ('game_orchard','game_table_tennis') AND status='completed'
+                AND source != 'mock_glove' AND summary_json IS NOT NULL
+                UNION ALL SELECT session_id FROM deleted_games WHERE user_id=? AND session_id>?
+                ORDER BY session_id LIMIT ?
+            """, (user_id, after, user_id, after, limit+1)).fetchall()
+            keys = [r[0] for r in ids[:limit]]
+            rows = conn.execute("SELECT * FROM sessions WHERE user_id=? AND session_id IN (" +
+                                ",".join("?" for _ in keys) + ")", (user_id, *keys)).fetchall() if keys else []
+            active = {r["session_id"] for r in rows}
+            return {"sessions": [self._row_to_session_dict(r) for r in rows],
+                    "deleted": [sid for sid in keys if sid not in active],
+                    "nextCursor": keys[-1] if len(ids) > limit else None}
 
     def session_exists(self, session_id: str) -> bool:
         """Check whether a session row exists."""
@@ -461,11 +504,14 @@ class DatabaseManager:
         user_id: str | None = None,
         handedness: str | None = None,
         limit: int = 20,
+        exclude_games: bool = False,
     ) -> list[dict[str, Any]]:
         """List recent sessions ordered newest-first with optional hand filter."""
         safe_limit = max(1, min(limit, 200))
         clauses: list[str] = []
         params: list[Any] = []
+        if exclude_games:
+            clauses.append("mode NOT IN ('game_orchard', 'game_table_tennis')")
         if user_id:
             clauses.append("user_id = ?")
             params.append(user_id)
@@ -509,7 +555,8 @@ class DatabaseManager:
             "completedReps": row["completed_reps"] or 0,
             "targetReps": row["target_reps"] or 0,
             "overallScore": None if row["mode"] == "twin_single_finger" else row["overall_score"],
-            "assessment": assessment,
+            "assessment": None if row["mode"] == "game_table_tennis" else assessment,
+            "game": assessment["game"] if row["mode"] == "game_table_tennis" and assessment else None,
         }
 
     def append_frames(

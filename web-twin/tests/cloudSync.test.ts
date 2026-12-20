@@ -1,3 +1,4 @@
+import { roundsKey } from "../src/storage/tennisRounds";
 import { generateOfflinePrescription, buildOfflineReply } from "../src/offlineAgent/ruleAssistant";
 import { readMemory, updateMemory } from "../src/storage/coachMemory";
 import { saveFingerCalibration } from "../src/training/baselineStore";
@@ -17,6 +18,7 @@ import {
 } from "../src/storage/cloudSync";
 import {
   saveAdoptedPrescription, loadAdoptedPrescription,
+  clearLocalArchive, loadArchiveEntries, saveRound, tennisRounds,
   loadReplayFrames,
   loadSessionRecords,
   saveCompletedSession,
@@ -177,7 +179,9 @@ describe("cloudSync bidirectional archive sync", () => {
     updateMemory("right",{source:"chat",finger:1,view:"table_tennis",reason:"pace"});
     expect(readMemory("left").view).toBeUndefined();
     saveFingerCalibration({hand:"right",finger:1,minOpenDeg:12,maxFlexDeg:60,capturedAt:1,source:"vision_front"});
-    expect(ask("今天练什么").card).toMatchObject({kind:"task",finger:1,view:"table_tennis",basis:"上次反馈节奏太快"});
+    expect(ask("今天练什么").card).toMatchObject({kind:"task",view:"table_tennis",basis:expect.stringContaining("太快")});
+    expect(ask("我想打球").card?.finger).toBeUndefined();
+    expect(ask("只能练食指，想打球").card?.actions).not.toContain("start");
     expect(ask("手麻，可以热敷吗").card?.kind).toBe("safety");
     expect(ask("手麻，可以热敷吗").card?.actions).not.toContain("start");
     updateMemory("right","clear");
@@ -234,6 +238,7 @@ describe("cloudSync bidirectional archive sync", () => {
           })),
         });
       }
+      if (url.includes("/api/sessions/games?")) return jsonResponse(200,{sessions:[],deleted:[],nextCursor:null});
       if (method === "GET" && url.includes("/api/sessions?")) {
         return jsonResponse(200, [
           {
@@ -285,6 +290,90 @@ describe("cloudSync bidirectional archive sync", () => {
     expect(all.every((r) => r.assessment.syncStatus === "synced")).toBe(true);
     expect(loadBaseline("left")?.fingerRom[0]).toBe(34);
     expect(calls.some((c) => c.startsWith("DELETE "))).toBe(true);
+  });
+
+  it("migrates local tennis once, syncs in batches and restores paginated game history without clinical scores", async () => {
+    const round = {
+      at: 1720000000000,
+      hand: "left",
+      difficulty: "normal",
+      landing: "random",
+      activeMs: 27102.5,
+      counts: { good: 3, net: 1, out: 0, miss: 1 },
+    } as const;
+    localStorage.setItem(roundsKey(), JSON.stringify([round, round]));
+    expect(loadArchiveEntries()).toHaveLength(1);
+    expect(localStorage.getItem(roundsKey())).toBeNull();
+    expect(loadSessionRecords()).toEqual([]);
+    for (let n = 1; n < 32; n++) saveRound({ ...round, at: round.at + n });
+    const remote: { sessionId: string }[] = [];
+    let removed: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/sessions/sync")) {
+        const body = JSON.parse(String(init?.body));
+        remote.push(...body.sessions);
+        return jsonResponse(200, {
+          results: body.sessions.map((r: { sessionId: string }) => ({
+            sessionId: r.sessionId,
+            status: "created",
+          })),
+        });
+      }
+      if (url.includes("/sessions/games?")) {
+        return jsonResponse(
+          200,
+          url.includes("after=page1")
+            ? { sessions: remote.slice(10), deleted: removed, nextCursor: null }
+            : {
+                sessions: remote.slice(0, 10),
+                deleted: [],
+                nextCursor: "page1",
+              },
+        );
+      }
+      if (url.includes("/sessions?"))
+        return jsonResponse(200, remote.slice(0, 2));
+      return jsonResponse(200, null);
+    });
+    expect((await syncAllForCurrentUser()).uploadedCount).toBe(32);
+    expect(remote[0]).toMatchObject({
+      mode: "game_table_tennis",
+      frames: [],
+      game: { counts: round.counts },
+    });
+    expect(remote[0]).not.toHaveProperty("assessment");
+    expect(tennisRounds().every((r) => r.synced)).toBe(true);
+    await clearLocalArchive();
+    expect((await syncAllForCurrentUser()).pulledCount).toBe(32);
+    expect(tennisRounds()).toHaveLength(32);
+    expect(tennisRounds()[31]).toMatchObject({ ...round, synced: true });
+    removed = [remote[0].sessionId];
+    await syncAllForCurrentUser();
+    expect(tennisRounds()).toHaveLength(31);
+    expect(loadSessionRecords()).toEqual([]);
+  });
+
+  it("discards a stale offline game when another device already deleted it", async () => {
+    const record = saveRound({
+      at: 1700000000000,
+      hand: "right",
+      difficulty: "easy",
+      landing: "fixed",
+      activeMs: 18000,
+      counts: { good: 1, net: 1, out: 1, miss: 2 },
+    });
+    expect(record).toBeTruthy();
+    vi.stubGlobal("fetch", async (url: string) =>
+      jsonResponse(
+        200,
+        url.endsWith("/sync")
+          ? { results: [{ sessionId: record?.sessionId, status: "deleted" }] }
+          : null,
+      ),
+    );
+    const result = await syncAllForCurrentUser();
+    expect([result.uploadedCount, result.pendingCount]).toEqual([0, 0]);
+    expect(loadArchiveEntries()).toHaveLength(0);
   });
 
   it("hydrates missing replay frames on demand from cloud and caches them locally", async () => {
