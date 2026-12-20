@@ -6,7 +6,7 @@ data-honesty constraints match 01-architecture-and-protocol.md v1.0.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -614,6 +614,118 @@ class CoachCard(BaseModel):
     expiresAt: int | None = None
 
 
+VisualIdLiteral = Literal[
+    "finger_rom_arc",
+    "hand_posture_compare",
+    "pinch_o_ring",
+    "neighbor_tendon_coupling",
+    "extension_full_cycle",
+    "camera_framing_guide",
+    "warm_soak_thermometer",
+]
+
+
+class VisualParams(BaseModel):
+    """Typed dynamic parameters passed into pre-built parameterized SVG visuals."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    hand: TrainingHandLiteral | None = None
+    finger: Literal[0, 1, 2, 3, 4] | None = None
+    currentDeg: float | None = Field(default=None, ge=0.0, le=120.0)
+    minOpenDeg: float | None = Field(default=None, ge=0.0, le=120.0)
+    maxFlexDeg: float | None = Field(default=None, ge=0.0, le=120.0)
+    targetDeg: float | None = Field(default=None, ge=0.0, le=120.0)
+    issue: Literal["distance", "lighting", "occlusion"] | None = None
+
+
+class MetricHighlight(BaseModel):
+    """One concise numeric highlight chip inside `metric_spotlight`."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    label: str = Field(..., min_length=1, max_length=10)
+    value: str = Field(..., min_length=1, max_length=12)
+
+
+class SingleFingerSpotlight(BaseModel):
+    """Hydrated real single-finger range summary for `metric_spotlight`."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    targetFinger: Literal[1, 2, 3, 4]
+    minOpenDeg: float
+    maxFlexDeg: float
+
+
+class CheckinOption(BaseModel):
+    """One tap-to-answer pill option inside `quick_checkin`."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    label: str = Field(..., min_length=1, max_length=12)
+    sendText: str = Field(..., min_length=1, max_length=80)
+
+
+class VisualExplainerBlock(BaseModel):
+    """Parameterized medical illustration card with one short crisp caption."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: Literal["visual_explainer"]
+    visualId: VisualIdLiteral
+    title: str = Field(..., min_length=1, max_length=20)
+    caption: str = Field(..., min_length=1, max_length=40)
+    params: VisualParams = Field(default_factory=VisualParams)
+
+
+class MetricSpotlightBlock(BaseModel):
+    """Hydrated real-data training spotlight card."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: Literal["metric_spotlight"]
+    title: str = Field(..., min_length=1, max_length=20)
+    hand: TrainingHandLiteral | None = None
+    highlights: list[MetricHighlight] = Field(default_factory=list, max_length=3)
+    fingerRom: list[float] | None = Field(default=None, min_length=5, max_length=5)
+    singleFinger: SingleFingerSpotlight | None = None
+    cta: Literal["archive", "single_finger", "calibrate"] | None = None
+    ctaFinger: Literal[1, 2, 3, 4] | None = None
+
+
+class QuickCheckinBlock(BaseModel):
+    """Zero-typing tap-to-reply option chips."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: Literal["quick_checkin"]
+    prompt: str = Field(..., min_length=1, max_length=24)
+    options: list[CheckinOption] = Field(..., min_length=2, max_length=4)
+
+
+class GuidedStepTimerBlock(BaseModel):
+    """Checkable 2-3 step guidance card with optional gentle countdown timer."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: Literal["guided_step_timer"]
+    title: str = Field(..., min_length=1, max_length=20)
+    steps: list[str] = Field(..., min_length=2, max_length=3)
+    timerSec: int | None = Field(default=None, ge=30, le=900)
+    visualId: VisualIdLiteral | None = None
+    params: VisualParams = Field(default_factory=VisualParams)
+
+
+UiBlock = Annotated[
+    VisualExplainerBlock
+    | MetricSpotlightBlock
+    | QuickCheckinBlock
+    | GuidedStepTimerBlock,
+    Field(discriminator="type"),
+]
+
+
 class AgentChatResponse(BaseModel):
     card: CoachCard | None = None
     """Structured response for POST /api/agent/chat."""
@@ -625,6 +737,7 @@ class AgentChatResponse(BaseModel):
     citations: list[KnowledgeCitation] = Field(default_factory=list)
     prescriptionCard: RehabPrescription | None = None
     guideCard: AgentGuideCard | None = None
+    uiBlocks: list[UiBlock] = Field(default_factory=list)
     safetyTriggered: bool = False
 
 

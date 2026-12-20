@@ -7,7 +7,9 @@ import { captureLogin } from "../storage/authStore";
 import { navigate } from "../app/routes";
 import { isAndroidHostAvailable } from "../adapters/androidBridge";
 import { loadAllFingerCalibrations } from "../training/baselineStore";
+import { IntelligentUiRenderer } from "../components/intelligentUi/IntelligentUiRenderer";
 import "../styles/coach-cards.css";
+import "../styles/intelligent-ui.css";
 import { careQuestion } from "../training/triage";
 /**
  * P05a AI 康复管家（手指康复主题 + 适老化交互 + 左侧滑会话侧边栏 + 三层上下文记忆）：
@@ -746,6 +748,7 @@ export function AssistantPage({
           card: cloud.card,
           planCard: cloud.prescriptionCard ?? undefined,
           guideCard,
+          uiBlocks: cloud.uiBlocks && cloud.uiBlocks.length > 0 ? cloud.uiBlocks : undefined,
           citations: cloud.citations,
           safetyTriggered: cloud.safetyTriggered,
         };
@@ -1122,8 +1125,13 @@ export function AssistantPage({
           const actionable = !!msg.card && ["task", "calibration"].includes(msg.card.kind);
           const active = actionable && !isAdopted && canActivate(msg, hand, planBlocked);
           const card = msg.card;
+          const hasMetricSpotlight = Boolean(
+            msg.uiBlocks?.some((b) => b.type === "metric_spotlight")
+          );
           const showCardHeader =
-            !!card && ["safety", "task", "calibration", "review"].includes(card.kind);
+            !!card &&
+            ["safety", "task", "calibration", "review"].includes(card.kind) &&
+            !(hasMetricSpotlight && card.kind === "review");
           const citeOpen = expandedCiteMsgId === msg.id;
           const showFootSpeak = ttsSupported && msg.role === "assistant";
           return (
@@ -1150,7 +1158,7 @@ export function AssistantPage({
                   )}
                   {showCardHeader && card?.basis && <small className="coach-basis">{card.basis}</small>}
                   <FormattedSpeechText text={msg.text} />
-                  {msg.card?.kind === "review" && !!msg.card.evidence.length &&
+                  {!hasMetricSpotlight && msg.card?.kind === "review" && !!msg.card.evidence.length &&
                     <small className="coach-basis">依据为最近一次同侧训练记录</small>}
 
                   {showFootSpeak && (
@@ -1171,7 +1179,28 @@ export function AssistantPage({
                 <div className="p5a-bubble">{msg.text}</div>
               )}
 
-              {card?.kind === "review" && card.actions.includes("archive") &&
+              {msg.role === "assistant" && msg.uiBlocks && msg.uiBlocks.length > 0 && (
+                <IntelligentUiRenderer
+                  blocks={msg.uiBlocks}
+                  busy={busy}
+                  checkinAnswered={msg.checkinAnswered}
+                  onQuickReply={(sendText) => {
+                    updateMessage(msg, { checkinAnswered: true });
+                    void appendAndQuery(sendText);
+                  }}
+                  onCta={(cta, finger) => {
+                    if (cta === "archive") {
+                      navigate("/archive");
+                    } else if (cta === "calibrate") {
+                      onStartAssessment?.();
+                    } else if (cta === "single_finger" && finger) {
+                      navigate(`/twin?mode=single_finger&entry=train&hand=${hand}&finger=${finger}`);
+                    }
+                  }}
+                />
+              )}
+
+              {!hasMetricSpotlight && card?.kind === "review" && card.actions.includes("archive") &&
                 <button type="button" className="coach-link" onClick={() => navigate("/archive")}>查看训练档案</button>}
               {card?.kind === "knowledge" && card.actions.includes("change_hand") &&
                 <button type="button" className="coach-link" disabled={busy} onClick={() => onSelectHand(hand === "left" ? "right" : "left")}>切换手别</button>}

@@ -78,6 +78,7 @@ export interface CloudChatResponse {
   citations: KnowledgeCitation[];
   prescriptionCard: RehabPrescription | null;
   guideCard: CloudGuideCard | null;
+  uiBlocks?: import("../components/intelligentUi/types").UiBlock[];
   safetyTriggered: boolean;
 }
 

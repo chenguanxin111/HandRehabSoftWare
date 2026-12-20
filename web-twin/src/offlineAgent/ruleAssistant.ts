@@ -187,6 +187,8 @@ export interface AssistantMessage {
   sourceLabel?: string;
   planCard?: RehabPrescription;
   guideCard?: CareGuideCard;
+  uiBlocks?: readonly import("../components/intelligentUi/types").UiBlock[];
+  checkinAnswered?: boolean;
   citations?: readonly KnowledgeCitation[];
   safetyTriggered?: boolean;
   card?: CoachCard;

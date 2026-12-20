@@ -1,0 +1,285 @@
+/* Intelligent UI —— 清爽大字号、留白充足、无小字堆砌 */
+
+.iui-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 94%;
+}
+
+.iui-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(212, 224, 245, 0.9);
+  box-shadow: 0 5px 16px rgba(24, 52, 102, 0.06);
+}
+
+.iui-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: #132544;
+  line-height: 1.35;
+}
+
+.iui-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.iui-caption {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #465d7f;
+}
+
+/* 数据亮点卡 */
+.iui-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.iui-metric-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 6px;
+  border-radius: 12px;
+  background: #f4f8ff;
+}
+
+.iui-metric-tile strong {
+  font-size: 16.5px;
+  font-weight: 800;
+  color: #1d4ed8;
+}
+
+.iui-metric-tile span {
+  font-size: 13px;
+  font-weight: 500;
+  color: #54698a;
+}
+
+.iui-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.iui-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.iui-bar-name {
+  width: 44px;
+  flex-shrink: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #243b5e;
+}
+
+.iui-bar-track {
+  flex: 1;
+  height: 9px;
+  border-radius: 999px;
+  background: #e8f0fe;
+  overflow: hidden;
+}
+
+.iui-bar-track i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3b82f6, #2563eb);
+}
+
+.iui-bar-val {
+  width: 38px;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #1e3a8a;
+}
+
+.iui-single-range {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: #f4f8ff;
+  font-size: 15px;
+  color: #1e3a8a;
+}
+
+.iui-cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  border: 1px solid #d4e3fc;
+  border-radius: 12px;
+  background: #f3f7ff;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.iui-cta:active {
+  background: #e6efff;
+}
+
+/* 零打字快选芯片 */
+.iui-checkin {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 2px 0;
+}
+
+.iui-checkin-prompt {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #364f73;
+}
+
+.iui-checkin-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.iui-checkin-pill {
+  min-height: 42px;
+  padding: 8px 15px;
+  border: 1px solid #c9dbfa;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.08);
+  cursor: pointer;
+}
+
+.iui-checkin-pill:active {
+  background: #eef4ff;
+}
+
+.iui-checkin-pill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 步骤与温和倒计时 */
+.iui-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.iui-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid #e2eaf7;
+  border-radius: 12px;
+  background: #f8fbff;
+  color: #1a2f4f;
+  font: inherit;
+  font-size: 14.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.iui-step.is-done {
+  background: #eefbf5;
+  border-color: #bbf7d0;
+  color: #065f46;
+}
+
+.iui-step-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.iui-step.is-done .iui-step-dot {
+  background: #10b981;
+}
+
+.iui-step-text {
+  line-height: 1.4;
+}
+
+.iui-timer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f0f6ff;
+}
+
+.iui-timer-clock {
+  font-size: 20px;
+  font-weight: 800;
+  color: #1e3a8a;
+  font-variant-numeric: tabular-nums;
+}
+
+.iui-timer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.iui-timer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid #cbd9f0;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #1e3a8a;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.iui-timer-btn.is-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
