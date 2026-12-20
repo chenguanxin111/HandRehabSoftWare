@@ -11,16 +11,25 @@ import {
   VolumeX,
 } from "lucide-react";
 import { androidHostActions } from "../adapters/androidBridge";
-import { checkBackendHealth } from "../adapters/backendClient";
-import { useTrainingVoice } from "../adapters/useTrainingVoice";
-import { hasDiscomfort, wantsPause } from "../training/triage";
 import {
+  checkBackendHealth,
+  requestCloudChat,
+  requestCloudChatStream,
+} from "../adapters/backendClient";
+import { useTrainingVoice } from "../adapters/useTrainingVoice";
+import { TrainingPauseOverlay } from "../features/experience/training/TrainingPauseOverlay";
+import { hasDiscomfort, pauseReply } from "../training/triage";
+import { routeVoiceUtterance } from "../training/voiceIntentRouter";
+import {
+  createStreamingSpeaker,
+  playCoachClip,
+  speakText,
   startHandsFreeListening,
   setHandsFreeMuted,
-  speakLocalText,
   setCloudTtsAvailable,
   stopHandsFreeListening,
   stopSpeaking,
+  type StreamingSpeaker,
 } from "../adapters/voiceBridge";
 import { useFrameSourceApi } from "../app/FrameSourceContext";
 import { FlipCameraIcon } from "../components/TwinTrainingWidgets";
@@ -144,13 +153,44 @@ export function TableTennisGame({
   const [pip, setPip] = useState(true);
   const [ended, setEnded] = useState(false);
   const [saved, setSaved] = useState<boolean | null>(null);
-  const [voice, setVoice] = useState(false);
+  const [voice, setVoice] = useState(true);
+  const [coachAudioEnabled, setCoachAudioEnabled] = useState(true);
   const [phase, setPhase] = useState<string>("paused");
   const [caption, setCaption] = useState("");
   const [spoken, setSpoken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const desktop = useRef({ x: 0, y: 0, closed: false, power: 68 });
   const [understood, setUnderstood] = useState(false);
+  const activeSpeechSourceRef = useRef<"none" | "coach" | "cloud_qa" | "pause">("none");
+  const streamSpeakerRef = useRef<StreamingSpeaker | null>(null);
+  const echoTimerRef = useRef<number | null>(null);
+  const revealTimerRef = useRef<number | null>(null);
+  const releaseGuardRef = useRef<number | null>(null);
+  const cloudOnlineRef = useRef(false);
+  const coachAudioRef = useRef(coachAudioEnabled);
+  coachAudioRef.current = coachAudioEnabled;
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const duplexRef = useRef(false);
+  const setRealtimeMutedRef = useRef<(muted: boolean) => void>(() => {});
+  const lastCoachPlayAtRef = useRef(0);
+  const lastWrongVoiceAtRef = useRef(0);
+  const introSpokenRef = useRef(false);
+  const waitingSinceRef = useRef<number | null>(null);
+  const waitNudgeBallRef = useRef<number>(-1);
+  const prevPlayedRef = useRef<number>(0);
+  const prevPhaseRef = useRef<string>("intro");
+  const goodStreakRef = useRef<number>(0);
+  const goodAltRef = useRef<number>(0);
+  const streakAltRef = useRef<number>(0);
+  const netAltRef = useRef<number>(0);
+  const outAltRef = useRef<number>(0);
+  const missAltRef = useRef<number>(0);
+  const wrongAltRef = useRef<number>(0);
+  const micBeforePauseRef = useRef<boolean>(true);
+  const voiceGenerationRef = useRef(0);
   const intro = s.phase === "intro" && !s.risk;
   const {begin, hit, end, prompt} = useTeachingStudy(
     isAndroidHost && !localMockEnabled && bridgeState?.activeSource === "vision_" + facing,
@@ -162,17 +202,122 @@ export function TableTennisGame({
     () => setState(engineRef.current.getRenderState()),
     [],
   );
+  const clearPlaybackTimers = useCallback(() => {
+    if (echoTimerRef.current !== null) {
+      window.clearTimeout(echoTimerRef.current);
+      echoTimerRef.current = null;
+    }
+    if (revealTimerRef.current !== null) {
+      window.clearInterval(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    if (releaseGuardRef.current !== null) {
+      window.clearTimeout(releaseGuardRef.current);
+      releaseGuardRef.current = null;
+    }
+  }, []);
+  const releaseEchoGate = useCallback(() => {
+    if (echoTimerRef.current !== null) {
+      window.clearTimeout(echoTimerRef.current);
+    }
+    const tailMs = duplexRef.current ? 150 : 450;
+    echoTimerRef.current = window.setTimeout(() => {
+      echoTimerRef.current = null;
+      activeSpeechSourceRef.current = "none";
+      if (voiceRef.current) {
+        if (duplexRef.current) {
+          setRealtimeMutedRef.current(false);
+        } else {
+          setHandsFreeMuted(false);
+        }
+        setPhase("listening");
+      } else {
+        setPhase("paused");
+      }
+    }, tailMs);
+  }, []);
+  const speakTennis = useCallback(
+    (
+      text: string,
+      options?: { clipId?: string; source?: "coach" | "cloud_qa" | "pause"; after?: () => void }
+    ) => {
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
+      streamSpeakerRef.current = null;
+      activeSpeechSourceRef.current = options?.source ?? "coach";
+      if (voiceRef.current) {
+        if (duplexRef.current) setRealtimeMutedRef.current(true);
+        else setHandsFreeMuted(true);
+      }
+      setPhase("speaking_ai");
+      const done = () => {
+        if (options?.after) {
+          activeSpeechSourceRef.current = "none";
+          options.after();
+          return;
+        }
+        releaseEchoGate();
+      };
+      const ok = options?.clipId
+        ? playCoachClip(options.clipId, text, done)
+        : speakText(text, done);
+      if (!ok) done();
+    },
+    [clearPlaybackTimers, releaseEchoGate]
+  );
+  const deliverTennisCue = useCallback(
+    (
+      clipId: string,
+      text: string,
+      priority: "phase" | "correct" | "nudge" = "phase"
+    ) => {
+      if (!coachAudioRef.current) return;
+      const curPhase = phaseRef.current;
+      if (
+        curPhase === "speaking_user" ||
+        curPhase === "transcribing" ||
+        curPhase === "thinking"
+      ) {
+        return;
+      }
+      const curSrc = activeSpeechSourceRef.current;
+      if (curSrc === "cloud_qa" || curSrc === "pause") return;
+      const nowMs = Date.now();
+      if (curSrc === "coach") {
+        if (priority !== "phase" || nowMs - lastCoachPlayAtRef.current < 900) return;
+      }
+      lastCoachPlayAtRef.current = nowMs;
+      setCaption(text);
+      speakTennis(text, { clipId, source: "coach" });
+    },
+    [speakTennis]
+  );
   const silence = useCallback(() => {
+    voiceGenerationRef.current++;
+    clearPlaybackTimers();
+    streamSpeakerRef.current?.cancel();
+    streamSpeakerRef.current = null;
+    setRealtimeMutedRef.current(false);
     setVoice(false);
     stopSpeaking();
     stopHandsFreeListening();
-  }, []);
+    activeSpeechSourceRef.current = "none";
+  }, [clearPlaybackTimers]);
   const pause = useCallback(
     (risk: boolean) => {
+      micBeforePauseRef.current = !risk && voiceRef.current;
       engineRef.current.pause(risk);
       desktop.current.closed = false;
       sync();
       silence();
+      const text = risk ? pauseReply : "已暂停，点继续后可以继续训练。";
+      setCaption(text);
+      activeSpeechSourceRef.current = "pause";
+      playCoachClip(risk ? "emergency_stop" : "cmd_pause", text, () => {
+        if (activeSpeechSourceRef.current === "pause") {
+          activeSpeechSourceRef.current = "none";
+        }
+      });
     },
     [silence, sync],
   );
@@ -185,9 +330,9 @@ export function TableTennisGame({
     sync();
     setEnded(true);
   }, [onBack, silence, sync, end]);
-  const { panel, setHealth, selector, cascade } = useTrainingVoice({
+  const { panel, setHealth, selector, cascade, duplex, setRealtimeMuted } = useTrainingVoice({
     enabled: voice && active && !s.paused,
-    context: { hand, mode: "table_tennis", completed: s.played, target: BALLS },
+    context: { hand, mode: "table_tennis", stage: s.phase, completed: s.played, target: BALLS },
     disable: () => setVoice(false),
     phase: setPhase,
     error: setError,
@@ -195,6 +340,98 @@ export function TableTennisGame({
     reply: setCaption,
     user: setSpoken,
   });
+  duplexRef.current = duplex;
+  setRealtimeMutedRef.current = setRealtimeMuted;
+
+  const handleCloudQa = useCallback(
+    async (question: string) => {
+      const generation = voiceGenerationRef.current;
+      const state = engineRef.current.getRenderState();
+      setPhase("thinking");
+      activeSpeechSourceRef.current = "cloud_qa";
+      setHandsFreeMuted(true);
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
+      const summaryText = `正在进行${handLabelZh(hand)}《整手乒乓》（已打 ${state.played}/${BALLS} 球，好球 ${state.counts.good}，下网 ${state.counts.net}，出界 ${state.counts.out}，漏接 ${state.counts.miss}）`;
+      let fullStreamed = "";
+      let revealedLen = 0;
+      let revealStarted = false;
+      let streamDone = false;
+      const stripMd = (raw: string) => raw.replace(/\*\*(.*?)\*\*/g, "$1").replace(/[`#>*_~]/g, "");
+      const startReveal = () => {
+        if (revealStarted) return;
+        revealStarted = true;
+        if (releaseGuardRef.current !== null) {
+          window.clearTimeout(releaseGuardRef.current);
+          releaseGuardRef.current = null;
+        }
+        setPhase("speaking_ai");
+        revealedLen = Math.min(fullStreamed.length, 4);
+        if (revealedLen > 0) setCaption(stripMd(fullStreamed.slice(0, revealedLen)));
+        revealTimerRef.current = window.setInterval(() => {
+          if (revealedLen < fullStreamed.length) {
+            revealedLen = Math.min(fullStreamed.length, revealedLen + 1);
+            setCaption(stripMd(fullStreamed.slice(0, revealedLen)));
+          } else if (streamDone && revealTimerRef.current !== null) {
+            window.clearInterval(revealTimerRef.current);
+            revealTimerRef.current = null;
+          }
+        }, 135);
+      };
+      const speaker = createStreamingSpeaker({
+        onAudioStart: startReveal,
+        onAllDone: () => {
+          if (revealTimerRef.current !== null) {
+            window.clearInterval(revealTimerRef.current);
+            revealTimerRef.current = null;
+          }
+          if (fullStreamed) setCaption(stripMd(fullStreamed));
+          releaseEchoGate();
+        },
+      });
+      streamSpeakerRef.current = speaker;
+      let usedStream = false;
+      let cloud = await requestCloudChatStream(
+        { handedness: hand, message: question, activePlanSummary: summaryText, voiceMode: true },
+        {
+          onDelta: (delta) => {
+            fullStreamed += delta;
+            if (!usedStream) {
+              usedStream = true;
+              releaseGuardRef.current = window.setTimeout(startReveal, 4000);
+            }
+            speaker.pushDelta(delta);
+          },
+        }
+      );
+      if (cloud && usedStream) {
+        fullStreamed = cloud.reply;
+        streamDone = true;
+        if (generation !== voiceGenerationRef.current) return;
+        speaker.finish();
+        streamSpeakerRef.current = null;
+        return;
+      }
+      speaker.cancel();
+      streamSpeakerRef.current = null;
+      clearPlaybackTimers();
+      if (!cloud && cloudOnlineRef.current) {
+        cloud = await requestCloudChat({
+          handedness: hand,
+          message: question,
+          activePlanSummary: summaryText,
+          voiceMode: true,
+        });
+      }
+      const reply = cloud?.reply
+        ? stripMd(cloud.reply)
+        : "轻握拳移到黄圈，等球落台再张开手掌击球；下网就多张开一点，出界就稍微收一点。";
+      if (generation !== voiceGenerationRef.current) return;
+      setCaption(reply);
+      speakTennis(reply, { source: "cloud_qa" });
+    },
+    [clearPlaybackTimers, hand, releaseEchoGate, speakTennis]
+  );
 
   useEffect(() => {
     if (!cascade) return;
@@ -218,25 +455,22 @@ export function TableTennisGame({
       onSentence: (text) => {
         if (!live) return;
         setSpoken(text);
-        if (hasDiscomfort(text) || wantsPause(text))
-          return pause(hasDiscomfort(text));
-        if (/关麦|安静|别说了/.test(text)) return silence();
-        const state = engineRef.current.getRenderState();
-        const tip = /力度|下网|出界|击飞|张多/.test(text)
-          ? "张得越开，回球越远。下网就多张开一点，出界就少张开一点。"
-          : /几球|成绩|几个|多少球/.test(text)
-            ? "已经打了" +
-              state.played +
-              "球，其中好球" +
-              state.counts.good +
-              "个。"
-            : /玩法|怎么玩|怎么打|怎么接/.test(text)
-              ? "轻握拳，移到黄圈，等球落台再张开手掌。"
-              : state.cueText;
-        setCaption(tip);
-        setPhase("speaking_ai");
-        setHandsFreeMuted(true);
-        if (!speakLocalText(tip, listen)) listen();
+        const decision = routeVoiceUtterance(text);
+        if (decision.level === 0) return pause(hasDiscomfort(text));
+        if (decision.level === 1 && decision.command === "pause_companion") {
+          setCaption(decision.reply);
+          speakTennis(decision.reply, {
+            clipId: decision.clipId,
+            source: "pause",
+            after: () => silence(),
+          });
+          return;
+        }
+        if (decision.level === 1 && decision.command === "finish_report") {
+          finish();
+          return;
+        }
+        void handleCloudQa(text);
       },
     });
     if (!ok) {
@@ -249,7 +483,103 @@ export function TableTennisGame({
       stopHandsFreeListening();
       stopSpeaking();
     };
-  }, [cascade, pause, silence]);
+  }, [cascade, finish, handleCloudQa, pause, silence, speakTennis]);
+
+  // 全场景预制百炼暖声 0ms 动作陪伴（开局/等待接球/好球连击/下网出界漏球/完赛/错手）
+  useEffect(() => {
+    if (s.paused || s.risk) {
+      waitingSinceRef.current = null;
+      return;
+    }
+    if (s.phase === "countdown" && prevPhaseRef.current === "intro" && !introSpokenRef.current) {
+      introSpokenRef.current = true;
+      deliverTennisCue(
+        "tt_intro",
+        "整手乒乓开始啦！轻握拳移到黄圈，等球落台再张开手掌击球。",
+        "phase"
+      );
+    }
+    if (s.phase === "done" && prevPhaseRef.current !== "done") {
+      deliverTennisCue("tt_done", "五球打完啦，表现真棒，快看看本局成绩吧！", "phase");
+    }
+    if (s.played > prevPlayedRef.current && s.result && s.phase !== "done") {
+      waitingSinceRef.current = null;
+      if (s.result === "good") {
+        goodStreakRef.current += 1;
+        if (goodStreakRef.current >= 2) {
+          const pool = [
+            { id: "tt_streak", text: "连续好球！手感太棒了！" },
+            { id: "tt_streak_2", text: "太厉害了，连着好几个好球！" },
+          ];
+          const pick = pool[streakAltRef.current++ % pool.length];
+          deliverTennisCue(pick.id, pick.text, "phase");
+        } else {
+          const pool = [
+            { id: "tt_good_1", text: "好球！回击得真漂亮！" },
+            { id: "tt_good_2", text: "太棒了，这球力度刚刚好！" },
+            { id: "tt_good_3", text: "漂亮！这球回得又稳又准！" },
+            { id: "tt_good_4", text: "打得真好，继续保持这个节奏！" },
+          ];
+          const pick = pool[goodAltRef.current++ % pool.length];
+          deliverTennisCue(pick.id, pick.text, "phase");
+        }
+      } else {
+        goodStreakRef.current = 0;
+        if (s.result === "net") {
+          const pool = [
+            { id: "tt_net", text: "差一点就过网啦，下一球手掌多张开一点点。" },
+            { id: "tt_net_2", text: "稍微轻了一点点，下一球手掌多张开些。" },
+          ];
+          const pick = pool[netAltRef.current++ % pool.length];
+          deliverTennisCue(pick.id, pick.text, "phase");
+        } else if (s.result === "out") {
+          const pool = [
+            { id: "tt_out", text: "力气很足哦，下一球张开幅度稍微收一点。" },
+            { id: "tt_out_2", text: "手掌张得很充分，下一球稍微轻一点就正好。" },
+          ];
+          const pick = pool[outAltRef.current++ % pool.length];
+          deliverTennisCue(pick.id, pick.text, "phase");
+        } else {
+          const pool = [
+            { id: "tt_miss", text: "没关系，等球落台再张开手掌，我们接下一球！" },
+            { id: "tt_miss_2", text: "不着急，盯住黄圈等球落台再张开手掌。" },
+          ];
+          const pick = pool[missAltRef.current++ % pool.length];
+          deliverTennisCue(pick.id, pick.text, "phase");
+        }
+      }
+    }
+    if (s.wrongHand && active) {
+      const nowMs = Date.now();
+      if (nowMs - lastWrongVoiceAtRef.current >= 10_000) {
+        lastWrongVoiceAtRef.current = nowMs;
+        const altW = wrongAltRef.current++ % 2 === 1;
+        deliverTennisCue(
+          altW ? "warn_wrong_hand_2" : "warn_wrong_hand",
+          altW
+            ? "咦，好像伸成另一只手啦，请换回目标手继续吧。"
+            : "当前检测到另一只手，请换回目标手继续练习哦。",
+          "correct"
+        );
+      }
+    }
+    if (s.phase === "waiting_hit" && !s.wrongHand) {
+      const nowMs = Date.now();
+      waitingSinceRef.current ??= nowMs;
+      if (waitNudgeBallRef.current !== s.played && nowMs - waitingSinceRef.current >= 1400) {
+        waitNudgeBallRef.current = s.played;
+        if (s.aligned && s.closed) {
+          deliverTennisCue("tt_hit_now", "球到啦，快张开手掌击球！", "nudge");
+        } else {
+          deliverTennisCue("tt_align", "把轻握的拳头移到黄圈里，准备接球哦。", "nudge");
+        }
+      }
+    } else {
+      waitingSinceRef.current = null;
+    }
+    prevPlayedRef.current = s.played;
+    prevPhaseRef.current = s.phase;
+  }, [s, active, deliverTennisCue]);
 
   useEffect(() => {
     engineRef.current.options = { hand, ...prefs };
@@ -265,15 +595,18 @@ export function TableTennisGame({
     sound.setEnabled(readPrefs().sound);
     audio.current = sound;
     void checkBackendHealth().then((h) => {
+      cloudOnlineRef.current = h.reachable;
       setHealth(h);
       setCloudTtsAvailable(h.reachable && (h.voiceConfigured ?? true));
     });
     return () => {
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
       sound.dispose();
       stopSpeaking();
       stopHandsFreeListening();
     };
-  }, [setHealth]);
+  }, [setHealth, clearPlaybackTimers]);
   useEffect(() => {
     androidHostActions.setCaptureActive(active && !s.paused);
     return () => {
@@ -322,7 +655,10 @@ export function TableTennisGame({
       if (cue === "bounce") audio.current.playBounce();
       if (cue === "complete") {
         end(true);
-        silence();
+        // 仅释放麦克风，绝不掐断即将播报的 tt_done 结算语音
+        setVoice(false);
+        stopHandsFreeListening();
+        setRealtimeMutedRef.current(false);
         audio.current.playCompleteChime();
         sync();
         return;
@@ -341,6 +677,23 @@ export function TableTennisGame({
     };
   }, [active, s.paused, hand, isAndroidHost, subscribe, sync, pause, silence, end, hit]);
 
+  const handleResume = useCallback(() => {
+    engineRef.current.resume();
+    sync();
+    if (micBeforePauseRef.current) setVoice(true);
+    if (coachAudioRef.current) {
+      const text = "好，我们继续加油！";
+      setCaption(text);
+      activeSpeechSourceRef.current = "coach";
+      lastCoachPlayAtRef.current = Date.now();
+      playCoachClip("cmd_resume_game", text, () => {
+        if (activeSpeechSourceRef.current === "coach") {
+          activeSpeechSourceRef.current = "none";
+        }
+      });
+    }
+  }, [sync]);
+
   const { controls, voiceBar } = panel({
     phase,
     paused: s.paused,
@@ -348,14 +701,37 @@ export function TableTennisGame({
     tracked: s.tracked,
     wrongHand: s.wrongHand,
     source: isAndroidHost ? "相机" : "试玩",
-    caption: error || (voice ? caption : ""),
+    caption: error || caption,
     userCaption: spoken,
-    resume: () => {
-      engineRef.current.resume();
-      sync();
+    hideConfirmPopover: true,
+    coachAudioEnabled,
+    onToggleCoachAudio: () => {
+      setCoachAudioEnabled((prev) => {
+        const next = !prev;
+        if (!next && activeSpeechSourceRef.current === "coach") {
+          clearPlaybackTimers();
+          stopSpeaking();
+          activeSpeechSourceRef.current = "none";
+        }
+        return next;
+      });
     },
+    onInterruptCoach: () => {
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
+      streamSpeakerRef.current = null;
+      stopSpeaking();
+      activeSpeechSourceRef.current = "none";
+      if (voiceRef.current) {
+        if (duplexRef.current) setRealtimeMutedRef.current(false);
+        else setHandsFreeMuted(false);
+        setPhase("listening");
+      }
+    },
+    resume: handleResume,
     enable: () => {
       setError(null);
+      setCoachAudioEnabled(true);
       setVoice(true);
     },
     end: finish,
@@ -366,6 +742,12 @@ export function TableTennisGame({
     end();
     engineRef.current = new TableTennisEngine({ hand, ...prefs });
     desktop.current.closed = false;
+    introSpokenRef.current = false;
+    waitingSinceRef.current = null;
+    waitNudgeBallRef.current = -1;
+    prevPlayedRef.current = 0;
+    prevPhaseRef.current = "intro";
+    goodStreakRef.current = 0;
     setCaption("");
     setError(null);
     setSpoken("");
@@ -658,21 +1040,15 @@ export function TableTennisGame({
                 <b>{s.countdown}</b>准备好{side}，对方即将发球
               </div>
             )}
-            {s.paused && (
-              <div className="tt-overlay">
-                <strong>{s.risk ? "风险暂停" : "已暂停"}</strong>
-                <span>
-                  {s.risk
-                    ? "本轮已停止，请先休息。"
-                    : "继续后，未完成的球会重新发。"}
-                </span>
-                {!s.risk && (
-                  <button className="tt-secondary" onClick={reset}>
-                    重新选择难度和落点
-                  </button>
-                )}
-              </div>
-            )}
+            <TrainingPauseOverlay
+              open={s.paused}
+              risk={s.risk}
+              subtitle={s.risk ? undefined : "继续后，未完成的球会重新发。"}
+              extraActionLabel="重新选择难度和落点"
+              onExtraAction={reset}
+              onResume={handleResume}
+              onEnd={finish}
+            />
             {!s.paused && s.phase !== "countdown" && (
               <div
                 role="status"

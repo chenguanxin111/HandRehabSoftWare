@@ -1,8 +1,10 @@
 /**
- * Declarative Intelligent UI block types synced with backend `app/models/schemas.py`.
+ * Declarative Intelligent UI block types.
+ * Strictly aligned with backend `app/models/schemas.py` with optional frontend-only
+ * extensions documented in `dev-docs/report/intelligent-ui-codex-interface.md`.
  */
 
-import type { TrainingHand } from "../../types/protocol";
+import type { FingerStatus, TrainingHand } from "../../types/protocol";
 
 export type VisualId =
   | "finger_rom_arc"
@@ -11,7 +13,11 @@ export type VisualId =
   | "neighbor_tendon_coupling"
   | "extension_full_cycle"
   | "camera_framing_guide"
-  | "warm_soak_thermometer";
+  | "warm_soak_thermometer"
+  | "rehab_pathway_flow"
+  | "daily_session_rhythm"
+  | "recovery_pacing_rhythm"
+  | "five_finger_hand_map";
 
 export interface VisualParams {
   hand?: TrainingHand | null;
@@ -21,6 +27,10 @@ export interface VisualParams {
   maxFlexDeg?: number | null;
   targetDeg?: number | null;
   issue?: "distance" | "lighting" | "occlusion" | null;
+  /** Optional active stage (1..3) for `rehab_pathway_flow`. */
+  stage?: 1 | 2 | 3 | null;
+  /** Optional per-finger status colors for `five_finger_hand_map`. */
+  fingerStatus?: readonly (FingerStatus | "none")[] | null;
 }
 
 export interface MetricHighlight {
@@ -53,6 +63,8 @@ export interface MetricSpotlightBlock {
   hand?: TrainingHand | null;
   highlights?: MetricHighlight[];
   fingerRom?: number[] | null;
+  /** Frontend-hydrated per-finger status mirroring 手部状态. */
+  fingerStatus?: readonly (FingerStatus | "none")[] | null;
   singleFinger?: SingleFingerSpotlight | null;
   cta?: "archive" | "single_finger" | "calibrate" | null;
   ctaFinger?: 1 | 2 | 3 | 4 | null;

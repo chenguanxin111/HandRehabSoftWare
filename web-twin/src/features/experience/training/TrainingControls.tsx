@@ -35,6 +35,8 @@ export type TrainingControlsProps = TrainingViewProps &
     awaitingIntent?: Intent | null;
     /** 渲染形态：docked 为底部条，topbar 为顶栏紧凑胶囊组。 */
     variant?: "docked" | "topbar";
+    /** 由外部全屏暂停遮罩接管恢复/安全提示时，隐藏顶栏浮动确认框并直接触发继续。 */
+    hideConfirmPopover?: boolean;
   }>;
 
 export function TrainingControls({
@@ -43,6 +45,7 @@ export function TrainingControls({
   compact = false,
   awaitingIntent = null,
   variant = "docked",
+  hideConfirmPopover = false,
 }: TrainingControlsProps) {
   const [confirmTarget, setConfirmTarget] = useState<
     null | "request_resume" | "change_hand"
@@ -110,7 +113,7 @@ export function TrainingControls({
 
   const handleControlClick = (item: G61ControlItem) => {
     if (!item.enabled) return;
-    if (item.needsConfirm) {
+    if (item.needsConfirm && !(hideConfirmPopover && item.intent === "request_resume")) {
       if (item.intent === "request_resume" || item.intent === "change_hand") {
         setConfirmTarget(item.intent);
       }
@@ -141,14 +144,16 @@ export function TrainingControls({
               <Square size={12} aria-hidden="true" />
               <span>结束并休息</span>
             </button>
-            <div
-              className="exp-g61-safety-float"
-              role="alert"
-              data-testid="g61-safety-banner"
-            >
-              <ShieldAlert size={14} aria-hidden="true" />
-              <span>已安全暂停，请先休息</span>
-            </div>
+            {!hideConfirmPopover && (
+              <div
+                className="exp-g61-safety-float"
+                role="alert"
+                data-testid="g61-safety-banner"
+              >
+                <ShieldAlert size={14} aria-hidden="true" />
+                <span>已安全暂停，请先休息</span>
+              </div>
+            )}
           </>
         ) : snapshot.phase === "paused" && model.resume ? (
           <>
@@ -202,7 +207,7 @@ export function TrainingControls({
           </>
         )}
 
-        {confirmTarget && !model.isSafetyPaused && (
+        {confirmTarget && !model.isSafetyPaused && !hideConfirmPopover && (
           <div
             className="exp-g61-confirm is-floating"
             role="dialog"

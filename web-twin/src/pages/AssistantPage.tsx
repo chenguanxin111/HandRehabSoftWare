@@ -8,6 +8,10 @@ import { navigate } from "../app/routes";
 import { isAndroidHostAvailable } from "../adapters/androidBridge";
 import { loadAllFingerCalibrations } from "../training/baselineStore";
 import { IntelligentUiRenderer } from "../components/intelligentUi/IntelligentUiRenderer";
+import {
+  collectRecentVisualIds,
+  resolveMessageUiBlocks,
+} from "../components/intelligentUi/uiBlockAdapter";
 import "../styles/coach-cards.css";
 import "../styles/intelligent-ui.css";
 import { careQuestion } from "../training/triage";
@@ -71,7 +75,6 @@ import {
   createStreamingSpeaker,
   finishVoiceInput,
   isTtsAvailable,
-  playCoachClip,
   setCloudTtsAvailable,
   speakText,
   startVoiceInput,
@@ -557,14 +560,37 @@ export function AssistantPage({
     const decorate = (value: AssistantMessage): AssistantMessage => {
       if (value.safetyTriggered) invalidateCards(hand);
       const candidate = memory.enabled ? preferenceFromText(query) : null;
-      const pref = candidate && !(value.safetyTriggered && candidate.reason !== "discomfort") ? candidate : undefined;
+      // 安全停练/身体不适场景下不弹「下次还记得吗？」记忆确认框，避免打扰与违和感
+      const pref =
+        candidate && !value.safetyTriggered && candidate.reason !== "discomfort"
+          ? candidate
+          : undefined;
       const pendingView = value.card?.kind === "knowledge" && !fingerFromText(query) && !/拇指|手套/.test(query)
         && /单指|跟练|乒乓|打球|练什么/.test(query)
         ? (/乒乓|打球/.test(query) || memory.view === "table_tennis" ? "table_tennis" : "guided") : undefined;
-      return { ...value, preference: pref, pendingView, contextKey, card: value.card ? {
-        ...value.card, hand: value.card.hand ?? hand,
-        expiresAt: value.card.expiresAt ?? (value.card.kind === "calibration" ? Date.now()+1800000 : null),
-      } : undefined };
+      const recentVisualIds = collectRecentVisualIds(
+        messages.filter((m) => m.role === "assistant"),
+        2
+      );
+      const resolvedUiBlocks = resolveMessageUiBlocks({
+        userText: query,
+        incomingBlocks: value.uiBlocks,
+        safetyTriggered: value.safetyTriggered,
+        hand,
+        latestAssessment: latestRecord?.assessment,
+        recentVisualIds,
+      });
+      return {
+        ...value,
+        uiBlocks: resolvedUiBlocks,
+        preference: pref,
+        pendingView,
+        contextKey,
+        card: value.card ? {
+          ...value.card, hand: value.card.hand ?? hand,
+          expiresAt: value.card.expiresAt ?? (value.card.kind === "calibration" ? Date.now()+1800000 : null),
+        } : undefined,
+      };
     };
     const withUser = [...messages, userMsg];
 
@@ -888,8 +914,6 @@ export function AssistantPage({
         onTranscribing: () => setVoicePhase("transcribing"),
         onResult: (finalText) => {
           resetVoiceInput();
-          // 0ms 播放内置预制百炼暖声等待语，零等待且与后续回复音色完全一致
-          playCoachClip("wait_moment", "好的，您稍等。");
           void appendAndQuery(finalText, { autoSpeak: true, voiceMode: true });
         },
         onError: (reason) => {
@@ -1184,6 +1208,8 @@ export function AssistantPage({
                   blocks={msg.uiBlocks}
                   busy={busy}
                   checkinAnswered={msg.checkinAnswered}
+                  fallbackHand={hand}
+                  fallbackFingerStatus={latestRecord?.assessment?.fingerStatus ?? null}
                   onQuickReply={(sendText) => {
                     updateMessage(msg, { checkinAnswered: true });
                     void appendAndQuery(sendText);
@@ -1272,7 +1298,12 @@ export function AssistantPage({
 
               {active && <button className="coach-link" type="button" disabled={busy}
                 onClick={()=>updateMessage(msg,{dismissed:true})}>这次先不选</button>}
-              {msg.preference && !msg.preferenceHandled && memory.enabled && msg === messages.at(-1) &&
+              {msg.preference &&
+                !msg.safetyTriggered &&
+                msg.preference.reason !== "discomfort" &&
+                !msg.preferenceHandled &&
+                memory.enabled &&
+                msg === messages.at(-1) &&
                 <div className="coach-save">
                   <strong>下次还记得吗？</strong>
                   <span>{memoryLabel(msg.preference)}</span>

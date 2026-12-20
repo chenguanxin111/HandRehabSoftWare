@@ -13,6 +13,7 @@ type Phase = "opening" | "listening" | "speaking_user" | "speaking_ai" | "unavai
 type Context = {
   version?: number; holdMs?: number; restSec?: number; limitSec?: number;
   flexDeg?: number; openDeg?: number; resting?: boolean;
+  stage?: string; angle?: number;
   hand: TrainingHand; mode: string; finger?: number; completed: number; target: number };
 type Options = {
   enabled: boolean;
@@ -40,11 +41,19 @@ export function useTrainingVoice(options: Options) {
   latest.current = options;
   const state = JSON.stringify({ type: "context_update", ...options.context });
   const send = useRef<((data: string) => void) | null>(null);
+  const setRealtimeMuted = (muted: boolean) => {
+    send.current?.(JSON.stringify({ type: "local_mute", muted }));
+  };
   const session = loadAuthSession();
   const token = session?.loginMode === "cloud" ? session.token : null;
   const host = window.AndroidHost;
   const canStream = Boolean(token && host?.startRealtimeVoice && health?.voiceRealtimeConfigured);
-  const requested = mode === "auto" ? health?.voiceCompanionMode : mode;
+  const requested =
+    mode === "auto"
+      ? canStream
+        ? "realtime"
+        : health?.voiceCompanionMode
+      : mode;
   const enabled = options.enabled;
   const duplex = Boolean(enabled && !failed && token && health?.voiceRealtimeConfigured &&
     requested && requested !== "cascade" && host?.startRealtimeVoice);
@@ -90,7 +99,7 @@ export function useTrainingVoice(options: Options) {
       const result = host.startRealtimeVoice?.(url, token, id);
       if (result === "pending_permission") return;
       if (result !== "ok") return fallback();
-      timer = window.setTimeout(fallback, 4000);
+      timer = window.setTimeout(fallback, 6000);
     };
     const permission = (event: Event) => {
       if ((event as CustomEvent).detail) begin();
@@ -170,6 +179,10 @@ export function useTrainingVoice(options: Options) {
     enable: () => void; end: () => void;
     controlsVariant?: "docked" | "topbar";
     singleRowVoice?: boolean;
+    coachAudioEnabled?: boolean;
+    onToggleCoachAudio?: () => void;
+    onInterruptCoach?: () => void;
+    hideConfirmPopover?: boolean;
   }) {
     const { hand, mode: task, completed, target } = options.context;
     const { paused, risk, phase, tracked, wrongHand, source, caption, userCaption } = input;
@@ -212,8 +225,10 @@ export function useTrainingVoice(options: Options) {
       (phase === "speaking_user" || phase === "transcribing" || phase === "thinking" || !caption);
     return {
       voiceBar: <VoiceStatusBar compact singleRow={input.singleRowVoice} snapshot={snapshot} onIntent={onIntent}
+        coachAudioEnabled={input.coachAudioEnabled} onToggleCoachAudio={input.onToggleCoachAudio}
+        onInterruptCoach={input.onInterruptCoach}
         caption={showUser ? userCaption : caption} captionSpeaker={showUser ? "user" : enabled ? "ai" : "system"} />,
-      controls: <TrainingControls compact variant={input.controlsVariant} snapshot={snapshot} onIntent={onIntent} />,
+      controls: <TrainingControls compact variant={input.controlsVariant} hideConfirmPopover={input.hideConfirmPopover} snapshot={snapshot} onIntent={onIntent} />,
     };
   }
 
@@ -229,5 +244,5 @@ export function useTrainingVoice(options: Options) {
       </select>
     </label>
   );
-  return { setHealth, cascade, duplex, label, selector, panel };
+  return { setHealth, cascade, duplex, label, selector, panel, setRealtimeMuted };
 }

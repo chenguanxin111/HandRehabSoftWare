@@ -47,7 +47,7 @@ def report(c):
         JOIN users u ON u.user_id=t.patient AND u.role='patient'
         JOIN sessions s ON s.user_id=t.patient AND s.prescription_id=t.plan
         JOIN prescriptions p ON p.prescription_id=t.plan AND p.adopted_at IS NOT NULL
-        WHERE t.version=? AND s.mode='twin_extension' AND s.status='completed'
+        WHERE t.version=? AND NOT EXISTS(SELECT 1 FROM case_applied x WHERE x.plan=t.plan) AND s.mode='twin_extension' AND s.status='completed'
         AND s.handedness||'/'||s.source=? AND s.summary_json IS NOT NULL
         ORDER BY s.created_at,s.rowid""", (row["version"], group)):
         uid = entry["patient"]

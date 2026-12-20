@@ -1,0 +1,333 @@
+[
+  {
+    "docId": "v1_target",
+    "category": "guideline",
+    "title": "个人目标与任务选择",
+    "tags": [
+      "康复目标",
+      "参与"
+    ],
+    "snippet": "成人卒中康复目标应联系本人重视的活动，兼顾可行性和长短期目标。仅供专业人员核对适用人群。",
+    "guidance": "成人卒中康复目标应联系本人重视的活动，兼顾可行性和长短期目标。仅供专业人员核对适用人群。",
+    "source": "NICE NG236 §1.2.7 · https://www.nice.org.uk/guidance/ng236/chapter/Recommendations",
+    "version": "NG236-2023",
+    "reviewStatus": "reference",
+    "applicableTo": [
+      "professional"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "start",
+      "review"
+    ]
+  },
+  {
+    "docId": "v1_shared",
+    "category": "guideline",
+    "title": "共同制定计划",
+    "tags": [
+      "共同决策",
+      "采纳"
+    ],
+    "snippet": "成人卒中康复计划应支持本人参与制定和决策。",
+    "guidance": "成人卒中康复计划应支持本人参与制定和决策。",
+    "source": "NICE NG236 §1.2.12 · https://www.nice.org.uk/guidance/ng236/chapter/Recommendations",
+    "version": "NG236-2023",
+    "reviewStatus": "reference",
+    "applicableTo": [
+      "professional"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "start",
+      "time",
+      "pace"
+    ]
+  },
+  {
+    "docId": "v1_review",
+    "category": "guideline",
+    "title": "定期复核目标",
+    "tags": [
+      "复核目标",
+      "长期"
+    ],
+    "snippet": "为成人卒中康复定期回顾个人目标。此条未指定软件比较窗口。",
+    "guidance": "为成人卒中康复定期回顾个人目标。此条未指定软件比较窗口。",
+    "source": "NICE NG236 §1.2.11 · https://www.nice.org.uk/guidance/ng236/chapter/Recommendations",
+    "version": "NG236-2023",
+    "reviewStatus": "reference",
+    "applicableTo": [
+      "professional"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "review",
+      "quality"
+    ]
+  },
+  {
+    "docId": "v1_session",
+    "category": "guideline",
+    "title": "按个人需要安排训练",
+    "tags": [
+      "疲劳",
+      "节奏"
+    ],
+    "snippet": "成人卒中康复应考虑疲劳、情绪和当天意愿，与本人商定安排。此条不规定休息秒数或练习剂量。",
+    "guidance": "成人卒中康复应考虑疲劳、情绪和当天意愿，与本人商定安排。此条不规定休息秒数或练习剂量。",
+    "source": "NICE NG236 §1.2.19 · https://www.nice.org.uk/guidance/ng236/chapter/Recommendations",
+    "version": "NG236-2023",
+    "reviewStatus": "reference",
+    "applicableTo": [
+      "professional"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "pace",
+      "time",
+      "risk",
+      "volume"
+    ]
+  },
+  {
+    "docId": "v1_start",
+    "category": "decision",
+    "title": "校准后生成首份方案",
+    "tags": [
+      "校准",
+      "方案",
+      "开合"
+    ],
+    "snippet": "采用同侧视觉校准和当前可用时长生成候选，采纳后才会替换同侧任务。",
+    "guidance": "采用同侧视觉校准和当前可用时长生成候选，采纳后才会替换同侧任务。",
+    "source": "项目规则 · app/agent/prescription_engine.py",
+    "version": "1.0",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "plan",
+      "chat"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "start",
+      "calibrate",
+      "missing"
+    ]
+  },
+  {
+    "docId": "v1_tracking",
+    "category": "decision",
+    "title": "识别中断和动作能力分开看",
+    "tags": [
+      "追踪",
+      "取景",
+      "中断"
+    ],
+    "snippet": "如果摄像头多次丢失追踪，先检查取景和遮挡。中断会影响计次，不能直接据此判断手功能变化。",
+    "guidance": "如果摄像头多次丢失追踪，先检查取景和遮挡。中断会影响计次，不能直接据此判断手功能变化。",
+    "source": "项目规则 · app/agent/review.py",
+    "version": "1.0",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "plan",
+      "chat"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "tracking"
+    ]
+  },
+  {
+    "docId": "v1_rest",
+    "category": "decision",
+    "title": "分组与休息",
+    "tags": [
+      "组间",
+      "休息",
+      "节奏"
+    ],
+    "snippet": "组间休息时暂停动作计次。节奏反馈和重复追踪中断可触发延长组间休息的建议。",
+    "guidance": "组间休息时暂停动作计次。节奏反馈和重复追踪中断可触发延长组间休息的建议。",
+    "source": "项目规则 · app/agent/review.py",
+    "version": "1.0",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "plan",
+      "chat"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "pace",
+      "tracking"
+    ]
+  },
+  {
+    "docId": "v1_volume",
+    "category": "decision",
+    "title": "区分未达标与识别失败",
+    "tags": [
+      "次数",
+      "达标",
+      "完成度"
+    ],
+    "snippet": "按同一任务和方案版本核对完成次数，多次未达目标时可建议减少每组次数。识别不稳时优先核对取景。",
+    "guidance": "按同一任务和方案版本核对完成次数，多次未达目标时可建议减少每组次数。识别不稳时优先核对取景。",
+    "source": "项目规则 · app/agent/review.py",
+    "version": "1.0",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "plan",
+      "chat"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "volume"
+    ]
+  },
+  {
+    "docId": "v1_time",
+    "category": "decision",
+    "title": "有效时间预算",
+    "tags": [
+      "时长",
+      "时间",
+      "预算"
+    ],
+    "snippet": "有效时长是动作计时上限。缩短预算可能改变任务组合，应在采纳前核对任务清单。",
+    "guidance": "有效时长是动作计时上限。缩短预算可能改变任务组合，应在采纳前核对任务清单。",
+    "source": "项目规则 · web-twin/src/training/taskBudget.ts",
+    "version": "1.0",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "plan",
+      "chat"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "time"
+    ]
+  },
+  {
+    "docId": "v1_trend",
+    "category": "decision",
+    "title": "同条件比较",
+    "tags": [
+      "趋势",
+      "关节",
+      "活动度"
+    ],
+    "snippet": "比较同侧、同版本、同校准和同镜头下的开合记录。分数变化只描述训练表现，不能用于诊断。",
+    "guidance": "比较同侧、同版本、同校准和同镜头下的开合记录。分数变化只描述训练表现，不能用于诊断。",
+    "source": "项目规则 · app/agent/portrait.py",
+    "version": "1.0",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "plan",
+      "chat"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "review",
+      "quality",
+      "start"
+    ]
+  },
+  {
+    "docId": "v1_control",
+    "category": "decision",
+    "title": "观察动作质量",
+    "tags": [
+      "流畅度",
+      "协同性",
+      "代偿"
+    ],
+    "snippet": "分开查看流畅度、协同和代偿控制。先确认取景稳定，再查看动作回放和分指表现。",
+    "guidance": "分开查看流畅度、协同和代偿控制。先确认取景稳定，再查看动作回放和分指表现。",
+    "source": "项目规则 · app/evaluator/five_dim.py",
+    "version": "1.0",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "plan",
+      "chat"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "quality",
+      "tracking"
+    ]
+  },
+  {
+    "docId": "v1_stop",
+    "category": "decision",
+    "title": "反馈与安全拦截",
+    "tags": [
+      "不适",
+      "疲劳",
+      "停止"
+    ],
+    "snippet": "近期记录出现明显疲劳或不适反馈时，暂停新方案下发，交由专业人员核对。",
+    "guidance": "近期记录出现明显疲劳或不适反馈时，暂停新方案下发，交由专业人员核对。",
+    "source": "项目规则 · app/care.py",
+    "version": "1.0",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "plan",
+      "chat"
+    ],
+    "excludeWhen": [],
+    "actionRefs": [
+      "risk"
+    ]
+  },
+  {
+    "docId": "v1_follow",
+    "category": "decision",
+    "title": "复查调整后的表现",
+    "tags": [
+      "反馈",
+      "复查",
+      "记录"
+    ],
+    "snippet": "单独跟踪新方案的完成情况、追踪中断和主观疲劳，避免把不同任务的评分混为同一趋势。",
+    "guidance": "单独跟踪新方案的完成情况、追踪中断和主观疲劳，避免把不同任务的评分混为同一趋势。",
+    "source": "项目规则 · app/agent/portrait.py",
+    "version": "1.0",
+    "reviewStatus": "product",
+    "applicableTo": [
+      "plan",
+      "chat"
+    ],
+    "excludeWhen": [
+      "discomfort"
+    ],
+    "actionRefs": [
+      "volume",
+      "time",
+      "pace",
+      "review"
+    ]
+  }
+]

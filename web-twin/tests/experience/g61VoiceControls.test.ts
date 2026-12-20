@@ -242,7 +242,7 @@ describe("G61 VoiceStatusBar & TrainingControls", () => {
         onIntent: vi.fn(),
       })
     );
-    expect(liveHtml).toContain("聆听中");
+    expect(liveHtml).toContain("全双工");
     expect(liveHtml).toContain("AI");
     expect(liveHtml).toContain("慢慢握拳，不痛优先");
   });

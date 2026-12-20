@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from app.api.studio import router as studio_router
 from contextlib import asynccontextmanager, suppress
 from typing import AsyncIterator
 
@@ -67,6 +70,8 @@ app.include_router(baseline_router)
 app.include_router(agent_router)
 app.include_router(care_router)
 app.include_router(cohort_router)
+app.include_router(studio_router)
+app.mount("/studio", StaticFiles(directory=Path(__file__).parent / "studio", html=True), name="studio")
 app.websocket("/ws/agent/realtime")(realtime_endpoint)
 
 

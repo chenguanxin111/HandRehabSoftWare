@@ -150,7 +150,12 @@ def publish(c, row, payload):
     if (2 * payload.cycles * payload.repsPerSet + 1) * payload.holdMs >= payload.durationSec * 1000:
         raise HTTPException(422, "insufficient_time")
     from app.agent.learning import choose_cue
-    cue = choose_cue(c, uid, hand, pid)
+    from app.agent.evidence import enrich
+    from app.agent.experience import adapt_cue
+    proposal = enrich(json.loads(row["proposal"]))
+    if not proposal["citations"]:
+        raise HTTPException(409, "missing_evidence")
+    cue = adapt_cue(c, uid, pid, choose_cue(c, uid, hand, pid))
     previous = json.loads(row["evidence"])["active"] if automatic else None
     mixed = bool(previous and not previous.get("extensionOnly") and payload.durationSec >= 300)
     plan = RehabPrescription(
@@ -161,7 +166,7 @@ def publish(c, row, payload):
         planSummary=dict(title="组合跟练" if mixed else "整手开合", cycles=payload.cycles,
                          durationMin=round(payload.durationSec / 60), intensityLabel="个性化",
                          gamesIncluded=previous["planSummary"].get("gamesIncluded", []) if mixed else []),
-        rationale=json.loads(row["proposal"])["reason"], knowledgeCitations=[],
+        rationale=proposal["reason"], knowledgeCitations=proposal["citations"],
         encouragement=cue, safetyNotice="如有不适请停止练习并寻求专业帮助。",
         generatedBy="cloud_agent" if automatic else "reviewed")
     data = plan.model_dump_json()

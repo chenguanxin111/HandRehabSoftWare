@@ -5,7 +5,8 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronRight, Pause, Play, RotateCcw } from "lucide-react";
 
-import { RehabVisualSvg } from "./RehabVisualSvg";
+import { HandStatusMiniSvg, RehabVisualSvg } from "./RehabVisualSvg";
+import type { FingerStatus, TrainingHand } from "../../types/protocol";
 import type {
   GuidedStepTimerBlock,
   MetricSpotlightBlock,
@@ -35,11 +36,18 @@ function VisualExplainerCard({ block }: { block: VisualExplainerBlock }) {
 
 function MetricSpotlightCard({
   block,
+  fallbackHand,
+  fallbackFingerStatus,
   onCta,
 }: {
   block: MetricSpotlightBlock;
+  fallbackHand?: TrainingHand;
+  fallbackFingerStatus?: readonly (FingerStatus | "none")[] | null;
   onCta?: (cta: "archive" | "single_finger" | "calibrate", finger?: 1 | 2 | 3 | 4) => void;
 }) {
+  const [selectedFinger, setSelectedFinger] = useState<number | null>(null);
+  const hand = block.hand ?? fallbackHand ?? "right";
+  const statusList = block.fingerStatus ?? fallbackFingerStatus ?? null;
   const ctaLabel =
     block.cta === "single_finger"
       ? "去练这根手指"
@@ -63,20 +71,34 @@ function MetricSpotlightCard({
       )}
 
       {block.fingerRom && block.fingerRom.length === 5 && (
-        <div className="iui-bars">
-          {block.fingerRom.map((deg, idx) => {
-            const pct = Math.max(6, Math.min(100, Math.round((deg / FINGER_REF[idx]) * 100)));
-            return (
-              <div key={FINGER_NAMES[idx]} className="iui-bar-row">
-                <span className="iui-bar-name">{FINGER_NAMES[idx]}</span>
-                <div className="iui-bar-track">
-                  <i style={{ width: `${pct}%` }} />
+        <>
+          <HandStatusMiniSvg
+            hand={hand}
+            fingerStatus={statusList}
+            activeFinger={selectedFinger}
+            onSelectFinger={(idx) =>
+              setSelectedFinger((prev) => (prev === idx ? null : idx))
+            }
+          />
+          <div className="iui-bars">
+            {block.fingerRom.map((deg, idx) => {
+              const pct = Math.max(6, Math.min(100, Math.round((deg / FINGER_REF[idx]) * 100)));
+              const st = statusList?.[idx] ?? "none";
+              return (
+                <div
+                  key={FINGER_NAMES[idx]}
+                  className={`iui-bar-row ${selectedFinger === idx ? "is-selected" : ""}`}
+                >
+                  <span className="iui-bar-name">{FINGER_NAMES[idx]}</span>
+                  <div className="iui-bar-track">
+                    <i className={`is-${st}`} style={{ width: `${pct}%` }} />
+                  </div>
+                  <span className="iui-bar-val">{Math.round(deg)}°</span>
                 </div>
-                <span className="iui-bar-val">{Math.round(deg)}°</span>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {block.singleFinger && (
@@ -217,12 +239,16 @@ export function IntelligentUiRenderer({
   blocks,
   busy,
   checkinAnswered,
+  fallbackHand,
+  fallbackFingerStatus,
   onQuickReply,
   onCta,
 }: {
   blocks: readonly UiBlock[];
   busy?: boolean;
   checkinAnswered?: boolean;
+  fallbackHand?: TrainingHand;
+  fallbackFingerStatus?: readonly (FingerStatus | "none")[] | null;
   onQuickReply: (sendText: string) => void;
   onCta?: (cta: "archive" | "single_finger" | "calibrate", finger?: 1 | 2 | 3 | 4) => void;
 }) {
@@ -236,7 +262,15 @@ export function IntelligentUiRenderer({
           case "visual_explainer":
             return <VisualExplainerCard key={key} block={block} />;
           case "metric_spotlight":
-            return <MetricSpotlightCard key={key} block={block} onCta={onCta} />;
+            return (
+              <MetricSpotlightCard
+                key={key}
+                block={block}
+                fallbackHand={fallbackHand}
+                fallbackFingerStatus={fallbackFingerStatus}
+                onCta={onCta}
+              />
+            );
           case "quick_checkin":
             return (
               <QuickCheckinCard

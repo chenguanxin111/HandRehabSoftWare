@@ -46,7 +46,13 @@ class RealtimeVoiceSession(private val emit: (String) -> Unit) {
     }
 
     fun send(id: String, json: String) {
-        current?.takeIf { it.id == id && json.length <= 2048 }?.socket?.send(json)
+        val call = current?.takeIf { it.id == id && json.length <= 2048 } ?: return
+        val parsed = runCatching { JSONObject(json) }.getOrNull()
+        if (parsed?.optString("type") == "local_mute") {
+            call.muted = parsed.optBoolean("muted", false)
+            return
+        }
+        call.socket?.send(json)
     }
 
     @Synchronized
@@ -65,6 +71,7 @@ class RealtimeVoiceSession(private val emit: (String) -> Unit) {
         val workers = mutableListOf<Thread>()
         val queue = LinkedBlockingQueue<Pair<Long, ByteString>>(120)
         @Volatile var epoch = 0L
+        @Volatile var muted = false
         @Volatile var player: AudioTrack? = null
         fun event(json: JSONObject) {
             val data = JSONObject.quote(json.put("clientId", id).toString())
@@ -160,6 +167,11 @@ class RealtimeVoiceSession(private val emit: (String) -> Unit) {
                     val n = recorder.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
                     check(n > 0)
                     if (current !== this) break
+                    if (muted) {
+                        preRoll.clear()
+                        silence = 48001
+                        continue
+                    }
                     var level = 0L
                     for (i in 0 until n - 1 step 2) {
                         level += abs((frame[i].toInt() and 255) or (frame[i+1].toInt() shl 8))

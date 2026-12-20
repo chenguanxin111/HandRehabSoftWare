@@ -5,6 +5,7 @@ import { discardPrescription, loadAdoptedPrescription } from "../storage/localAr
 import { useMemo } from "react";
 import { useTrainingVoice } from "../adapters/useTrainingVoice";
 import { hasDiscomfort, pauseReply } from "../training/triage";
+import { TrainingPauseOverlay } from "../features/experience/training/TrainingPauseOverlay";
 /**
  * P02 数字孪生评估与训练页（双分屏规范指导 + 轻气泡语音陪伴版）：
  * - 竖屏：上下二分屏（上：规范指导区，下：实时孪生区）；横屏：左右二分屏（左：规范指导区，右：实时孪生区）；
@@ -192,8 +193,9 @@ export function TwinTrainingPage({
   const [orientationPref, setOrientationPref] = useState<OrientationModeWire>("auto");
   const [viewportLandscape, setViewportLandscape] = useState<boolean>(detectViewportLandscape);
 
-  // 轻量级 AI / 用户对话气泡状态（保留 AI 最新一句；用户气泡开口显现、3s 后自动淡出）
-  const [companionEnabled, setCompanionEnabled] = useState(false);
+  // 轻量级 AI / 用户对话气泡状态（默认开启麦克风实时陪伴；保留 AI 最新一句）
+  const [companionEnabled, setCompanionEnabled] = useState(true);
+  const [coachVoiceEnabled, setCoachVoiceEnabled] = useState(true);
   const [companionPhase, setCompanionPhase] = useState<CompanionPhase>(() =>
     isHandsFreeAvailable() ? "opening" : "unavailable"
   );
@@ -212,6 +214,16 @@ export function TwinTrainingPage({
   const lastReportedRectRef = useRef<string>("");
   const gloveElapsedRef = useRef(0);
   const gloveFinishedToastRef = useRef(false);
+  const prevGloveFingerRef = useRef<number>(1);
+  const prevGloveStageRef = useRef<string>("");
+  const prevGloveFinishedRef = useRef<boolean>(false);
+  const prevRestMsRef = useRef<number>(0);
+  const activeSpeechSourceRef = useRef<"none" | "coach" | "cloud_qa" | "pause">("none");
+  const lastCoachPlayAtRef = useRef<number>(0);
+  const micBeforePauseRef = useRef<boolean>(true);
+  const completionTimerRef = useRef<number | null>(null);
+  const coachVoiceEnabledRef = useRef(coachVoiceEnabled);
+  coachVoiceEnabledRef.current = coachVoiceEnabled;
   const streamSpeakerRef = useRef<StreamingSpeaker | null>(null);
   const echoTimerRef = useRef<number | null>(null);
   const revealTimerRef = useRef<number | null>(null);
@@ -445,27 +457,37 @@ export function TwinTrainingPage({
     }
   }, []);
 
-  /** 半双工放开 VAD（带 450ms 尾音回声保护），恢复免提监听。 */
+  /** 半双工放开 VAD（带 450ms / 150ms 尾音回声保护），恢复免提或全双工上行。 */
   const releaseEchoGate = useCallback(() => {
     if (echoTimerRef.current !== null) {
       window.clearTimeout(echoTimerRef.current);
     }
+    const tailMs = duplexRef.current ? 150 : ECHO_TAIL_GUARD_MS;
     echoTimerRef.current = window.setTimeout(() => {
       echoTimerRef.current = null;
+      activeSpeechSourceRef.current = "none";
       if (companionEnabledRef.current) {
-        setHandsFreeMuted(false);
+        if (duplexRef.current) {
+          setRealtimeMutedRef.current(false);
+        } else {
+          setHandsFreeMuted(false);
+        }
         setCompanionPhase(emergencyPausedRef.current ? "emergency" : "listening");
+      } else {
+        setCompanionPhase(emergencyPausedRef.current ? "emergency" : "paused");
       }
-    }, ECHO_TAIL_GUARD_MS);
+    }, tailMs);
   }, []);
 
   /** 以预制百炼暖声 MP3（优先 0ms）或云端 TTS 播报短句，期间自动锁住 VAD 防回声。 */
   const pauseAt = useRef<number | null>(null);
   const voiceGeneration = useRef(0);
+  const setRealtimeMutedRef = useRef<(muted: boolean) => void>(() => {});
   const pauseSession = useCallback((risk: boolean) => {
     voiceGeneration.current++;
     emergencyPausedRef.current = true;
     pauseAt.current ??= Date.now();
+    micBeforePauseRef.current = !risk && companionEnabledRef.current;
     setPaused(true);
     if (risk) setEmergencyPaused(true);
     sharedSingleSession?.pause(risk);
@@ -473,8 +495,16 @@ export function TwinTrainingPage({
     clearPlaybackTimers();
     streamSpeakerRef.current?.cancel();
     stopSpeaking();
-    setAiReplyText(risk ? pauseReply : "已暂停，点击继续重新就位");
+    setRealtimeMutedRef.current(false);
+    const text = risk ? pauseReply : "已暂停，点继续后可以继续训练。";
+    setAiReplyText(text);
     setCompanionError(null);
+    activeSpeechSourceRef.current = "pause";
+    playCoachClip(risk ? "emergency_stop" : "cmd_pause", text, () => {
+      if (activeSpeechSourceRef.current === "pause") {
+        activeSpeechSourceRef.current = "none";
+      }
+    });
   }, [clearPlaybackTimers, sharedSingleSession]);
   useEffect(() => {
     if (!frozen && pauseAt.current !== null) {
@@ -536,16 +566,20 @@ export function TwinTrainingPage({
     };
   }, [assigned, plan, expectedHand, pauseSession]);
 
-  const { setHealth: setVoiceHealth, cascade, duplex, selector: voiceSelector, panel } = useTrainingVoice({
+  const { setHealth: setVoiceHealth, cascade, duplex, selector: voiceSelector, panel, setRealtimeMuted } = useTrainingVoice({
     enabled: companionEnabled && !frozen,
     context: glovePreview
       ? {
           hand: expectedHand,
           mode: "glove",
+          stage: gloveState.stageLabel,
+          angle: gloveState.refMcpDeg,
           completed: gloveState.totalRepsCompleted,
           target: GLOVE_TOTAL_REPS,
         }
       : { hand: expectedHand, mode,
+          stage: snapshot.phase,
+          angle: snapshot.targetAngle ?? undefined,
           ...(assigned ? { version:plan?.version, holdMs, limitSec:(limitMs ?? 0)/1000, resting:!!snapshot.restMs,
             ...(mode === "extension" ? {flexDeg:extCfg.flexTargetDeg, openDeg:extCfg.openMaxDeg, restSec:(extCfg.restMs ?? 0)/1000} : {}) } : {}),
           finger: mode === "single_finger" ? snapshot.singleFingerTarget : undefined, completed: mode === "pinch" ? snapshot.pinchTotal : snapshot.totalReps, target: mode === "pinch" ? DEFAULT_PINCH_CONFIG.repsPerFinger * 4 : snapshot.repsPerSet * snapshot.targetSets },
@@ -555,20 +589,36 @@ export function TwinTrainingPage({
   });
   const duplexRef = useRef(false);
   duplexRef.current = duplex;
+  setRealtimeMutedRef.current = setRealtimeMuted;
 
   const speakShortWithEchoGate = useCallback(
-    (text: string, options?: { clipId?: string; nextPhaseAfter?: CompanionPhase }) => {
+    (
+      text: string,
+      options?: {
+        clipId?: string;
+        nextPhaseAfter?: CompanionPhase;
+        source?: "coach" | "cloud_qa" | "pause";
+      }
+    ) => {
       clearPlaybackTimers();
       clearUserBubbleLater(true);
       streamSpeakerRef.current?.cancel();
       streamSpeakerRef.current = null;
-      setHandsFreeMuted(true);
+      activeSpeechSourceRef.current = options?.source ?? "coach";
+      if (companionEnabledRef.current) {
+        if (duplexRef.current) {
+          setRealtimeMutedRef.current(true);
+        } else {
+          setHandsFreeMuted(true);
+        }
+      }
       setCompanionPhase(
         options?.nextPhaseAfter === "emergency" ? "emergency" : "speaking_ai"
       );
 
       const onFinished = () => {
         if (options?.nextPhaseAfter === "paused") {
+          activeSpeechSourceRef.current = "none";
           setCompanionEnabled(false);
           return;
         }
@@ -585,18 +635,35 @@ export function TwinTrainingPage({
     [clearPlaybackTimers, clearUserBubbleLater, releaseEchoGate]
   );
 
-  /** 展示并播报一条端侧主动陪伴提示（仅在实时陪伴开启且未被打断时触发）。 */
+  /** 展示并播报一条端侧主动陪伴提示（默认开启，无论未开麦/级联/全双工均生效；用户开口时立刻让位）。 */
   const deliverProactiveCue = useCallback(
     (cue: ProactiveCoachCue) => {
-      if (!companionEnabledRef.current || emergencyPausedRef.current || duplexRef.current) return;
+      if (!coachVoiceEnabledRef.current || emergencyPausedRef.current) return;
+      const phase = companionPhaseRef.current;
+      if (
+        phase === "speaking_user" ||
+        phase === "transcribing" ||
+        phase === "thinking"
+      ) {
+        return;
+      }
+      const curSrc = activeSpeechSourceRef.current;
+      if (curSrc === "cloud_qa" || curSrc === "pause") return;
+      const priority = cue.priority ?? "nudge";
+      const nowMs = Date.now();
+      if (curSrc === "coach") {
+        // 阶段切换可打断正在播报的旧局部提示，保证跟手不延迟
+        if (priority !== "phase" || nowMs - lastCoachPlayAtRef.current < 900) return;
+      }
+      lastCoachPlayAtRef.current = nowMs;
       setAiReplyText(cue.text);
-      speakShortWithEchoGate(cue.text, { clipId: cue.clipId });
+      speakShortWithEchoGate(cue.text, { clipId: cue.clipId, source: "coach" });
     },
     [speakShortWithEchoGate]
   );
 
   // 进入 P02：视觉模式开启相机推理；手套预览模式不开启相机；均允许横竖屏旋转并探测云端语音状态
-  const { isAndroidHost, setLocalMockPattern } = source;
+  const { isAndroidHost, setLocalMockPattern, liveFrameRef } = source;
   useEffect(() => {
     webLog.info(
       `P02 mount entry=${entry} mode=${mode} glovePreview=${glovePreview} androidHost=${isAndroidHost}`
@@ -625,6 +692,10 @@ export function TwinTrainingPage({
         window.clearTimeout(userBubbleTimerRef.current);
         userBubbleTimerRef.current = null;
       }
+      if (completionTimerRef.current !== null) {
+        window.clearTimeout(completionTimerRef.current);
+        completionTimerRef.current = null;
+      }
       streamSpeakerRef.current?.cancel();
       streamSpeakerRef.current = null;
       stopSpeaking();
@@ -636,10 +707,10 @@ export function TwinTrainingPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 将「实况」占位槽的精确视口坐标同步给 Android 宿主（横竖屏切换自动跟随，防抖动与过期坐标）
+  // 将「实况」占位槽的精确视口坐标同步给 Android 宿主（横竖屏切换自动跟随；暂停时自动隐藏防止穿破遮罩）
   useEffect(() => {
     lastReportedRectRef.current = "";
-    if (glovePreview || !isAndroidHost || !pipVisible) {
+    if (glovePreview || !isAndroidHost || !pipVisible || frozen) {
       androidHostActions.setCameraPreviewVisible(false);
       androidHostActions.clearCameraPreviewRect();
       return undefined;
@@ -690,29 +761,88 @@ export function TwinTrainingPage({
       window.removeEventListener("orientationchange", reportRect);
       vv?.removeEventListener("resize", reportRect);
     };
-  }, [isAndroidHost, pipVisible, isLandscape, glovePreview]);
+  }, [isAndroidHost, pipVisible, isLandscape, glovePreview, frozen]);
 
-  // 入场开场主动引导（延迟 900ms，等页面与麦克风稳定后用预制 MP3 播报一次）
+  // 入场开场主动引导（0ms 预制百炼暖声 MP3，通俗易懂；不再朗读参数式工程文案）
   useEffect(() => {
-    if (glovePreview) return undefined;
+    if (glovePreview) {
+      const timer = window.setTimeout(() => {
+        deliverProactiveCue({
+          clipId: "glove_intro",
+          badge: "手套预览",
+          text: "欢迎体验康复手套预览，先跟着模型看食指缓慢弯曲。",
+          priority: "phase",
+        });
+      }, 800);
+      return () => window.clearTimeout(timer);
+    }
     coachEngineRef.current.resetForContext();
     const timer = window.setTimeout(() => {
-      if (!companionEnabledRef.current || emergencyPausedRef.current || duplexRef.current) return;
-      const phase = companionPhaseRef.current;
-      if (
-        phase === "speaking_user" ||
-        phase === "transcribing" ||
-        phase === "thinking" ||
-        phase === "speaking_ai"
-      ) {
-        return;
-      }
-      if (taskCue) return deliverProactiveCue({ clipId: "", badge: "方案", text: taskCue });
-      const cue = coachEngineRef.current.onEnter(assessment, mode, Date.now());
+      if (emergencyPausedRef.current) return;
+      const cue = coachEngineRef.current.onEnter(assessment, mode, Date.now(), initialFinger);
       if (cue) deliverProactiveCue(cue);
-    }, 900);
+    }, 800);
     return () => window.clearTimeout(timer);
-  }, [assessment, mode, deliverProactiveCue, glovePreview, taskCue, companionEnabled]);
+  }, [assessment, mode, deliverProactiveCue, glovePreview, initialFinger]);
+
+  // v1.0 手套预览动作阶段同步语音引导
+  useEffect(() => {
+    if (!glovePreview || frozen) return;
+    if (gloveState.finished && !prevGloveFinishedRef.current) {
+      prevGloveFinishedRef.current = true;
+      deliverProactiveCue({
+        clipId: "glove_done",
+        badge: "预览完成",
+        text: "四指单指伸展预览全部完成，做得真棒！",
+        priority: "phase",
+      });
+      return;
+    }
+    if (gloveState.activeFinger !== prevGloveFingerRef.current) {
+      prevGloveFingerRef.current = gloveState.activeFinger;
+      const nextClipMap: Record<number, { clipId: string; text: string }> = {
+        2: { clipId: "glove_next_2", text: "食指完成两次啦，接下来切换到中指。" },
+        3: { clipId: "glove_next_3", text: "中指完成两次啦，接下来切换到无名指。" },
+        4: { clipId: "glove_next_4", text: "无名指完成两次啦，最后切换到小指。" },
+      };
+      const nextCue = nextClipMap[gloveState.activeFinger];
+      if (nextCue) {
+        deliverProactiveCue({ ...nextCue, badge: "换指引导", priority: "phase" });
+      }
+      prevGloveStageRef.current = gloveState.stageLabel;
+      return;
+    }
+    if (
+      gloveState.stageLabel === "弯曲保持" &&
+      prevGloveStageRef.current !== "弯曲保持" &&
+      gloveState.repInFinger === 0
+    ) {
+      deliverProactiveCue({
+        clipId: "glove_hold_flex",
+        badge: "保持感受",
+        text: "弯曲到位，停顿感受一下，准备慢慢伸直。",
+        priority: "phase",
+      });
+    }
+    prevGloveStageRef.current = gloveState.stageLabel;
+  }, [glovePreview, frozen, gloveState, deliverProactiveCue]);
+
+  // 组间休息结束主动提醒继续
+  useEffect(() => {
+    if (glovePreview || frozen) {
+      prevRestMsRef.current = snapshot.restMs;
+      return;
+    }
+    if (prevRestMsRef.current > 0 && snapshot.restMs === 0 && !snapshot.done) {
+      deliverProactiveCue({
+        clipId: "ext_rest_done",
+        badge: "休息结束",
+        text: "休息好啦，先张开手掌继续下一组。",
+        priority: "phase",
+      });
+    }
+    prevRestMsRef.current = snapshot.restMs;
+  }, [glovePreview, frozen, snapshot.restMs, snapshot.done, deliverProactiveCue]);
 
   const restartTraining = useCallback(() => {
     if (emergencyPausedRef.current) return;
@@ -722,6 +852,10 @@ export function TwinTrainingPage({
     startedAtRef.current = Date.now();
     gloveElapsedRef.current = 0;
     gloveFinishedToastRef.current = false;
+    prevGloveFingerRef.current = 1;
+    prevGloveStageRef.current = "";
+    prevGloveFinishedRef.current = false;
+    prevRestMsRef.current = 0;
     setGloveState(computeGloveSequenceState(0));
     reset();
     setSummary(null);
@@ -922,6 +1056,7 @@ export function TwinTrainingPage({
       const generation = voiceGeneration.current;
       const ctx = liveCtxRef.current;
       setCompanionPhase("thinking");
+      activeSpeechSourceRef.current = "cloud_qa";
       setHandsFreeMuted(true);
 
       const liveBadge = buildFingerBadge(
@@ -1037,12 +1172,12 @@ export function TwinTrainingPage({
         const clean = stripInlineMarkdown(cloud.reply);
         if (generation !== voiceGeneration.current) return;
         setAiReplyText(clean);
-        speakShortWithEchoGate(clean);
+        speakShortWithEchoGate(clean, { source: "cloud_qa" });
       } else {
         const offlineTip = `当前网络较慢，请先保持${ctx.handText}放稳前臂、匀速慢练，以微酸不痛为准。`;
         if (generation !== voiceGeneration.current) return;
         setAiReplyText(offlineTip);
-        speakShortWithEchoGate(offlineTip);
+        speakShortWithEchoGate(offlineTip, { source: "cloud_qa" });
       }
     },
     [clearPlaybackTimers, clearUserBubbleLater, releaseEchoGate, speakShortWithEchoGate, taskCue, plan]
@@ -1150,16 +1285,16 @@ export function TwinTrainingPage({
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  // 训练计数轻提示 + 端侧主动节奏鼓励/组间分指总结
+  // 训练计数轻提示 + 端侧全阶段跟手语音教练（就位/握到位/单次/完组/对指/换指/放松）
   useEffect(() => {
     if (!feedback || frozen) return;
     let text: string | null = null;
     switch (feedback.kind) {
       case "flexed":
-        text = "握拳到位";
+        text = mode === "single_finger" ? "弯曲到位" : "握拳到位";
         break;
       case "rep":
-        text = `伸展达标 ${feedback.count}`;
+        text = `达标 ${feedback.count}`;
         break;
       case "set":
         text = `第 ${feedback.count} 组完成`;
@@ -1177,36 +1312,34 @@ export function TwinTrainingPage({
         text = "一轮对指完成";
         break;
       default:
-        return;
+        break;
     }
     if (text) setToast({ id: feedback.id, text });
 
-    const phase = companionPhaseRef.current;
-    const allowFeedbackVoice =
-      companionEnabledRef.current &&
-      (phase === "listening" ||
-        (feedback.kind === "fingerDone" &&
-          phase !== "speaking_user" &&
-          phase !== "transcribing" &&
-          phase !== "thinking"));
-
-    if (allowFeedbackVoice) {
+    if (coachVoiceEnabledRef.current && feedback.kind !== "done" && feedback.kind !== "roundDone") {
       const ctx = liveCtxRef.current;
-      if (feedback.kind === "set" && extCfg.restMs && mode === "extension") {
-        return deliverProactiveCue({ clipId: "", badge: "休息", text: "请休息" + extCfg.restMs/1000 + "秒，结束后先张开手。" });
-      }
+      const isSetEnd =
+        feedback.kind === "rep" &&
+        ctx.snapshot.repsPerSet > 0 &&
+        feedback.count % ctx.snapshot.repsPerSet === 0;
       const cue = coachEngineRef.current.onFeedback(
         feedback,
         ctx.snapshot,
         ctx.baseline,
         ctx.assessment,
-        Date.now()
+        Date.now(),
+        {
+          mode: ctx.mode,
+          hasRest: Boolean(extCfg.restMs && ctx.mode === "extension" && ctx.snapshot.sets < ctx.snapshot.targetSets),
+          isSetEnd,
+          pinchRepsPerFinger: DEFAULT_PINCH_CONFIG.repsPerFinger,
+        }
       );
       if (cue) deliverProactiveCue(cue);
     }
   }, [feedback, frozen, deliverProactiveCue, extCfg, mode]);
 
-  // 统一训练收尾：完成五指伸展或拇指对指后进入 P04 结算（手套预览模式不落盘）
+  // 统一训练收尾：先播报完赛/生成报告语音，再平滑跳转 P04 结算（避免跳转瞬间被切断）
   useEffect(() => {
     if (glovePreview || handledRef.current || frozen) return;
     if (snapshot.done || (assessment && snapshot.assessRom)) {
@@ -1230,7 +1363,41 @@ export function TwinTrainingPage({
           setBaseline(nextBase);
         }
       }
-      settleRef.current();
+
+      if (!coachVoiceEnabledRef.current) {
+        settleRef.current();
+        return;
+      }
+      let navigated = false;
+      const finishNav = () => {
+        if (navigated) return;
+        navigated = true;
+        if (completionTimerRef.current !== null) {
+          window.clearTimeout(completionTimerRef.current);
+          completionTimerRef.current = null;
+        }
+        settleRef.current();
+      };
+      const doneClip =
+        mode === "pinch"
+          ? "pinch_round_done"
+          : mode === "single_finger"
+            ? "sf_done"
+            : "done_all_train";
+      const doneText =
+        mode === "pinch"
+          ? "太棒了，四根手指都对指完成啦，马上查看报告！"
+          : mode === "single_finger"
+            ? "太棒了，单指屈伸训练全部完成啦！"
+            : "太棒了，本次训练全部完成，马上为您生成报告。";
+      setToast({ id: Date.now(), text: "训练完成，正在为您生成报告…" });
+      setAiReplyText(doneText);
+      stopHandsFreeListening();
+      setRealtimeMutedRef.current(false);
+      activeSpeechSourceRef.current = "coach";
+      completionTimerRef.current = window.setTimeout(finishNav, 3200);
+      const ok = playCoachClip(doneClip, doneText, finishNav);
+      if (!ok) finishNav();
     }
   }, [
     glovePreview,
@@ -1246,21 +1413,32 @@ export function TwinTrainingPage({
     snapshot.targetSets,
   ]);
 
-  // 周期刷新陈旧性 + 驱动端侧主动陪伴观察（差几度加油 / 抗代偿 / 错手提醒）
+  // 周期刷新陈旧性 + 驱动端侧主动陪伴观察（使用稳定 liveFrameRef，绝不因 source 对象刷新重置计时）
   useEffect(() => {
     if (glovePreview) return undefined;
     const timer = window.setInterval(() => {
       const ts = Date.now();
       setNow(ts);
-      if (!companionEnabledRef.current || emergencyPausedRef.current || duplexRef.current) return;
+      if (!coachVoiceEnabledRef.current || emergencyPausedRef.current) return;
       const phase = companionPhaseRef.current;
-      const busyNow = phase !== "listening";
+      const busyNow =
+        phase === "speaking_user" ||
+        phase === "transcribing" ||
+        phase === "thinking" ||
+        activeSpeechSourceRef.current !== "none";
       const ctx = liveCtxRef.current;
-      const latestFrame = source.latestFrame;
-      const isFresh = latestFrame !== null && ts - latestFrame.ts < FRAME_STALE_MS;
+      const latestFrame = liveFrameRef.current;
+      const isFresh = latestFrame !== null && latestFrame.ts > 0 && ts - latestFrame.ts < FRAME_STALE_MS;
       if (ctx.snapshot.restMs) return;
       const cue = coachEngineRef.current.onTick({
-        flexDeg: extCfg.flexTargetDeg,
+        flexDeg: ctx.mode === "single_finger" ? singleFingerCfg.flexTargetDeg : extCfg.flexTargetDeg,
+        openDeg: ctx.mode === "single_finger" ? singleFingerCfg.openMaxDeg : extCfg.openMaxDeg,
+        phase: ctx.snapshot.phase,
+        isArmed: ctx.snapshot.isArmed,
+        singleFingerReject: ctx.snapshot.singleFingerReject,
+        pinchRatio: ctx.snapshot.pinchRatio,
+        pinchMaxRatio: DEFAULT_PINCH_CONFIG.pinchMaxRatio,
+        neighborCoupledReps: ctx.snapshot.neighborCoupledReps,
         nowMs: ts,
         tracked: isFresh && ctx.snapshot.tracked,
         wrongHand: isFresh && ctx.snapshot.tracked && ctx.snapshot.wrongHand,
@@ -1274,7 +1452,7 @@ export function TwinTrainingPage({
       if (cue) deliverProactiveCue(cue);
     }, 400);
     return () => window.clearInterval(timer);
-  }, [source, deliverProactiveCue, glovePreview, extCfg]);
+  }, [liveFrameRef, deliverProactiveCue, glovePreview, extCfg, singleFingerCfg]);
 
   const latest = source.latestFrame;
   const fresh = latest !== null && now - latest.ts < FRAME_STALE_MS;
@@ -1325,27 +1503,33 @@ export function TwinTrainingPage({
   const targetRepsTotal = snapshot.repsPerSet * snapshot.targetSets;
   const pinchTotalTarget = DEFAULT_PINCH_CONFIG.repsPerFinger * 4;
 
-  // 当前指导文字（规范指导区底部一行清晰要领）
-  const guideText = invalidPlan ? "方案参数不全，请返回重新制定" :
-    withdrawn ? "方案已撤回或被替换，已停止计次" :
-    checking ? "正在核验云端方案，请保持联网" : emergencyPaused
-    ? "已停止计次，请先休息或结束本轮"
+  // 当前指导文字（规范指导区底部大白话提示，具体度数留在右侧目标指标卡）
+  const guideText = invalidPlan ? "方案需要更新，请返回重新选择" :
+    withdrawn ? "方案已更新，本轮已停止计次" :
+    checking ? "正在同步最新方案，请保持联网" : emergencyPaused
+    ? "已安全暂停，请先把手自然放平休息"
     : paused
-      ? "已暂停，点继续后请重新就位"
-      : snapshot.restMs ? "组间休息 " + Math.ceil(snapshot.restMs/1000) + " 秒 · 放松手指，暂不计次"
+      ? "已暂停，点中间按钮即可继续"
+      : snapshot.restMs ? "组间休息 " + Math.ceil(snapshot.restMs/1000) + " 秒 · 放松手腕休息一下"
       : glovePreview
         ? gloveState.cueText
         : mode === "single_finger"
           ? snapshot.singleFingerReject === "occluded" ||
             snapshot.singleFingerReject === "jitter" ||
             snapshot.singleFingerReject === "frame_gap"
-            ? `请调整取景，让${FINGER_NAMES_ZH[snapshot.singleFingerTarget]}完整入框`
-            : `仅屈伸${FINGER_NAMES_ZH[snapshot.singleFingerTarget]}至 ≥ ${singleFingerCfg.flexTargetDeg}°，再缓慢伸直`
-          : mode === "pinch"
-            ? `拇指与${FINGER_NAMES_ZH[snapshot.pinchTarget]}指尖轻触 ${holdMs/1000} 秒后松开`
+            ? `请调整位置，让${FINGER_NAMES_ZH[snapshot.singleFingerTarget]}完整入框`
             : snapshot.phase === "flexed" || snapshot.phase === "extending"
-              ? `张开至 ≤ ${extCfg.openMaxDeg}° 保持 ${holdMs/1000} 秒`
-              : `${snapshot.isArmed ? "握拳至 ≥ " + extCfg.flexTargetDeg : "先张开至 ≤ " + extCfg.openMaxDeg}° 保持 ${holdMs/1000} 秒`;
+              ? `慢慢把${FINGER_NAMES_ZH[snapshot.singleFingerTarget]}伸直`
+              : snapshot.isArmed
+                ? `请慢慢弯曲${FINGER_NAMES_ZH[snapshot.singleFingerTarget]}`
+                : "先把手掌自然张开，准备开始"
+          : mode === "pinch"
+            ? `用大拇指轻轻碰一下${FINGER_NAMES_ZH[snapshot.pinchTarget]}指尖，再慢慢松开`
+            : snapshot.phase === "flexed" || snapshot.phase === "extending"
+              ? "很好！现在把手掌慢慢张开"
+              : snapshot.isArmed
+                ? "请缓慢握成拳头，保持一小会儿"
+                : "先把手掌自然张开，准备开始";
 
   const angleMet =
     snapshot.targetAngle !== null &&
@@ -1369,6 +1553,38 @@ export function TwinTrainingPage({
       ? "仿真测试源（非真实传感器）"
       : `视觉 · ${facing === "front" ? "前置" : "后置"}摄像头`;
 
+  const handleResumeTraining = useCallback(() => {
+    if (sharedSingleSession && !sharedSingleSession.resume()) return;
+    setPaused(false);
+    if (micBeforePauseRef.current) {
+      setCompanionEnabled(true);
+    }
+    if (coachVoiceEnabledRef.current) {
+      const text = glovePreview
+        ? "好，我们继续加油！"
+        : "好，我们继续，先把手掌自然张开。";
+      setAiReplyText(text);
+      activeSpeechSourceRef.current = "coach";
+      lastCoachPlayAtRef.current = Date.now();
+      playCoachClip(glovePreview ? "cmd_resume_game" : "cmd_resume_open", text, () => {
+        if (activeSpeechSourceRef.current === "coach") {
+          activeSpeechSourceRef.current = "none";
+        }
+      });
+    }
+  }, [sharedSingleSession, glovePreview]);
+
+  const handleEndFromOverlay = useCallback(() => {
+    if (invalidPlan || (emergencyPaused && (!assigned || !recordedFramesRef.current.length))) {
+      if (sharedSingleSession) clearSharedSingleFingerSession();
+      return onBack();
+    }
+    if (glovePreview || assessment) return onBack();
+    if (handledRef.current) return;
+    handledRef.current = true;
+    goToSettlementReport();
+  }, [invalidPlan, emergencyPaused, assigned, sharedSingleSession, glovePreview, assessment, onBack, goToSettlementReport]);
+
   const { controls, voiceBar } = panel({
     phase: companionPhase,
     paused,
@@ -1380,21 +1596,37 @@ export function TwinTrainingPage({
     userCaption: userBubbleText,
     controlsVariant: "topbar",
     singleRowVoice: true,
-    resume: () => {
-      if (sharedSingleSession && !sharedSingleSession.resume()) return;
-      setPaused(false);
+    hideConfirmPopover: true,
+    coachAudioEnabled: coachVoiceEnabled,
+    onToggleCoachAudio: () => {
+      setCoachVoiceEnabled((prev) => {
+        const next = !prev;
+        if (!next && activeSpeechSourceRef.current === "coach") {
+          clearPlaybackTimers();
+          stopSpeaking();
+          activeSpeechSourceRef.current = "none";
+        }
+        return next;
+      });
     },
-    enable: () => setCompanionEnabled(true),
-    end: () => {
-      if (invalidPlan || (emergencyPaused && (!assigned || !recordedFramesRef.current.length))) {
-        if (sharedSingleSession) clearSharedSingleFingerSession();
-        return onBack();
+    onInterruptCoach: () => {
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
+      streamSpeakerRef.current = null;
+      stopSpeaking();
+      activeSpeechSourceRef.current = "none";
+      if (companionEnabledRef.current) {
+        if (duplexRef.current) setRealtimeMutedRef.current(false);
+        else setHandsFreeMuted(false);
+        setCompanionPhase("listening");
       }
-      if (glovePreview || assessment) return onBack();
-      if (handledRef.current) return;
-      handledRef.current = true;
-      goToSettlementReport();
     },
+    resume: handleResumeTraining,
+    enable: () => {
+      setCoachVoiceEnabled(true);
+      setCompanionEnabled(true);
+    },
+    end: handleEndFromOverlay,
   });
 
   return (
@@ -1796,6 +2028,27 @@ export function TwinTrainingPage({
           </div>
         </section>
       </main>
+
+      <TrainingPauseOverlay
+        open={paused || emergencyPaused || invalidPlan || withdrawn}
+        risk={emergencyPaused || invalidPlan || withdrawn}
+        title={
+          invalidPlan
+            ? "方案需要重新选择"
+            : withdrawn
+              ? "方案已更新"
+              : undefined
+        }
+        subtitle={
+          invalidPlan
+            ? "当前方案参数不完整，请返回重新选择训练。"
+            : withdrawn
+              ? "云端方案已被替换或撤回，已为您停止计次。"
+              : undefined
+        }
+        onResume={handleResumeTraining}
+        onEnd={handleEndFromOverlay}
+      />
 
       <BottomSheet
         open={summary === "assessment"}

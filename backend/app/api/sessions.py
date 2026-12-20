@@ -118,8 +118,25 @@ def sync_sessions(
         if item.game:
             # Older devices saved only visual game outcomes, not camera facing.
             source = "vision"
-        frames_dicts = [f.model_dump() for f in item.frames]
+        # Older clients may still include replay frames and free text for numbered accounts.
+        minimal = uid.startswith("hrp_")
+        frames_dicts = [] if minimal else [f.model_dump() for f in item.frames]
         assessment_dict = assessment.model_dump() if assessment is not None else None
+        if minimal and assessment_dict is not None:
+            if source not in {"vision_rear", "vision_front", "ble_glove", "fusion"}:
+                raise HTTPException(422, "invalid_source")
+            assessment_dict.update(
+                evidence=[], clinicalRef=None,
+                userFeedback=dict(fatigue=assessment.userFeedback.fatigue, mood="unknown", note=""),
+                dataHonesty=dict(
+                    sourcesUsed=[s for s in assessment.dataHonesty.sourcesUsed
+                                 if s in ("vision_rear", "vision_front", "ble_glove", "fusion")],
+                    missingChannels=[s for s in assessment.dataHonesty.missingChannels
+                                     if s in ("imu", "tension5")], note=""
+                ),
+            )
+            if assessment_dict["singleFinger"]:
+                assessment_dict["singleFinger"]["uncountedReasons"] = []
 
         try:
             status, frame_count = db.upsert_synced_session(

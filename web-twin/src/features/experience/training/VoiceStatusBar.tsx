@@ -6,7 +6,7 @@
  * - Ephemeral `caption` prop is render-only and NEVER written to any storage.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -15,6 +15,7 @@ import {
   MicOff,
   SlidersHorizontal,
   Volume2,
+  VolumeX,
   WifiOff,
 } from "lucide-react";
 
@@ -40,6 +41,11 @@ export type VoiceStatusBarProps = TrainingViewProps &
     defaultDetailsOpen?: boolean;
     /** 极简单行模式：合并为一个开关按钮 + 同行提示/字幕，不显示详情与独立状态胶囊。 */
     singleRow?: boolean;
+    /** 跟练预制动作语音播报开关（独立于麦克风录音）。 */
+    coachAudioEnabled?: boolean;
+    onToggleCoachAudio?: () => void;
+    /** 播报期间轻点字幕条立即打断当前播报并恢复监听。 */
+    onInterruptCoach?: () => void;
   }>;
 
 export function VoiceStatusBar({
@@ -50,9 +56,18 @@ export function VoiceStatusBar({
   compact = false,
   defaultDetailsOpen = false,
   singleRow = false,
+  coachAudioEnabled = true,
+  onToggleCoachAudio,
+  onInterruptCoach,
 }: VoiceStatusBarProps) {
   const [detailsOpen, setDetailsOpen] = useState(defaultDetailsOpen);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const inlineTextRef = useRef<HTMLSpanElement | null>(null);
+
+  const trimmedCaption = caption?.trim() ? caption.trim() : null;
+  useEffect(() => {
+    if (inlineTextRef.current) inlineTextRef.current.scrollTop = 0;
+  }, [trimmedCaption]);
 
   const snapshotKey = `${snapshot.sessionId ?? "none"}:${snapshot.revision}`;
   const isAwaiting = pendingKey === snapshotKey;
@@ -104,7 +119,6 @@ export function VoiceStatusBar({
 
   const speakerTag =
     captionSpeaker === "user" ? "我" : captionSpeaker === "system" ? "提示" : "AI";
-  const trimmedCaption = caption?.trim() ? caption.trim() : null;
 
   if (singleRow) {
     const isOff = snapshot.voice === "off" || snapshot.engine === "off";
@@ -114,7 +128,9 @@ export function VoiceStatusBar({
       : snapshot.voice === "connecting"
         ? "连接中"
         : voiceState.isListening
-          ? "聆听中"
+          ? snapshot.engine === "realtime"
+            ? "全双工"
+            : "聆听中"
           : voiceState.isSpeaking
             ? "播报中"
             : snapshot.voice === "fallback"
@@ -153,17 +169,35 @@ export function VoiceStatusBar({
           <span>{toggleLabel}</span>
         </button>
 
+        {onToggleCoachAudio && (
+          <button
+            type="button"
+            className={`exp-g61-coach-mute ${coachAudioEnabled ? "is-on" : "is-muted"}`}
+            data-testid="g61-coach-audio-btn"
+            aria-label={coachAudioEnabled ? "静音跟练播报" : "开启跟练播报"}
+            aria-pressed={coachAudioEnabled}
+            onClick={onToggleCoachAudio}
+          >
+            {coachAudioEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
+          </button>
+        )}
+
         {trimmedCaption && (
           <div
             className={`exp-g61-inline-caption is-${captionSpeaker}`}
             data-testid="g61-caption"
             role="status"
             aria-live="polite"
+            onClick={() => {
+              if (onInterruptCoach && voiceState.isSpeaking) {
+                onInterruptCoach();
+              }
+            }}
           >
             {captionSpeaker !== "system" && (
               <span className="exp-g61-inline-speaker">{speakerTag}</span>
             )}
-            <span className="exp-g61-inline-text">{trimmedCaption}</span>
+            <span ref={inlineTextRef} className="exp-g61-inline-text">{trimmedCaption}</span>
           </div>
         )}
       </div>

@@ -401,7 +401,7 @@ export async function requestCloudChat(params: {
     rollingSummary: params.rollingSummary || null,
     activePlanSummary: params.activePlanSummary || null,
     recentScores: params.recentScores?.slice(0, 6) ?? null,
-    latestAssessment: params.latestAssessment ?? null,
+    latestAssessment: assessmentForCloud(params.latestAssessment),
     fatigue: params.fatigue ?? 0,
     availableMinutes: params.availableMinutes ?? null,
     memoryRevision: params.memoryRevision, calibratedFingers: params.calibratedFingers,
@@ -463,7 +463,7 @@ export async function requestCloudChatStream(
     rollingSummary: params.rollingSummary || null,
     activePlanSummary: params.activePlanSummary || null,
     recentScores: params.recentScores?.slice(0, 6) ?? null,
-    latestAssessment: params.latestAssessment ?? null,
+    latestAssessment: assessmentForCloud(params.latestAssessment),
     fatigue: params.fatigue ?? 0,
     availableMinutes: params.availableMinutes ?? null,
     memoryRevision: params.memoryRevision, calibratedFingers: params.calibratedFingers,
@@ -567,7 +567,7 @@ export async function requestCloudPrescription(params: {
   const payload = {
     userId: loadUserId(),
     handedness: params.handedness,
-    latestAssessment: params.latestAssessment ?? null,
+    latestAssessment: assessmentForCloud(params.latestAssessment),
     fingerRom: params.fingerRom ?? null,
     fatigue: params.fatigue ?? 0,
     availableMinutes: params.availableMinutes ?? null,
@@ -637,6 +637,30 @@ export async function confirmCloudPrescription(
   };
 }
 
+function assessmentForCloud(a?: FiveDimAssessment | null) {
+  if (!a) return null;
+  return loadUserId().startsWith("hrp_") ? compactAssessment(a) : a;
+}
+
+/** 编号账号保留评估数值和方案执行参数，回放、自由文本及说明留在本机。 */
+function compactAssessment(a: FiveDimAssessment): FiveDimAssessment {
+  const { sessionId, mode, durationSec, overall, dimensions, fingerRom,
+    fingerStatus, weakestFinger, execution, singleFinger, syncStatus } = a;
+  return {
+    sessionId, mode, durationSec, overall, dimensions, fingerRom, fingerStatus,
+    weakestFinger, execution, syncStatus,
+    singleFinger: singleFinger ? { ...singleFinger, uncountedReasons: [] } : null,
+    evidence: [],
+    userFeedback: { fatigue: a.userFeedback.fatigue, mood: "unknown", note: "" },
+    dataHonesty: {
+      sourcesUsed: a.dataHonesty.sourcesUsed.filter(s =>
+        ["vision_rear", "vision_front", "ble_glove", "fusion", "mock_glove"].includes(s)),
+      missingChannels: a.dataHonesty.missingChannels.filter(s => ["tension5", "imu"].includes(s)),
+      note: "",
+    },
+  };
+}
+
 /** 批量同步本地未上传的训练档案（可选携带抽样 3D 关键帧）到云端（幂等）。 */
 export async function syncLocalSessionsToCloud(
   records: readonly ArchiveEntry[],
@@ -646,6 +670,8 @@ export async function syncLocalSessionsToCloud(
   const serverUrl = loadServerUrl();
   const userId = loadUserId();
 
+  // Keep the opaque account ID so the server rejects a missing/mismatched login.
+  const minimal = userId.startsWith("hrp_");
   const payload = {
     userId,
     sessions: records.slice(0, 30).map((r) => ({
@@ -659,8 +685,8 @@ export async function syncLocalSessionsToCloud(
       ...(isTennis(r)
         ? { game: r.game, frames: [] }
         : {
-            assessment: r.assessment,
-            frames: framesBySessionId?.get(r.sessionId) ?? [],
+            assessment: minimal ? compactAssessment(r.assessment) : r.assessment,
+            frames: minimal ? [] : framesBySessionId?.get(r.sessionId) ?? [],
           }),
     })),
   };

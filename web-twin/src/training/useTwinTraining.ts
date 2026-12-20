@@ -22,6 +22,7 @@ import {
   nonTargetFlexion,
   statusFromRatio,
   summarizeFingerStatus,
+  thumbTipDistanceRatio,
   type FourFinger,
 } from "./fingerMetrics";
 import {
@@ -110,6 +111,7 @@ export interface TrainingSnapshot {
   pinchTarget: FourFinger;
   pinchCounts: readonly number[];
   pinchTouching: boolean;
+  pinchRatio: number | null;
   pinchRounds: number;
   pinchTotal: number;
   relaxHint: boolean;
@@ -153,6 +155,7 @@ function initialSnapshot(mode: TwinMode, targetFinger: FourFinger = 1): Training
     pinchTarget: 1,
     pinchCounts: [0, 0, 0, 0, 0],
     pinchTouching: false,
+    pinchRatio: null,
     pinchRounds: 0,
     pinchTotal: 0,
     relaxHint: false,
@@ -532,6 +535,10 @@ export function useTwinTraining(
         pinchTarget: pinch.targetFinger,
         pinchCounts: pinch.countsByFinger,
         pinchTouching: pinch.isTouching,
+        pinchRatio:
+          mode === "pinch" && tracked
+            ? thumbTipDistanceRatio(frame.landmarks21, pinch.targetFinger)
+            : null,
         pinchRounds: pinch.rounds,
         pinchTotal: pinch.totalReps,
         relaxHint:

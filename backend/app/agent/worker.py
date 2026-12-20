@@ -1,6 +1,5 @@
 """Durable per-hand analysis. Never hold a database transaction across model I/O."""
 import asyncio
-import json
 import logging
 import time
 
@@ -8,14 +7,14 @@ from pydantic import ValidationError
 
 from app.agent.review import analyze
 from app.api.care import Revision, publish, save_draft
-from app.care import AGENT, history, now, withdraw
+from app.care import AGENT, history, now, unchanged, withdraw
 from app.db import db
 
 log = logging.getLogger(__name__)
 
 
 def revision(h, proposal):
-    if proposal["kind"] == "review" or not proposal.get("parameters"):
+    if proposal["kind"] in ("review", "quality") or not proposal.get("parameters") or not proposal.get("citations"):
         return None
     try:
         params = Revision(**proposal["parameters"], note="auto")
@@ -53,12 +52,18 @@ async def process(job):
         same = False
         for row in c.execute("""SELECT * FROM care_reviews WHERE patient=? AND hand=?
                                AND state IN ('sent','draft','rejected','revoked')""", (uid, hand)).fetchall():
-            if json.loads(row["evidence"]) == h and now() - row["created"] <= 7 * 86400000:
+            if unchanged(h, row["evidence"]) and now() - row["created"] <= 7 * 86400000:
                 if not (staff and row["reviewer"] == AGENT and row["state"] == "revoked"):
                     same = True
             elif row["state"] in ("sent", "draft"):
                 withdraw(c, row, AGENT, "obsolete")
-        if same or not h["records"]:
+        outcome = "duplicate" if same else "observe"
+        actionable = proposal["kind"] not in ("review","missing","calibrate")
+        if not same and h["records"] and actionable:
+            outcome = "draft" if staff else "candidate" if revision(h, proposal) else "observe"
+        c.execute("INSERT INTO agent_log(patient,hand,created,kind,engine,outcome) VALUES(?,?,?,?,?,?)",
+                  (uid, hand, now(), proposal["kind"], proposal["engine"], outcome))
+        if same or not h["records"] or not actionable:
             return
         if staff:
             for reviewer in staff:

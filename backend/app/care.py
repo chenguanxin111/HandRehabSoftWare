@@ -4,9 +4,14 @@ import time
 
 from fastapi import HTTPException
 
+from app.agent.portrait import measures, portrait
+
 AGENT = ":cloud:"
 DEMO = ("patient01", "patient02", "patient03")
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS studio_admins (
+    uid TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS care_grants (
     patient TEXT REFERENCES users(user_id), reviewer TEXT REFERENCES users(user_id),
     PRIMARY KEY(patient,reviewer)
@@ -66,7 +71,8 @@ def history(c, uid, hand):
         if (data.get("dataHonesty") or {}).get("sourcesUsed") != [row["source"]]:
             continue
         run = data.get("execution") or {}
-        results.append(dict(id=row["session_id"], at=row["created_at"], task=row["mode"],
+        scores, fingers = measures(data, row["mode"])
+        results.append(dict(scores=scores, fingers=fingers, id=row["session_id"], at=row["created_at"], task=row["mode"],
                             done=row["completed_reps"], target=row["target_reps"],
                             fatigue=(data.get("userFeedback") or {}).get("fatigue") or None,
                             source=row["source"], run=run))
@@ -77,10 +83,15 @@ def history(c, uid, hand):
     plan = json.loads(active[0]) if active else None
     if plan:
         plan.update(version=int(active[1] or 1), adoptedAt=active[2])
-    previous = c.execute("SELECT evidence FROM care_reviews WHERE id=?",
+    previous = c.execute("SELECT evidence,proposal FROM care_reviews WHERE id=?",
                          (plan["prescriptionId"],)).fetchone() if plan else None
     applied = bool(previous and pref and json.loads(previous[0])["preferenceVersion"] == pref[1])
-    return dict(hand=hand, preferenceApplied=applied, baselineRom=json.loads(base[2]) if base else None, records=results, reason=prefs.get("reason") if prefs.get("enabled") else None,
+    # Anchor the decision to its input, not the wall clock. A midnight rollover
+    # must never invalidate a patient's outstanding offer.
+    anchor = max(results[0]["at"] if results else 0, base[0] if base else 0)
+    profile = portrait(c, uid, hand, anchor)
+    profile.pop("curve")
+    return dict(hand=hand, profile=profile, lastAction=json.loads(previous[1]).get("kind") if previous else None, preferenceApplied=applied, baselineRom=json.loads(base[2]) if base else None, records=results, reason=prefs.get("reason") if prefs.get("enabled") else None,
                 preferenceVersion=pref[1] if pref else 0, view=prefs.get("view"),
                 baselineAt=base[0] if base and base[1] in ("vision_rear", "vision_front") else None,
                 active=plan)
@@ -92,9 +103,18 @@ def risk(h):
         for r in h["records"][:3])
 
 
+def unchanged(h, evidence):
+    # Retain confirmation support for outstanding pre-Studio offers.
+    old = json.loads(evidence)
+    if "profile" not in old:
+        h = {k:v for k,v in h.items() if k not in ("profile","lastAction")}
+        h["records"] = [{k:v for k,v in r.items() if k not in ("scores","fingers")} for r in h["records"]]
+    return h == old
+
+
 def check_snapshot(c, review):
     h = history(c, review["patient"], review["hand"])
-    if h != json.loads(review["evidence"]):
+    if not unchanged(h, review["evidence"]):
         raise HTTPException(409, "history_changed")
     if risk(h) or not h["baselineAt"]:
         raise HTTPException(409, "safety_review_required")
@@ -177,6 +197,11 @@ def validate_result(row, run, mode, completed, target):
 def install_jobs(c):
     """Queue in the same transaction as the observation, including late feedback."""
     c.executescript("""
+        CREATE TABLE IF NOT EXISTS agent_log(
+            id INTEGER PRIMARY KEY, patient TEXT, hand TEXT, created INTEGER,
+            kind TEXT, engine TEXT, outcome TEXT);
+        CREATE INDEX IF NOT EXISTS log_patient ON agent_log(patient,hand,created);
+        CREATE INDEX IF NOT EXISTS history_by_hand ON sessions(user_id,handedness,created_at);
         CREATE TABLE IF NOT EXISTS agent_jobs(
             patient TEXT, hand TEXT, generation INTEGER DEFAULT 1, due INTEGER,
             last_kind TEXT, PRIMARY KEY(patient, hand));
@@ -184,6 +209,14 @@ def install_jobs(c):
         CREATE TABLE IF NOT EXISTS training_consent(patient TEXT PRIMARY KEY, epoch TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS training_cues(
             plan TEXT PRIMARY KEY, patient TEXT NOT NULL, arm INTEGER NOT NULL, version INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS cue_by_user ON training_cues(patient,version);
+        CREATE TABLE IF NOT EXISTS case_policy(
+            id INTEGER PRIMARY KEY, trial INTEGER, context TEXT, arm INTEGER,
+            evidence TEXT, reviewer TEXT, created INTEGER, state TEXT);
+        CREATE UNIQUE INDEX IF NOT EXISTS case_active ON case_policy(trial,context) WHERE state='live';
+        CREATE TABLE IF NOT EXISTS case_applied(
+            plan TEXT PRIMARY KEY REFERENCES training_cues(plan) ON DELETE CASCADE,
+            policy INTEGER REFERENCES case_policy(id));
         CREATE TABLE IF NOT EXISTS training_policy(
             version INTEGER PRIMARY KEY, state TEXT, arm INTEGER, evidence TEXT, reviewer TEXT, created INTEGER);
     """)
