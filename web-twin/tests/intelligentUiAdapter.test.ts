@@ -137,4 +137,25 @@ describe("Intelligent UI frontend adapter", () => {
       fingerStatus: ["yellow", "green", "green", "green", "green"],
     });
   });
+
+  it("keeps the named active finger when another finger follows", () => {
+    const blocks = resolveMessageUiBlocks({
+      userText: "为什么动无名指时小指会跟着动？",
+      hand: "left",
+    });
+    expect(blocks?.[0]).toMatchObject({
+      visualId: "neighbor_tendon_coupling", params: { hand: "left", finger: 3 },
+    });
+  });
+
+  it("uses measured angles without inventing a target or a missing measurement", () => {
+    const query = { userText: "食指弯了多少度", hand: "right" as const };
+    for (const latestAssessment of [SAMPLE_ASSESSMENT, null]) {
+      const blocks = resolveMessageUiBlocks({ ...query, latestAssessment });
+      expect(blocks?.[0]).toMatchObject({
+        visualId: "finger_rom_arc",
+        params: { finger: 1, currentDeg: latestAssessment ? 57 : undefined, targetDeg: undefined },
+      });
+    }
+  });
 });

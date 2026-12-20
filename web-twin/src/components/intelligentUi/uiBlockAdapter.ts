@@ -42,21 +42,15 @@ function inferVisualForQuery(
   hand: TrainingHand,
   latestAssessment?: FiveDimAssessment | null
 ): VisualExplainerBlock | null {
+  const named = query.match(/拇指|食指|中指|无名指|小指/)?.[0];
+  const namedFinger = ([0, 1, 2, 3, 4] as const).find(i => FINGER_NAMES_ZH[i] === named);
   if (/共用肌腱|跟着动|一起动|联动|分不开|带着动/.test(query)) {
-    const finger = /小指/.test(query)
-      ? 4
-      : /无名指/.test(query)
-        ? 3
-        : /中指/.test(query)
-          ? 2
-          : /食指/.test(query)
-            ? 1
-            : 3;
+    const finger = namedFinger ?? 3;
     return {
       type: "visual_explainer",
       visualId: "neighbor_tendon_coupling",
-      title: "邻指共用肌腱示意",
-      caption: "手指间连着共用肌腱，带动一点很正常",
+      title: "邻指联动示意",
+      caption: "蓝色标出主动手指，紫色标出相邻手指",
       params: { hand, finger },
     };
   }
@@ -72,6 +66,24 @@ function inferVisualForQuery(
       title: "整手入框取景指引",
       caption: "手掌自然正对镜头，光线均匀更易识别",
       params: { hand, issue },
+    };
+  }
+  if (/弯曲角度|弯了多少度|弯多少度|屈曲角度/.test(query)) {
+    const single = latestAssessment?.singleFinger;
+    const finger = namedFinger ?? single?.targetFinger ?? 1;
+    const match = single?.targetFinger === finger ? single : null;
+    const currentDeg = match?.range?.maxFlexDeg ??
+      (latestAssessment?.mode === "twin_extension" ? latestAssessment.fingerRom[finger] : undefined);
+    return {
+      type: "visual_explainer",
+      visualId: "finger_rom_arc",
+      title: FINGER_NAMES_ZH[finger] + (match ? "弯曲角度" : "活动范围"),
+      caption: currentDeg != null ? "蓝色弧线表示最近一次记录的角度" : "完成一次相应训练后再查看角度",
+      params: {
+        hand, finger, currentDeg,
+        minOpenDeg: match?.range?.minOpenDeg,
+        targetDeg: match?.flexTargetDeg,
+      },
     };
   }
   if (/手腕.*晃|甩腕|代偿|腕部晃/.test(query)) {
@@ -136,8 +148,8 @@ function inferVisualForQuery(
     };
   }
   if (/方案|流程|怎么安排|康复阶段|计划|步骤/.test(query)) {
-    const score = latestAssessment?.overall ?? 68;
-    const stage: 1 | 2 | 3 = score >= 82 ? 3 : score >= 55 ? 2 : 1;
+    const score = latestAssessment?.overall;
+    const stage = score == null ? undefined : score >= 82 ? 3 : score >= 55 ? 2 : 1;
     return {
       type: "visual_explainer",
       visualId: "rehab_pathway_flow",

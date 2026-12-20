@@ -4,7 +4,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 94%;
+  width: min(100%, 440px);
+  max-width: 100%;
 }
 
 .iui-card {
@@ -80,14 +81,12 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px 8px;
-  border-radius: 14px;
-  background: #f5f9ff;
+  padding: 0 0 4px;
 }
 
 .iui-hand-map-svg {
   width: 100%;
-  max-width: 176px;
+  max-width: 400px;
   height: auto;
   display: block;
 }
@@ -104,7 +103,9 @@
 .iui-hand-legend {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  justify-content: center;
   font-size: 13px;
   font-weight: 500;
   color: #4b6180;
@@ -355,3 +356,14 @@
   border-color: #2563eb;
   color: #ffffff;
 }
+
+.iui-card { min-width: 0; }
+.iui-svg,.iui-hand-map-svg { overflow: hidden; border-radius: 16px; }
+.iui-hand-hit:focus-visible { outline: 2px solid #235bca; outline-offset: 2px; }
+.iui-svg text,.iui-hand-map-svg text { font-family: inherit; }
+@media (prefers-reduced-motion: no-preference) {
+  .iui-ripple { transform-box:fill-box;transform-origin:center; animation: iui-ripple 2.1s ease-in-out 3; }
+  .iui-trail { animation: iui-travel 3s linear 2; }
+}
+@keyframes iui-ripple { 50% { transform:scale(1.35);opacity:.05; } }
+@keyframes iui-travel { to { stroke-dashoffset:-70; } }
