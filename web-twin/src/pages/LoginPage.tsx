@@ -104,7 +104,7 @@ export function LoginPage({
                 setUsername(e.target.value);
                 setError(null);
               }}
-              placeholder="请输入 patient01 / 02 / 03"
+              placeholder="请输入账号"
               disabled={submitting}
             />
           </div>

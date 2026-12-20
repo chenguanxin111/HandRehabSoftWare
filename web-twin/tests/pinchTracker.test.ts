@@ -316,3 +316,22 @@ describe("PinchTracker", () => {
     });
   });
 });
+
+it("uses the prescribed contact hold and freezes the budget during gaps and pauses", () => {
+  const trial = (holdMs:number) => {
+    const t=new PinchTracker({...DEFAULT_PINCH_CONFIG,holdMs,maxDurationMs:800});
+    for(let i=0;i<5;i++) t.push(makeFrame(1,.25,100*i));
+    expect(t.activeMs).toBe(400);
+    t.interrupt();
+    t.push(makeFrame(1,.9,5000));
+    expect(t.activeMs).toBe(400);
+    t.push(makeFrame(1,.25,10000));
+    expect(t.activeMs).toBe(400);
+    t.push(makeFrame(1,.25,10400));
+    expect(t.timedOut).toBe(true);
+    expect(t.push(makeFrame(1,.25,10500))).toEqual([]);
+    return t.totalReps;
+  };
+  expect(trial(300)).toBe(1);
+  expect(trial(600)).toBe(0);
+});

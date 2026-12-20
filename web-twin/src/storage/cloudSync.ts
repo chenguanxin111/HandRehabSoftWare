@@ -38,6 +38,7 @@ import type {
 } from "../types/protocol";
 import { captureLogin, scopedStorageKey } from "./authStore";
 import {
+  bindPlanVersion,
   discardPrescription,
   loadAdoptedPrescription,
   loadReplayFrames,
@@ -136,6 +137,7 @@ export async function flushPendingPrescriptionConfirms(): Promise<{
       savePendingPrescriptionConfirms(queue.filter(q => q.clientEventId !== item.clientEventId));
       if (loadAdoptedPrescription(item.handedness)?.prescriptionId !== item.prescription.prescriptionId) continue;
       confirmed += 1;
+      bindPlanVersion(item.prescription.prescriptionId, res.version);
       saveAdoptedPrescription(
         {
           ...item.prescription,
@@ -167,7 +169,7 @@ export async function adoptPlan(hand: TrainingHand, plan: RehabPrescription) {
     discardPrescription(hand, plan.prescriptionId);
     return "revoked";
   }
-  if (!res.ok && res.reason !== "network") return "error";
+  if (!res.ok && (["reviewed", "cloud_agent"].includes(plan.generatedBy) || res.reason !== "network")) return "error";
   savePendingPrescriptionConfirms(loadPendingPrescriptionConfirms().filter(q => q.handedness !== hand));
   const saved = saveAdoptedPrescription({
     ...plan, handedness: hand, adoptedAt: res.ok ? res.adoptedAt : Date.now(),

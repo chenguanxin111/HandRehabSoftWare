@@ -74,6 +74,18 @@ export function SettlementReportPage({
   const pending = useMemo(() => getPendingSettlement(), []);
   const existingRecords = useMemo(() => loadSessionRecords(), []);
   const fallbackRecord = existingRecords[0] ?? null;
+  const initialSave = useMemo(() => ({ run: null as Promise<void> | null }), []);
+  const [upload, setUpload] = useState("");
+  useEffect(() => {
+    if (!pending?.assessment.execution || !pending.frames.length ||
+        pending.frames.some(f => !["vision_front", "vision_rear"].includes(f.source)) ||
+        pending.assessment.dataHonesty.sourcesUsed.length !== 1 ||
+        pending.assessment.dataHonesty.sourcesUsed.includes("mock_glove")) return;
+    initialSave.run ??= saveCompletedSession(pending).then(async saved => {
+      const synced = await syncSingleRecordInBackground(saved, pending.frames);
+      setUpload(synced ? "已自动回传" : "已保存在本机，待同步");
+    }).catch(() => setUpload("自动保存失败，请点击保存记录"));
+  }, [pending, initialSave]);
 
   const baseAssessment: FiveDimAssessment | null =
     pending?.assessment ?? fallbackRecord?.assessment ?? null;
@@ -92,7 +104,7 @@ export function SettlementReportPage({
     if (!pending || !baseAssessment || !pending.frames.length || pending.completedReps < pending.targetReps ||
       pending.frames.some(f => f.source === "mock_glove") || !baseAssessment.dataHonesty.sourcesUsed.length ||
       baseAssessment.dataHonesty.sourcesUsed.includes("mock_glove")) return;
-    if (baseAssessment.mode === "twin_single_finger") return;
+    if (baseAssessment.mode === "twin_single_finger" || baseAssessment.execution) return;
     let clipId: string;
     let fallbackText: string;
     if (
@@ -158,14 +170,18 @@ export function SettlementReportPage({
     },
   };
 
-  const recommendations = buildShortRecommendations(enrichedAssessment);
+  const run = enrichedAssessment.execution;
+  const stop = run && { timeout: "达到有效时长上限", target: "达到目标", manual: "提前结束",
+    revoked: "方案已撤回或被替换", discomfort: "不适暂停" }[run.stop];
+  const recommendations = run && ["discomfort", "revoked"].includes(run.stop)
+    ? [] : buildShortRecommendations(enrichedAssessment);
   const focusLabel =
     enrichedAssessment.weakestFinger >= 0
       ? `重点：${FINGER_NAMES_ZH[enrichedAssessment.weakestFinger]}`
       : "仅为本次画面估计";
   const isMock = enrichedAssessment.dataHonesty.sourcesUsed.includes("mock_glove") ||
     Boolean(pending?.frames.some(frame => frame.source === "mock_glove"));
-  if (isMock || (pending && !pending.frames.length) || !enrichedAssessment.dataHonesty.sourcesUsed.length) {
+  if (isMock || (run && (enrichedAssessment.dataHonesty.sourcesUsed.length !== 1 || !["vision_rear", "vision_front"].includes(enrichedAssessment.dataHonesty.sourcesUsed[0]))) || (pending && !pending.frames.length) || !enrichedAssessment.dataHonesty.sourcesUsed.length) {
     return <div className="p4"><section className="p4-empty">
       <h2>{isMock ? "动作预览已结束" : "没有可用的运动记录"}</h2>
       <p>{isMock ? "仿真数据不计入评估、档案或个人训练进度。" : "请重新取景后再试，本次不生成评分。"}</p>
@@ -187,6 +203,8 @@ export function SettlementReportPage({
     (r.mode !== "twin_single_finger" || (!!singleFingerKey(r.assessment) &&
       singleFingerKey(r.assessment) === singleFingerKey(enrichedAssessment))) &&
     r.mode === enrichedAssessment.mode && r.targetReps === targetReps &&
+    ((!run && !r.assessment.execution) || (run && run.prescriptionId === r.assessment.execution?.prescriptionId &&
+      run.version === r.assessment.execution.version && run.algorithm === r.assessment.execution.algorithm && run.calibrationAt === r.assessment.execution.calibrationAt)) &&
     r.createdAt < session.createdAt && r.assessment.dataHonesty.sourcesUsed.length === 1 &&
     sources.length === 1 && sources[0] === r.assessment.dataHonesty.sourcesUsed[0] &&
     (sources[0] === "vision_front" || sources[0] === "vision_rear")
@@ -200,6 +218,7 @@ export function SettlementReportPage({
     if (saving || !pending) return;
     setSaving(true);
     try {
+      await initialSave.run;
       const frames = pending?.frames ?? [];
       const saved = await saveCompletedSession({
         assessment: enrichedAssessment,
@@ -242,8 +261,9 @@ export function SettlementReportPage({
   const handleSaveAndContinue = async () => {
     if (fatigue >= 4) return;
     await persistIfNeeded();
+    if (run && (!run.next || run.stop !== "target")) return onBack();
     if (onSaveAndContinue) {
-      onSaveAndContinue(nextStepInfo.step, sessionHand);
+      onSaveAndContinue(run?.next ?? nextStepInfo.step, sessionHand);
     } else {
       onSavedToArchive();
     }
@@ -277,13 +297,20 @@ export function SettlementReportPage({
       </header>
 
       <div className="p4-scroll">
+        {run && <section className="care-card">
+          <strong>训练方案 V{run.version ?? "待同步"} · {upload}</strong>
+          <div>{run.flexDeg ? "握拳 ≥" + run.flexDeg + "° / 张开 ≤" + run.openDeg + "°" :
+            "对指距离比 ≤" + run.pinchRatio + " / 松开 ≥" + run.releaseRatio} · 保持 {run.holdMs/1000}s</div>
+          <div>{run.flexDeg ? run.sets + " 组 × " + run.reps + " 次 · 组间 " + run.restMs/1000 + "s" : "每指 " + run.reps + " 次"}
+           {" · "}有效上限 {run.limitMs/1000}s · 追踪中断 {run.interruptions} 次</div>
+        </section>}
         <SessionSummary data={{
           sessionId: enrichedAssessment.sessionId, revision: 1, kind: completedReps ? "valid" : "insufficient",
           hand: sessionHand, finger: targetFinger ?? null, taskLabel, sourceLabel, completedReps, targetReps,
-          activeDurationMs: enrichedAssessment.durationSec * 1000,
-          stopReason: completedReps >= targetReps ? "已达到本轮目标" : "本轮目标未完成",
+          activeDurationMs: run?.activeMs ?? enrichedAssessment.durationSec * 1000,
+          stopReason: stop ?? (completedReps >= targetReps ? "已达到本轮目标" : "本轮目标未完成"),
           qualityNote: "记录仅反映画面中的任务表现，不能用于判断恢复程度。",
-          uncountedReasons: pending?.uncountedReasons ?? enrichedAssessment.singleFinger?.uncountedReasons ?? [], syncStatusLabel: pending ? "待保存" :
+          uncountedReasons: pending?.uncountedReasons ?? enrichedAssessment.singleFinger?.uncountedReasons ?? [], syncStatusLabel: pending ? upload || (run ? "保存中" : "待保存") :
             enrichedAssessment.syncStatus === "synced" ? "已同步" : "本机记录",
         }} canSubmitFeedback={false} onIntent={() => undefined} />
         <ProgressTrend data={{
@@ -434,7 +461,7 @@ export function SettlementReportPage({
           ) : (
             <ArrowRight size={18} />
           )}
-          {fatigue >= 4 ? "请先休息" : enrichedAssessment.mode === "twin_single_finger" ? "保存并问助手" : nextStepInfo.label}
+          {fatigue >= 4 ? "请先休息" : enrichedAssessment.mode === "twin_single_finger" ? "保存并问助手" : run && (!run.next || run.stop !== "target") ? "返回首页" : nextStepInfo.label}
         </button>
       </div>
 

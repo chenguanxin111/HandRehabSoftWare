@@ -255,6 +255,28 @@ class SingleFingerMeasurement(BaseModel):
     holdMs: int
 
 
+class TaskExecution(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    algorithm: Literal["twin-v2"]
+    calibrationAt: int | None = Field(None, ge=0)
+    prescriptionId: str = Field(min_length=1, max_length=128)
+    version: int | None = Field(ge=1)
+    totalSec: int = Field(ge=20, le=1800)
+    limitMs: int = Field(gt=0, le=1800000)
+    activeMs: int = Field(ge=0)
+    holdMs: int = Field(ge=200, le=3000)
+    restMs: int = Field(ge=0, le=120000)
+    sets: int = Field(ge=1, le=5)
+    reps: int = Field(ge=1, le=12)
+    flexDeg: float | None = Field(None, ge=20, le=90)
+    openDeg: float | None = Field(None, ge=0, le=30)
+    pinchRatio: float | None = Field(None, gt=0, le=1)
+    releaseRatio: float | None = Field(None, gt=0, le=1)
+    interruptions: int = Field(ge=0)
+    stop: Literal["target", "timeout", "manual", "revoked", "discomfort"]
+    next: Literal["pinch", "games"] | None
+
+
 class FiveDimAssessment(BaseModel):
     """Complete deterministic 5-dimensional biomechanical assessment report."""
 
@@ -270,6 +292,7 @@ class FiveDimAssessment(BaseModel):
         ..., min_length=5, max_length=5
     )
     weakestFinger: int | None = Field(default=None, ge=-1, le=4)
+    execution: TaskExecution | None = None
     singleFinger: SingleFingerMeasurement | None = None
     clinicalRef: ClinicalRef | None = None
     evidence: list[EvidenceItem]
@@ -303,6 +326,9 @@ class RehabPrescription(BaseModel):
     holdMs: int = Field(..., ge=200, le=5000)
     difficulty: int = Field(..., ge=1, le=5)
     durationSec: int = Field(..., ge=20, le=1800)
+    restSec: int = Field(15, ge=0, le=120)
+    repsPerSet: int = Field(3, ge=1, le=12)
+    extensionOnly: bool = False
     planSummary: PlanSummary | None = None
     rationale: str = Field(..., min_length=1)
     knowledgeCitations: list[KnowledgeCitation]
@@ -669,7 +695,7 @@ class AuthUser(BaseModel):
     userId: str
     username: str
     displayName: str
-    role: Literal["patient"] = "patient"
+    role: Literal["patient", "reviewer", "demo_reviewer"] = "patient"
 
 
 class AuthLoginRequest(BaseModel):

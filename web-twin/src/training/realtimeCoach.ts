@@ -29,6 +29,7 @@ export interface CoachTickInput {
   assessment: boolean;
   mode: TwinMode;
   targetAngle: number | null;
+  flexDeg?: number;
   wristSway: number;
   emergencyPaused: boolean;
   /** 用户正在说话、识别中、云端思考中或 AI 正在播报时为 true（主动教练绝对让位）。 */
@@ -272,8 +273,8 @@ export class RealtimeCoachEngine {
     const inAlmostZone =
       mode === "extension" &&
       targetAngle !== null &&
-      targetAngle >= 34 &&
-      targetAngle <= 56;
+      targetAngle >= (input.flexDeg ?? 57) * 0.6 &&
+      targetAngle < (input.flexDeg ?? 57);
     if (inAlmostZone) {
       this.almostSince ??= nowMs;
       if (

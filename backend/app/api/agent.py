@@ -166,6 +166,11 @@ def confirm_prescription(
 ) -> AgentConfirmResponse:
     """Persist a user-confirmed prescription with monotonic versioning & idempotency."""
     effective_uid = resolve_authorized_user(authorization, payload.userId)
+    rx = payload.prescription
+    if (rx.handedness and rx.handedness != payload.handedness) or not rx.planSummary or not (
+        20 <= rx.targetFlexionDeg <= 90 and rx.holdMs <= 3000 and rx.planSummary.cycles <= 5
+    ):
+        raise HTTPException(409, "invalid_task")
     adopted_at = int(time.time() * 1000)
     candidate = payload.prescription.model_copy(
         update={
@@ -299,6 +304,9 @@ async def chat_with_coach(
         baseline_rom=baseline_rom,
         recent_scores=recent_scores,
     )
+    if response.prescriptionCard:
+        db.save_prescription(user_id=effective_uid, handedness=payload.handedness,
+                             prescription_dict=response.prescriptionCard.model_dump(), confirmed=False)
     thread_id = db.append_chat_exchange(
         thread_id=payload.threadId,
         user_id=effective_uid,
@@ -336,6 +344,9 @@ async def chat_with_coach_stream(
                 yield f"event: delta\ndata: {data}\n\n"
             elif ev == "done":
                 response: AgentChatResponse = item["response"]
+                if response.prescriptionCard:
+                    db.save_prescription(user_id=effective_uid, handedness=payload.handedness,
+                                         prescription_dict=response.prescriptionCard.model_dump(), confirmed=False)
                 thread_id = db.append_chat_exchange(
                     thread_id=payload.threadId,
                     user_id=effective_uid,

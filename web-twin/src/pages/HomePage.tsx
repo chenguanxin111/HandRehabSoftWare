@@ -1,3 +1,5 @@
+import { loadAuthSession } from "../storage/authStore";
+import { PlanSuggestion } from "./CarePage";
 import { collectGames, gameStats } from "../storage/gameActivity";
 import { readMinutes } from "../storage/coachPreferences";
 import { buildTodayPlanState } from "../training/planTasks";
@@ -141,6 +143,15 @@ function buildDailyCoachAdvice(params: {
         )
       : 0;
 
+  if (prescription) {
+    const next = currentKey === "ext"
+      ? handText + "开合，握拳 ≥" + targetDeg + "°，保持 " + prescription.holdMs/1000 +
+        " 秒，每组 " + (prescription.repsPerSet ?? 3) + " 次，共 " + prescription.planSummary.cycles + " 组。"
+      : currentKey === "pinch" ? "对指轻触保持 " + prescription.holdMs/1000 + " 秒，松开后再做下一次。"
+      : currentKey === "game" ? "余下的游戏可以自行选择。" : "本次方案已完成，可以休息并记录感受。";
+    return { tag: focusLabel, text: next };
+  }
+
   // 1. 今日 3 关全部达标
   if (completedCount >= 3) {
     const scorePart = todayAvg !== null ? `今日均分 ${todayAvg} 分，` : "";
@@ -173,7 +184,7 @@ function buildDailyCoachAdvice(params: {
     return {
       tag: "下一关提示",
       text: pickVariant(daySeed, [
-        `${prefix}接下来做「拇指对指」时，其余三指尽量保持放松，指尖轻触停留 1 秒更精准。`,
+        `${prefix}接下来做「拇指对指」时，其余三指尽量保持放松，指尖轻触后再松开。`,
         `${prefix}趁手指已经活动开了，接着练第 2 关对指，动作慢一点、每根手指依次对准就很好。`,
       ]),
     };
@@ -209,18 +220,6 @@ function buildDailyCoachAdvice(params: {
       text: pickVariant(daySeed, [
         `早上手指容易发紧，可以先看看第 1 关的示范${focusPart}，按自己的节奏决定是否练习。`,
         `早安！${yesterdayAvg !== null ? `昨天${handText}均分 ${yesterdayAvg} 分很稳，` : ""}今早开练前先轻揉指根放松一下，动作慢一点更舒服。`,
-      ]),
-    };
-  }
-
-  // 7. 已采纳 AI 个性化处方
-  if (prescription) {
-    const focusNote = weakName && weakRom > 0 ? `（当前${weakName}约 ${weakRom}°）` : "";
-    return {
-      tag: "专属方案提醒",
-      text: pickVariant(daySeed, [
-        `当前正在执行「${prescription.planSummary.title}」，屈曲目标 ≥ ${targetDeg}°${focusNote}，今天稳稳完成 3 关就行。`,
-        `按你的 AI 方案，今天重点照顾「${focusLabel}」${focusNote}，练到微微有牵拉感、不痛就是最佳幅度。`,
       ]),
     };
   }
@@ -505,6 +504,7 @@ export function HomePage({
 
       <div className="p1-cols">
         <div className="p1-col-l">
+          <PlanSuggestion key={loadAuthSession()?.user.userId} onHand={onSelectHand}/>
           {/* 连续打卡 */}
           <div className="p1-streak">
             <div className="p1-flame">

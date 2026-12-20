@@ -1,4 +1,7 @@
-import { loadAdoptedPrescription } from "../storage/localArchive";
+import { taskBudget, executable } from "../training/taskBudget";
+import { captureLogin } from "../storage/authStore";
+import { fetchLatestCloudPrescription } from "../adapters/backendClient";
+import { discardPrescription, loadAdoptedPrescription } from "../storage/localArchive";
 import { useMemo } from "react";
 import { useTrainingVoice } from "../adapters/useTrainingVoice";
 import { hasDiscomfort, pauseReply } from "../training/triage";
@@ -180,7 +183,7 @@ export function TwinTrainingPage({
   const [pipVisible, setPipVisible] = useState(!glovePreview);
   const [infoOpen, setInfoOpen] = useState(false);
   const [summary, setSummary] = useState<null | "training" | "assessment">(null);
-  const [baseline, setBaseline] = useState<HandBaseline | null>(null);
+  const [baseline, setBaseline] = useState<HandBaseline | null>(() => loadBaseline(expectedHand));
   const [now, setNow] = useState(() => Date.now());
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const [tip, setTip] = useState<{ text: string; at: number } | null>(null);
@@ -223,7 +226,6 @@ export function TwinTrainingPage({
   const companionEnabledRef = useRef(companionEnabled);
   companionEnabledRef.current = companionEnabled;
   const emergencyPausedRef = useRef(emergencyPaused);
-  emergencyPausedRef.current = emergencyPaused || paused;
 
   const isLandscape =
     orientationPref === "landscape" ||
@@ -231,8 +233,22 @@ export function TwinTrainingPage({
 
   const focusFinger =
     baseline && baseline.weakestFinger >= 0 ? baseline.weakestFinger : null;
-  const frozen = emergencyPaused || paused;
-  const extCfg = useMemo(() => resolveExtensionConfig(assessment, loadAdoptedPrescription(expectedHand)), [assessment, expectedHand]);
+  const plan = useMemo(() => assessment || glovePreview || mode === "single_finger"
+    ? null : loadAdoptedPrescription(expectedHand), [assessment, glovePreview, expectedHand, mode]);
+  const invalidPlan = !!plan && (!executable(plan) || plan.handedness !== expectedHand);
+  const budget = useMemo(() => taskBudget(invalidPlan ? null : plan), [plan, invalidPlan]);
+  const assigned = !!plan && !invalidPlan && (mode === "extension" || budget.pinchSec > 0);
+  const [withdrawn, setWithdrawn] = useState(false);
+  const [checking, setChecking] = useState(assigned && ["reviewed", "cloud_agent"].includes(plan?.generatedBy ?? ""));
+  const frozen = emergencyPaused || paused || invalidPlan || withdrawn || checking;
+  emergencyPausedRef.current = frozen;
+  const extCfg = useMemo(() => resolveExtensionConfig(assessment, invalidPlan ? null : plan), [assessment, invalidPlan, plan]);
+  const holdMs = mode === "pinch" && !assigned ? DEFAULT_PINCH_CONFIG.holdMs : extCfg.holdMs;
+  const limitMs = mode === "pinch" ? budget.pinchSec * 1000 : extCfg.maxDurationMs;
+  const taskCue = !assigned ? "" : (mode === "extension"
+    ? "屈曲至" + extCfg.flexTargetDeg + "度，张开至" + extCfg.openMaxDeg + "度以内，各保持" + holdMs/1000 +
+      "秒，共" + extCfg.targetSets + "组，每组" + extCfg.repsPerSet + "次，组间休息" + (extCfg.restMs ?? 0)/1000 + "秒"
+    : "每指对指三次，轻触保持" + holdMs/1000 + "秒后松开") + "，有效时长上限" + (limitMs ?? 0)/1000 + "秒。";
   const singleFingerCfg = useMemo<SingleFingerConfig>(() => {
     const cal = loadFingerCalibration(expectedHand, initialFinger);
     const thresholds = deriveSingleFingerThresholds(cal);
@@ -266,7 +282,7 @@ export function TwinTrainingPage({
     }
   }, [sharedSingleSession]);
 
-  const { snapshot, feedback, reset } = useTwinTraining(
+  const { snapshot, feedback, reset, recordingAllowed } = useTwinTraining(
     source,
     mode,
     focusFinger,
@@ -276,6 +292,7 @@ export function TwinTrainingPage({
       expectedHand,
       paused: frozen,
       config: extCfg,
+      pinchHoldMs: holdMs, pinchLimitMs: assigned ? budget.pinchSec * 1000 : undefined,
       singleFingerConfig: singleFingerCfg,
       sharedSingleSession,
     }
@@ -313,7 +330,6 @@ export function TwinTrainingPage({
     lastRecordTsRef.current = 0;
     startedAtRef.current = Date.now();
     setSummary(null);
-    setEmergencyPaused(false);
   }, [entry, expectedHand]);
 
   // 监听视口宽高变化（支持手机重力旋转与浏览器预览）
@@ -358,10 +374,9 @@ export function TwinTrainingPage({
     if (glovePreview) return undefined;
     const unsub = source.subscribe((frame) => {
       if (emergencyPausedRef.current) return;
-      if (!isFrameTrackable(frame)) return;
+      if (!isFrameTrackable(frame) || !recordingAllowed(frame.ts)) return;
       if (
         frame.source !== "mock_glove" &&
-        (frame.handedness === "left" || frame.handedness === "right") &&
         frame.handedness !== expectedHand
       ) {
         return;
@@ -398,7 +413,7 @@ export function TwinTrainingPage({
       }
     });
     return unsub;
-  }, [source, expectedHand, glovePreview]);
+  }, [source, expectedHand, glovePreview, recordingAllowed]);
 
   const clearUserBubbleLater = useCallback((immediately = false) => {
     if (userBubbleTimerRef.current !== null) {
@@ -468,6 +483,59 @@ export function TwinTrainingPage({
       setAiReplyText("");
     }
   }, [frozen]);
+  useEffect(() => {
+    if (!plan || !assigned) { setChecking(false); return; }
+    const current = captureLogin();
+    let live = true;
+    let busy = false;
+    const stop = () => {
+      if (!live) return;
+      live = false;
+      setWithdrawn(true);
+      setChecking(false);
+      pauseSession(true);
+    };
+    const changed = () => {
+      if (!current() || loadAdoptedPrescription(expectedHand)?.prescriptionId !== plan.prescriptionId) stop();
+    };
+    const verify = async () => {
+      if (!live || busy || !current()) return;
+      const version = plan.version ?? loadAdoptedPrescription(expectedHand)?.version;
+      if (!version) return;
+      busy = true;
+      const active = await fetchLatestCloudPrescription(expectedHand);
+      busy = false;
+      if (!live || !current()) return;
+      if (active === undefined) {
+        if (["reviewed", "cloud_agent"].includes(plan.generatedBy)) {
+          setChecking(true);
+          pauseSession(false);
+        }
+        return;
+      }
+      if (active?.prescriptionId !== plan.prescriptionId || active.version !== version ||
+          active.targetFlexionDeg !== plan.targetFlexionDeg || active.holdMs !== plan.holdMs ||
+          active.durationSec !== plan.durationSec || active.planSummary.cycles !== plan.planSummary.cycles ||
+          (active.restSec ?? 15) !== (plan.restSec ?? 15) || (active.repsPerSet ?? 3) !== (plan.repsPerSet ?? 3) ||
+          !!active.extensionOnly !== !!plan.extensionOnly || active.planSummary.durationMin !== plan.planSummary.durationMin) {
+        stop();
+        discardPrescription(expectedHand, plan.prescriptionId);
+      } else setChecking(false);
+    };
+    void verify();
+    const timer = window.setInterval(verify, 5000);
+    window.addEventListener("handrehab-plan-change", changed);
+    window.addEventListener("online", verify);
+    window.addEventListener("storage", changed);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      window.removeEventListener("handrehab-plan-change", changed);
+      window.removeEventListener("online", verify);
+      window.removeEventListener("storage", changed);
+    };
+  }, [assigned, plan, expectedHand, pauseSession]);
+
   const { setHealth: setVoiceHealth, cascade, duplex, selector: voiceSelector, panel } = useTrainingVoice({
     enabled: companionEnabled && !frozen,
     context: glovePreview
@@ -477,7 +545,10 @@ export function TwinTrainingPage({
           completed: gloveState.totalRepsCompleted,
           target: GLOVE_TOTAL_REPS,
         }
-      : { hand: expectedHand, mode, finger: mode === "single_finger" ? snapshot.singleFingerTarget : undefined, completed: mode === "pinch" ? snapshot.pinchTotal : snapshot.totalReps, target: mode === "pinch" ? DEFAULT_PINCH_CONFIG.repsPerFinger * 4 : snapshot.repsPerSet * snapshot.targetSets },
+      : { hand: expectedHand, mode,
+          ...(assigned ? { version:plan?.version, holdMs, limitSec:(limitMs ?? 0)/1000, resting:!!snapshot.restMs,
+            ...(mode === "extension" ? {flexDeg:extCfg.flexTargetDeg, openDeg:extCfg.openMaxDeg, restSec:(extCfg.restMs ?? 0)/1000} : {}) } : {}),
+          finger: mode === "single_finger" ? snapshot.singleFingerTarget : undefined, completed: mode === "pinch" ? snapshot.pinchTotal : snapshot.totalReps, target: mode === "pinch" ? DEFAULT_PINCH_CONFIG.repsPerFinger * 4 : snapshot.repsPerSet * snapshot.targetSets },
     disable: () => setCompanionEnabled(false),
     phase: setCompanionPhase, error: setCompanionError, pause: pauseSession,
     reply: setAiReplyText, user: setUserBubbleText
@@ -636,11 +707,12 @@ export function TwinTrainingPage({
       ) {
         return;
       }
+      if (taskCue) return deliverProactiveCue({ clipId: "", badge: "方案", text: taskCue });
       const cue = coachEngineRef.current.onEnter(assessment, mode, Date.now());
       if (cue) deliverProactiveCue(cue);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [assessment, mode, deliverProactiveCue, glovePreview]);
+  }, [assessment, mode, deliverProactiveCue, glovePreview, taskCue, companionEnabled]);
 
   const restartTraining = useCallback(() => {
     if (emergencyPausedRef.current) return;
@@ -704,7 +776,7 @@ export function TwinTrainingPage({
     const effectiveDurationSec =
       ctx.mode === "single_finger" && sharedSingleSession && sharedSingleSession.getSnapshot().activeMs > 0
         ? Math.max(1, sharedSingleSession.getSnapshot().activeMs / 1000)
-        : durationSec;
+        : assigned ? ctx.snapshot.activeMs / 1000 : durationSec;
 
     // 单指模式且全为真实视觉帧时，更新按手别、按指别个人校准
     if (
@@ -744,6 +816,24 @@ export function TwinTrainingPage({
         pinchFocusFinger: ctx.mode === "pinch" ? ctx.snapshot.pinchTarget : undefined,
       },
     });
+    if (assigned && plan && limitMs) {
+      const ext = ctx.mode === "extension";
+      const synced = loadAdoptedPrescription(ctx.expectedHand);
+      assessmentObj.execution = {
+        algorithm: "twin-v2", calibrationAt: ctx.baseline?.capturedAt ?? null,
+        prescriptionId: plan.prescriptionId,
+        version: plan.version ?? (synced?.prescriptionId === plan.prescriptionId ? synced.version ?? null : null),
+        totalSec: budget.totalSec, activeMs: ctx.snapshot.activeMs, limitMs, holdMs,
+        restMs: ext ? extCfg.restMs ?? 0 : 0, sets: ext ? extCfg.targetSets : 1,
+        reps: ext ? extCfg.repsPerSet : DEFAULT_PINCH_CONFIG.repsPerFinger,
+        ...(ext ? { flexDeg: extCfg.flexTargetDeg, openDeg: extCfg.openMaxDeg }
+          : { pinchRatio: DEFAULT_PINCH_CONFIG.pinchMaxRatio, releaseRatio: DEFAULT_PINCH_CONFIG.releaseMinRatio }),
+        interruptions: ctx.snapshot.interruptions,
+        stop: withdrawn ? "revoked" : emergencyPaused ? "discomfort" : ctx.snapshot.timedOut ? "timeout" :
+          ctx.snapshot.done ? "target" : "manual",
+        next: ext && budget.pinchSec ? "pinch" : budget.gameSec ? "games" : null,
+      };
+    }
     setPendingSettlement({
       assessment: assessmentObj,
       handedness: ctx.expectedHand,
@@ -762,7 +852,7 @@ export function TwinTrainingPage({
       clearSharedSingleFingerSession();
     }
     onCompleteToReport();
-  }, [clearPlaybackTimers, onCompleteToReport, sharedSingleSession]);
+  }, [clearPlaybackTimers, onCompleteToReport, sharedSingleSession, assigned, plan, budget, limitMs, holdMs, extCfg, withdrawn, emergencyPaused]);
 
   const settleRef = useRef(goToSettlementReport);
   settleRef.current = goToSettlementReport;
@@ -807,6 +897,7 @@ export function TwinTrainingPage({
           setPipVisible((v) => !v);
           break;
         case "finish_report":
+          if (handledRef.current) return;
           handledRef.current = true;
           goToSettlementReport();
           return;
@@ -839,6 +930,7 @@ export function TwinTrainingPage({
         ctx.baseline
       );
       const realtimeSummary = [
+        taskCue && "方案版本" + (plan?.version ?? "待同步") + "，" + taskCue, ctx.snapshot.restMs ? "组间休息中，不提示动作" : null,
         `正在进行${ctx.handText}${ctx.assessment ? "手部评估" : TWIN_MODE_LABELS[ctx.mode]}`,
         ctx.snapshot.targetAngle !== null
           ? `实时目标指角度 ${ctx.snapshot.targetAngle}°`
@@ -953,7 +1045,7 @@ export function TwinTrainingPage({
         speakShortWithEchoGate(offlineTip);
       }
     },
-    [clearPlaybackTimers, clearUserBubbleLater, releaseEchoGate, speakShortWithEchoGate]
+    [clearPlaybackTimers, clearUserBubbleLater, releaseEchoGate, speakShortWithEchoGate, taskCue, plan]
   );
 
   /** 统一入口：ASR 产出完整一句话 → 三级本地路由层分流。 */
@@ -1100,6 +1192,9 @@ export function TwinTrainingPage({
 
     if (allowFeedbackVoice) {
       const ctx = liveCtxRef.current;
+      if (feedback.kind === "set" && extCfg.restMs && mode === "extension") {
+        return deliverProactiveCue({ clipId: "", badge: "休息", text: "请休息" + extCfg.restMs/1000 + "秒，结束后先张开手。" });
+      }
       const cue = coachEngineRef.current.onFeedback(
         feedback,
         ctx.snapshot,
@@ -1109,7 +1204,7 @@ export function TwinTrainingPage({
       );
       if (cue) deliverProactiveCue(cue);
     }
-  }, [feedback, frozen, deliverProactiveCue]);
+  }, [feedback, frozen, deliverProactiveCue, extCfg, mode]);
 
   // 统一训练收尾：完成五指伸展或拇指对指后进入 P04 结算（手套预览模式不落盘）
   useEffect(() => {
@@ -1163,7 +1258,9 @@ export function TwinTrainingPage({
       const ctx = liveCtxRef.current;
       const latestFrame = source.latestFrame;
       const isFresh = latestFrame !== null && ts - latestFrame.ts < FRAME_STALE_MS;
+      if (ctx.snapshot.restMs) return;
       const cue = coachEngineRef.current.onTick({
+        flexDeg: extCfg.flexTargetDeg,
         nowMs: ts,
         tracked: isFresh && ctx.snapshot.tracked,
         wrongHand: isFresh && ctx.snapshot.tracked && ctx.snapshot.wrongHand,
@@ -1177,7 +1274,7 @@ export function TwinTrainingPage({
       if (cue) deliverProactiveCue(cue);
     }, 400);
     return () => window.clearInterval(timer);
-  }, [source, deliverProactiveCue, glovePreview]);
+  }, [source, deliverProactiveCue, glovePreview, extCfg]);
 
   const latest = source.latestFrame;
   const fresh = latest !== null && now - latest.ts < FRAME_STALE_MS;
@@ -1229,10 +1326,13 @@ export function TwinTrainingPage({
   const pinchTotalTarget = DEFAULT_PINCH_CONFIG.repsPerFinger * 4;
 
   // 当前指导文字（规范指导区底部一行清晰要领）
-  const guideText = emergencyPaused
+  const guideText = invalidPlan ? "方案参数不全，请返回重新制定" :
+    withdrawn ? "方案已撤回或被替换，已停止计次" :
+    checking ? "正在核验云端方案，请保持联网" : emergencyPaused
     ? "已停止计次，请先休息或结束本轮"
     : paused
       ? "已暂停，点继续后请重新就位"
+      : snapshot.restMs ? "组间休息 " + Math.ceil(snapshot.restMs/1000) + " 秒 · 放松手指，暂不计次"
       : glovePreview
         ? gloveState.cueText
         : mode === "single_finger"
@@ -1242,16 +1342,18 @@ export function TwinTrainingPage({
             ? `请调整取景，让${FINGER_NAMES_ZH[snapshot.singleFingerTarget]}完整入框`
             : `仅屈伸${FINGER_NAMES_ZH[snapshot.singleFingerTarget]}至 ≥ ${singleFingerCfg.flexTargetDeg}°，再缓慢伸直`
           : mode === "pinch"
-            ? `拇指与${FINGER_NAMES_ZH[snapshot.pinchTarget]}指尖轻触成 O 形，其余指放松`
+            ? `拇指与${FINGER_NAMES_ZH[snapshot.pinchTarget]}指尖轻触 ${holdMs/1000} 秒后松开`
             : snapshot.phase === "flexed" || snapshot.phase === "extending"
-              ? `保持片刻后缓慢完全张开（≤ ${extCfg.openMaxDeg}°）`
-              : `缓慢匀速握拳至 ≥ ${extCfg.flexTargetDeg}°，跟着上方模型节拍`;
+              ? `张开至 ≤ ${extCfg.openMaxDeg}° 保持 ${holdMs/1000} 秒`
+              : `${snapshot.isArmed ? "握拳至 ≥ " + extCfg.flexTargetDeg : "先张开至 ≤ " + extCfg.openMaxDeg}° 保持 ${holdMs/1000} 秒`;
 
   const angleMet =
     snapshot.targetAngle !== null &&
     (mode === "pinch"
       ? snapshot.pinchTouching
-      : snapshot.targetAngle >= extCfg.flexTargetDeg);
+      : mode === "single_finger" ? snapshot.targetAngle >= singleFingerCfg.flexTargetDeg
+      : snapshot.isArmed && snapshot.phase !== "extending" && snapshot.phase !== "flexed"
+        ? snapshot.targetAngle >= extCfg.flexTargetDeg : snapshot.targetAngle <= extCfg.openMaxDeg);
 
   // AI 气泡始终保留最新一句；出错时简短提示，否则展示最新 AI 语音句子
   const aiBubbleDisplay = frozen ? (emergencyPaused ? pauseReply : "已暂停，点击继续重新就位") : companionError
@@ -1270,7 +1372,7 @@ export function TwinTrainingPage({
   const { controls, voiceBar } = panel({
     phase: companionPhase,
     paused,
-    risk: emergencyPaused,
+    risk: emergencyPaused || invalidPlan || withdrawn,
     tracked: glovePreview ? true : tracked,
     wrongHand: glovePreview ? false : wrongHand,
     source: sourceText,
@@ -1284,7 +1386,7 @@ export function TwinTrainingPage({
     },
     enable: () => setCompanionEnabled(true),
     end: () => {
-      if (emergencyPaused) {
+      if (invalidPlan || (emergencyPaused && (!assigned || !recordedFramesRef.current.length))) {
         if (sharedSingleSession) clearSharedSingleFingerSession();
         return onBack();
       }
@@ -1383,7 +1485,7 @@ export function TwinTrainingPage({
           {/* 中部：左侧 3D 指导模型 + 右侧「目标指标」竖列 */}
           <div className="p2v2-pane-body">
             <div className="p2v2-model-stage is-guide">
-              <span className="p2v2-stage-tag">指导模型</span>
+              <span className="p2v2-stage-tag">{assigned && limitMs ? "V" + (plan?.version ?? "待同步") + " · 有效剩余 " + Math.ceil((limitMs-snapshot.activeMs)/1000) + "s" : "指导模型"}</span>
               <div className="p2v2-guide-aura" aria-hidden="true" />
               {glovePreview ? (
                 <SingleFingerPreviewCanvas
@@ -1402,7 +1504,8 @@ export function TwinTrainingPage({
                 <GuideHandCanvas
                   handedness={expectedHand}
                   mode={mode}
-                  pinchTarget={snapshot.pinchTarget}
+                  pinchTarget={snapshot.pinchTarget} holdMs={holdMs} flexDeg={extCfg.flexTargetDeg}
+                  frozen={frozen} resting={snapshot.restMs > 0}
                 />
               )}
             </div>
@@ -1490,7 +1593,9 @@ export function TwinTrainingPage({
 
           {/* 底部：一行「指导文字」 + 极细进度条 */}
           <div className="p2v2-guide-text">
-            <span>{guideText}</span>
+            <span>{assigned && mode === "extension" && plan && ["reviewed", "cloud_agent"].includes(plan.generatedBy) &&
+              !invalidPlan && !checking && !withdrawn && snapshot.activeMs < 3000 && !snapshot.restMs
+              ? plan.encouragement + " " + guideText : guideText}</span>
             <div className="p2v2-guide-bar" aria-hidden="true">
               <i
                 style={{

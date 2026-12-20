@@ -189,7 +189,29 @@ export interface SingleFingerMeasurement {
   holdMs: number;
 }
 
+export interface TaskExecution {
+  algorithm: "twin-v2";
+  calibrationAt?: number | null;
+  prescriptionId: string;
+  version: number | null;
+  totalSec: number;
+  limitMs: number;
+  activeMs: number;
+  holdMs: number;
+  restMs: number;
+  sets: number;
+  reps: number;
+  flexDeg?: number | null;
+  openDeg?: number | null;
+  pinchRatio?: number | null;
+  releaseRatio?: number | null;
+  interruptions: number;
+  stop: "target" | "timeout" | "manual" | "revoked" | "discomfort";
+  next: "pinch" | "games" | null;
+}
+
 export interface FiveDimAssessment {
+  execution?: TaskExecution | null;
   singleFinger?: SingleFingerMeasurement | null;
   sessionId: string;
   mode: TaskMode;
@@ -228,6 +250,9 @@ export interface RehabPrescription {
   prescriptionId: string;
   handedness?: TrainingHand;
   targetMode: TaskMode;
+  restSec?: number;
+  repsPerSet?: number;
+  extensionOnly?: boolean;
   focusFingers: number[];
   targetFlexionDeg: number;
   holdMs: number;

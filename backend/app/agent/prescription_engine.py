@@ -272,6 +272,7 @@ class PrescriptionSafetyGuard:
             focusFingers=clean_focus,
             targetFlexionDeg=round(flex_deg, 1),
             holdMs=hold_ms,
+            restSec=30 if difficulty == 1 else 20,
             difficulty=difficulty,
             durationSec=duration_sec,
             planSummary=plan_summary,

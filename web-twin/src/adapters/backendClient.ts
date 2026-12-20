@@ -828,3 +828,22 @@ export async function fetchLatestCloudPrescription(
       (raw.status && raw.status !== "adopted")) return undefined;
   return raw ? normalizePrescription(raw) : null;
 }
+
+export async function careRequest<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  if (isOfflineOnlySession()) throw Error("请联网登录后使用");
+  const response = await fetchRawWithTimeout(loadServerUrl() + "/api/" + path, {
+    method, headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }, path.endsWith("/analyze") ? 22000 : 6500);
+  if (!response?.ok) {
+    const reason = await response?.json().catch(() => ({}));
+    const messages: Record<string, string> = {
+      history_changed: "档案已更新，请重新分析", grant_required: "未获患者授权",
+      pending_delivery: "已有待采纳方案，请先处理或撤回", safety_review_required: "请先完成安全复核或校准",
+      state_conflict: "状态已变更，请刷新", insufficient_time: "任务时长不足以完成保持要求",
+      pilot_blocked: "已有试点或样本已变化，请刷新核对", reviewer_not_found: "未找到对应的复核人员，请核对账号类型",
+    };
+    throw Error(messages[reason?.detail] ?? (response?.status === 422 ? "请检查输入范围" : "暂无法处理，请检查登录、网络与授权"));
+  }
+  return response.json();
+}

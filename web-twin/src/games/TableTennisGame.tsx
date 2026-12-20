@@ -1,3 +1,4 @@
+import { useTeachingStudy } from "./tableTennis/useTeachingStudy";
 import { TennisTutorial } from "./tableTennis/TennisTutorial";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -124,7 +125,7 @@ export function TableTennisGame({
   onSwitchExpectedHand,
   onBack,
 }: TableTennisGameProps) {
-  const { isAndroidHost, subscribe, bridgeState } = useFrameSourceApi();
+  const { isAndroidHost, subscribe, bridgeState, localMockEnabled } = useFrameSourceApi();
   const facing = bridgeState?.cameraFacing ?? "rear";
   const [prefs, setPrefs] = useState(readPrefs);
   const [initial] = useState(() => {
@@ -151,6 +152,10 @@ export function TableTennisGame({
   const desktop = useRef({ x: 0, y: 0, closed: false, power: 68 });
   const [understood, setUnderstood] = useState(false);
   const intro = s.phase === "intro" && !s.risk;
+  const {begin, hit, end, prompt} = useTeachingStudy(
+    isAndroidHost && !localMockEnabled && bridgeState?.activeSource === "vision_" + facing,
+    facing, intro, ["tennis", hand, prefs.difficulty, prefs.landing].join("-")
+  );
   const summary = ended || s.phase === "done";
   const active = !intro && !summary;
   const sync = useCallback(
@@ -174,11 +179,12 @@ export function TableTennisGame({
   const finish = useCallback(() => {
     const state = engineRef.current.getRenderState();
     silence();
+    end();
     if (state.risk || !state.played) return onBack();
     engineRef.current.pause();
     sync();
     setEnded(true);
-  }, [onBack, silence, sync]);
+  }, [onBack, silence, sync, end]);
   const { panel, setHealth, selector, cascade } = useTrainingVoice({
     enabled: voice && active && !s.paused,
     context: { hand, mode: "table_tennis", completed: s.played, target: BALLS },
@@ -310,10 +316,12 @@ export function TableTennisGame({
       }
       const cue = engine.step(now - last);
       last = now;
+      if (cue === "paddle_hit") hit();
       if (cue === "paddle_hit" || cue === "opponent_hit")
         audio.current.playPaddleHit(cue === "opponent_hit");
       if (cue === "bounce") audio.current.playBounce();
       if (cue === "complete") {
+        end(true);
         silence();
         audio.current.playCompleteChime();
         sync();
@@ -331,7 +339,7 @@ export function TableTennisGame({
       unsubscribe?.();
       document.removeEventListener("visibilitychange", onHide);
     };
-  }, [active, s.paused, hand, isAndroidHost, subscribe, sync, pause, silence]);
+  }, [active, s.paused, hand, isAndroidHost, subscribe, sync, pause, silence, end, hit]);
 
   const { controls, voiceBar } = panel({
     phase,
@@ -355,6 +363,7 @@ export function TableTennisGame({
   });
   const reset = () => {
     if (engineRef.current.getRenderState().risk) return;
+    end();
     engineRef.current = new TableTennisEngine({ hand, ...prefs });
     desktop.current.closed = false;
     setCaption("");
@@ -607,12 +616,13 @@ export function TableTennisGame({
         understood && (
           <footer>
             <small>
-              {isAndroidHost ? "3 秒倒计时后发球" : "模拟试玩 · 3 秒倒计时"}
+              {prompt ?? (isAndroidHost ? "3 秒倒计时后发球" : "模拟试玩 · 3 秒倒计时")}
             </small>
             <button
               className="tt-primary"
               onClick={() => {
                 audio.current.playBounce();
+                begin();
                 engineRef.current.start();
                 sync();
               }}

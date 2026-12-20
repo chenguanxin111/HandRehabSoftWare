@@ -20,13 +20,17 @@ import { HandRig3D } from "./HandRig3D";
 import {
   createNeutralAngles15,
   generateFingerPinchAngles,
-  generateMockPatternAngles,
+
 } from "./handKinematics";
 
 export interface GuideHandCanvasProps {
   handedness: TrainingHand;
   mode: TwinMode;
   pinchTarget: FourFinger;
+  holdMs: number;
+  flexDeg: number;
+  frozen: boolean;
+  resting: boolean;
 }
 
 const GUIDE_CAMERA_POSITION: readonly [number, number, number] = [0, 0.85, 5.45];
@@ -72,23 +76,38 @@ interface GuideMotionDriverProps {
   handedness: TrainingHand;
   mode: TwinMode;
   pinchTarget: FourFinger;
+  holdMs: number;
+  flexDeg: number;
+  frozen: boolean;
+  resting: boolean;
 }
 
 function GuideMotionDriver({
   frameRef,
   handedness,
   mode,
-  pinchTarget,
+  pinchTarget, holdMs, flexDeg, frozen, resting,
 }: GuideMotionDriverProps) {
-  const startMsRef = useRef<number>(performance.now());
+  const elapsed = useRef(0);
   const seqRef = useRef<number>(1);
 
-  useFrame(() => {
-    const elapsedSec = (performance.now() - startMsRef.current) / 1000;
-    const angles15 =
-      mode === "pinch"
-        ? generateFingerPinchAngles(pinchTarget, elapsedSec * 0.78)
-        : generateMockPatternAngles("fist", elapsedSec * 0.72);
+  useFrame((_, delta) => {
+    if (frozen) return;
+    elapsed.current = resting ? 0 : elapsed.current + Math.min(100, delta * 1000);
+    const half = holdMs + 1000;
+    const t = elapsed.current % (2 * half);
+    const fraction = Math.min(1, Math.max(0, (t % half - holdMs) / 1000));
+    const phase = t < half ? fraction : 1 - fraction;
+    const angles15 = mode === "pinch"
+      ? generateFingerPinchAngles(pinchTarget, phase)
+      : createNeutralAngles15();
+    if (mode === "extension") {
+      const angle = flexDeg * (1 - Math.cos(Math.PI * phase)) / 2;
+      for (let i = 0; i < 5; i++) {
+        const d = i === 0 ? angle * 0.55 : angle;
+        angles15[i] = [d, d * 1.1, d * 0.9];
+      }
+    }
     seqRef.current += 1;
     frameRef.current = {
       ...frameRef.current,
@@ -106,7 +125,7 @@ function GuideMotionDriver({
 export function GuideHandCanvas({
   handedness,
   mode,
-  pinchTarget,
+  pinchTarget, holdMs, flexDeg, frozen, resting,
 }: GuideHandCanvasProps) {
   const guideFrameRef = useRef<HandStateFrame>(createInitialGuideFrame(handedness));
 
@@ -123,7 +142,7 @@ export function GuideHandCanvas({
         frameRef={guideFrameRef}
         handedness={handedness}
         mode={mode}
-        pinchTarget={pinchTarget}
+        pinchTarget={pinchTarget} holdMs={holdMs} flexDeg={flexDeg} frozen={frozen} resting={resting}
       />
 
       {/* 柔和青蓝参考光照，与下方孪生手舞台区分主次 */}

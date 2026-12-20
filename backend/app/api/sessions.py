@@ -67,6 +67,13 @@ def sync_sessions(
             raise HTTPException(403, "cross_account_forbidden")
         if entry.assessment and (entry.assessment.sessionId != entry.sessionId or entry.assessment.mode != entry.mode):
             raise HTTPException(422, "assessment_mismatch")
+        if entry.assessment and entry.assessment.execution:
+            run = entry.assessment.execution
+            sources = entry.assessment.dataHonesty.sourcesUsed
+            if (len(sources) != 1 or sources[0] not in ("vision_front", "vision_rear")
+                    or abs(entry.assessment.durationSec * 1000 - run.activeMs) > 51
+                    or any(f.source != sources[0] or f.handedness != entry.handedness for f in entry.frames)):
+                raise HTTPException(422, "invalid_execution_source")
         existing = db.get_session(entry.sessionId)
         if existing and existing["userId"] != top_uid:
             raise HTTPException(403, "cross_account_forbidden")

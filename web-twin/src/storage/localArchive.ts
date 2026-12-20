@@ -190,6 +190,22 @@ function writeEntries(records: ArchiveEntry[]): void {
   window.dispatchEvent?.(new Event("handrehab-archive-change"));
 }
 
+/** An offline run retains its task values, only attach the verified server revision. */
+export function bindPlanVersion(id: string, version: number) {
+  const entries = loadArchiveEntries();
+  let changed = false;
+  for (const item of entries) {
+    if (isTennis(item)) continue;
+    const run = item.assessment.execution;
+    if (run?.prescriptionId === id && run.version === null) {
+      run.version = version;
+      item.assessment.syncStatus = "local_only";
+      changed = true;
+    }
+  }
+  if (changed) writeEntries(entries);
+}
+
 export function markSessionsSynced(ids: readonly string[]) {
   const set = new Set(ids);
   const all = loadArchiveEntries();
@@ -239,6 +255,7 @@ export function loadAdoptedPrescription(
     const parsed = JSON.parse(raw) as Partial<RehabPrescription>;
     if (!parsed || typeof parsed.prescriptionId !== "string") return null;
     if (parsed.status === "revoked" || parsed.status === "superseded" || !parsed.userConfirmed) return null;
+    if (!parsed.planSummary || !Array.isArray(parsed.focusFingers)) return null;
     return parsed as RehabPrescription;
   } catch {
     return null;

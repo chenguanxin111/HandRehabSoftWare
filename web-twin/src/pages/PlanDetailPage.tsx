@@ -157,7 +157,7 @@ export function PlanDetailPage({
               4
           )
         : null;
-  const targetDeg = Math.round(activePlan.targetFlexionDeg);
+  const targetDeg = activePlan.targetFlexionDeg;
   const progressPct =
     currentFingerDeg !== null && targetDeg > 0
       ? Math.max(0, Math.min(100, Math.round((currentFingerDeg / targetDeg) * 100)))
@@ -484,7 +484,7 @@ export function PlanDetailPage({
                 <li key={i}>{s}</li>
               ))}
             </ol>
-            {onStartActivity && (
+            {onStartActivity && activePlan.userConfirmed && adoptedPlan?.prescriptionId === activePlan.prescriptionId && (
               <button
                 type="button"
                 className="p1-btn p1-btn-primary"

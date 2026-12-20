@@ -1,3 +1,4 @@
+import { taskBudget } from "./taskBudget";
 /**
  * 五指伸展训练状态机（纯逻辑，无 React 依赖）：
  * 整手“张开 -> 握拳 -> 张开”为一个有效伸展次数，握拳与张开各自需保持一段时间，
@@ -86,7 +87,15 @@ export class ExtensionTracker {
   private readonly fingerPeak = [0, 0, 0, 0, 0];
 
   constructor(config: ExtensionConfig = DEFAULT_EXTENSION_CONFIG) {
-    this.config = config;
+    this.config = { ...config };
+  }
+
+  get timedOut() {
+    return this.done && this.setsValue < this.config.targetSets;
+  }
+
+  restRemaining(ts: number) {
+    return Math.max(0, (this.restUntilMs ?? ts) - ts);
   }
 
   get activeMs(): number {
@@ -199,6 +208,18 @@ export class ExtensionTracker {
     this.lostSinceMs = null;
 
     const now = frame.ts;
+    if (this.restUntilMs !== null) {
+      if (now < this.restUntilMs) {
+        const flex = handFlexion(frame.angles15) >= this.config.flexTargetDeg;
+        if (flex && this.candidate !== "flex") this.rejectedCounts.resting_ignored++;
+        this.candidate = flex ? "flex" : null;
+        return [];
+      }
+      this.restUntilMs = null;
+      this.interrupt();
+    }
+    if (this.lastTsMs !== null && now <= this.lastTsMs) return [];
+    if (this.lastTsMs !== null && now - this.lastTsMs > 500) this.interrupt();
     if (this.lastTsMs !== null && now > this.lastTsMs) {
       this.activeMsValue += Math.min(500, now - this.lastTsMs);
     }
@@ -210,6 +231,7 @@ export class ExtensionTracker {
       this.config.maxDurationMs > 0 &&
       this.activeMsValue >= this.config.maxDurationMs
     ) {
+      this.activeMsValue = this.config.maxDurationMs;
       this.done = true;
       return [
         {
@@ -232,21 +254,6 @@ export class ExtensionTracker {
       : value >= this.config.flexTargetDeg
         ? "flex"
         : null;
-
-    // 组间休息窗：忽略休息期内的新握拳/张开循环，不补记次数
-    if (this.restUntilMs !== null && now < this.restUntilMs) {
-      if (target === "flex" && this.candidate !== "flex") {
-        this.rejectedCounts.resting_ignored += 1;
-      }
-      this.candidate = target;
-      this.candidateSinceMs = now;
-      return events;
-    }
-    if (this.restUntilMs !== null && now >= this.restUntilMs) {
-      this.restUntilMs = null;
-      this.reachedFlex = false;
-      this.phaseValue = "open";
-    }
 
     if (target !== this.candidate) {
       // 离开握拳目标前未满足保持时长 -> 记录一次“保持时间不足”
@@ -302,6 +309,7 @@ export class ExtensionTracker {
             totalReps: this.totalRepsValue,
           });
         } else if (this.config.restMs && this.config.restMs > 0) {
+          this.interrupt();
           this.restUntilMs = now + this.config.restMs;
         }
       }
@@ -314,6 +322,8 @@ export class ExtensionTracker {
 
   /** 追踪丢失超过保持时长则清空未完成的阶段，避免跨丢失拼接动作。 */
   private handleTrackingLost(ts: number): void {
+    this.lastTsMs = null;
+    this.candidate = null;
     if (this.lostSinceMs === null) this.lostSinceMs = ts;
     if (ts - this.lostSinceMs < this.config.holdMs) return;
     if (this.reachedFlex) {
@@ -329,15 +339,18 @@ export class ExtensionTracker {
 /** Freeze parameters at session start. Never use an adopted target for calibration. */
 export function resolveExtensionConfig(
   assessment: boolean,
-  plan: Pick<import("../types/protocol").RehabPrescription, "targetFlexionDeg" | "holdMs" | "planSummary" | "userConfirmed"> | null
+  plan: Partial<import("../types/protocol").RehabPrescription> | null
 ): ExtensionConfig {
   if (assessment) return ASSESSMENT_EXTENSION_CONFIG;
-  if (!plan?.userConfirmed || !Number.isFinite(plan.targetFlexionDeg) || !Number.isFinite(plan.holdMs)) {
+  if (!plan?.userConfirmed || !plan.targetFlexionDeg || !plan.holdMs) {
     return GUIDED_EXTENSION_CONFIG;
   }
   const flexTargetDeg = Math.max(20, Math.min(90, plan.targetFlexionDeg));
   return {
     ...GUIDED_EXTENSION_CONFIG, flexTargetDeg,
+    repsPerSet: plan.repsPerSet ?? 3,
+    restMs: (plan.restSec ?? 15) * 1000,
+    maxDurationMs: taskBudget(plan).extensionSec * 1000,
     openMaxDeg: Math.min(GUIDED_EXTENSION_CONFIG.openMaxDeg, flexTargetDeg - 8),
     holdMs: Math.max(200, Math.min(3000, plan.holdMs)),
     targetSets: Math.min(5, Math.max(1, Math.round(plan.planSummary?.cycles || 1))),

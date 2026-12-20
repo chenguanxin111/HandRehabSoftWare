@@ -25,7 +25,7 @@ export interface AuthUserProfile {
   userId: string;
   username: string;
   displayName: string;
-  role: "patient";
+  role: "patient" | "reviewer" | "demo_reviewer";
 }
 
 export interface AuthSession {

@@ -272,3 +272,31 @@ it("T07: rejects short holds, ignores reps during inter-set rest, and stops at m
   expect(capEvents.filter((e) => e.type === "done")).toHaveLength(1);
   expect(capTracker.isDone).toBe(true);
 });
+
+it("locks exact task time and excludes rest, tracking gaps and pause from the clock", () => {
+  const plan = { userConfirmed:true, holdMs:200, targetFlexionDeg:48, durationSec:300, repsPerSet:1, restSec:2,
+    planSummary:{ title:"test", gamesIncluded:[], cycles:2, durationMin:5, intensityLabel:"test" } };
+  const cfg = resolveExtensionConfig(false, plan);
+  expect(cfg.maxDurationMs).toBe(180000);
+  expect(cfg.restMs).toBe(2000);
+  expect(resolveExtensionConfig(true,plan).maxDurationMs).toBeUndefined();
+  const t=new ExtensionTracker(cfg);
+  let ts=0;
+  const push=(angle:number,n=3)=>{for(let i=0;i<n;i++) t.push(makeFrame(angle,ts+=100));};
+  push(15);push(55);push(15);
+  expect(t.totalReps).toBe(1);
+  const first=t.activeMs;
+  push(85,19);
+  expect(t.activeMs).toBe(first);
+  expect(t.fingerPeaks[1]).toBe(55);
+  push(55);push(15);
+  expect(t.totalReps).toBe(1);
+  const before=t.activeMs;
+  t.interrupt();ts+=60000;push(15,1);
+  expect(t.activeMs).toBe(before);
+  ts+=4000;push(15,1);
+  expect(t.activeMs).toBe(before);
+  push(15);push(55);push(15);
+  expect(t.isDone).toBe(true);
+  expect(t.timedOut).toBe(false);
+});

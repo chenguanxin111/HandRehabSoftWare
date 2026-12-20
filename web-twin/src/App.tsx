@@ -22,6 +22,7 @@ import { ArchivePage } from "./pages/ArchivePage";
 import { AssistantPage } from "./pages/AssistantPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
+import { CarePage } from "./pages/CarePage";
 import { PlanDetailPage } from "./pages/PlanDetailPage";
 import { SettlementReportPage } from "./pages/SettlementReportPage";
 import { TwinLabPage } from "./pages/TwinLabPage";
@@ -50,7 +51,7 @@ export function App() {
 
   // 登录、切换账号或断网恢复联网时，静默执行双向档案同步（支撑换机秒恢复与离线补传）
   useEffect(() => {
-    if (!auth) return;
+    if (!auth || auth.user.role !== "patient") return;
     void syncAllForCurrentUser();
     const handleOnline = () => {
       void syncAllForCurrentUser();
@@ -114,6 +115,8 @@ export function App() {
     );
   }
 
+  if (auth.user.role === "reviewer" || auth.user.role === "demo_reviewer")
+    return <CarePage demo={auth.user.role === "demo_reviewer"} logout={handleLogout}/>;
   return (
     <FrameSourceProvider>
       <MobileShell

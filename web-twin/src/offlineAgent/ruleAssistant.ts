@@ -149,6 +149,7 @@ export function generateOfflinePrescription(params: {
         : "twin_extension",
     focusFingers: focusFinger >= 0 ? [focusFinger] : [1, 2],
     targetFlexionDeg,
+    restSec: difficulty === 1 ? 30 : 20,
     holdMs: difficulty === 1 ? 800 : 1200,
     difficulty,
     durationSec,

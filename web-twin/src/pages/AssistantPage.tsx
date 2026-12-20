@@ -1,6 +1,7 @@
 import { adoptPlan, syncAllForCurrentUser } from "../storage/cloudSync";
 import { readMemory, updateMemory, syncMemory, preferenceFromText, memoryLabel, fingerFromText } from "../storage/coachMemory";
 import { actionContext, canActivate, invalidateCards } from "../offlineAgent/cardActions";
+import { LearningPrivacy } from "./CarePage";
 import { CoachMemoryPanel } from "../components/CoachMemoryPanel";
 import { captureLogin } from "../storage/authStore";
 import { navigate } from "../app/routes";
@@ -1703,6 +1704,7 @@ export function AssistantPage({
       >
         <div className="p5a-tier-list">
           <CoachMemoryPanel memory={memory} hand={hand} />
+          <LearningPrivacy />
           {DIFFICULTY_TIERS.map((tier) => (
             <button
               key={tier.level}

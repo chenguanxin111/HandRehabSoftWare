@@ -781,7 +781,7 @@ export function ArchivePage({
                                   </span>
                                 </div>
                                 <span className="p6-row-meta">
-                                  约 {durationMin} 分钟 · 达标 {rec.completedReps}/
+                                  {rec.assessment.execution ? "V" + (rec.assessment.execution.version ?? "待同步") + " · 有效 " + rec.assessment.execution.activeMs/1000 + " 秒" : "约 " + durationMin + " 分钟"} · 达标 {rec.completedReps}/
                                   {rec.targetReps}
                                   {rec.hasReplay ? " · 含 3D 录像" : ""}
                                   {rec.assessment.syncStatus !== "synced"

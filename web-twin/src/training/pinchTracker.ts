@@ -20,6 +20,7 @@ const WRONG_FINGER_INTERVAL_MS = 5000;
 
 export interface PinchConfig {
   /** 捏合判定阈值（间距 / 掌宽）。 */
+  maxDurationMs?: number;
   pinchMaxRatio: number;
   /** 松开判定阈值（间距 / 掌宽），需大于 pinchMaxRatio 形成迟滞。 */
   releaseMinRatio: number;
@@ -55,6 +56,11 @@ const SEQUENCE: readonly FourFinger[] = [1, 2, 3, 4];
 
 export class PinchTracker {
   private readonly config: PinchConfig;
+  private previous: number | null = null;
+  private elapsed = 0;
+  get activeMs() { return this.elapsed; }
+  get timedOut() { return !!this.config.maxDurationMs && this.elapsed >= this.config.maxDurationMs; }
+  get transitioning() { return this.pendingAdvanceAtMs !== null; }
   private targetIndex = 0;
   private readonly counts = [0, 0, 0, 0, 0];
   private totalValue = 0;
@@ -62,7 +68,6 @@ export class PinchTracker {
   private touching = false;
   private touchSinceMs = 0;
   private latched = false;
-  private lostSinceMs: number | null = null;
   private lastRelaxHintMs = Number.NEGATIVE_INFINITY;
   private wrongFingerCandidate: FourFinger | null = null;
   private wrongFingerSinceMs = 0;
@@ -103,19 +108,20 @@ export class PinchTracker {
   }
 
   interrupt(): void {
+    this.previous = null;
     this.touching = false;
     this.wrongFingerCandidate = null;
-    this.lostSinceMs = null;
   }
 
   reset(): void {
+    this.elapsed = 0;
+    this.previous = null;
     this.targetIndex = 0;
     this.counts.fill(0);
     this.totalValue = 0;
     this.roundsValue = 0;
     this.touching = false;
     this.latched = false;
-    this.lostSinceMs = null;
     this.lastRelaxHintMs = Number.NEGATIVE_INFINITY;
     this.wrongFingerCandidate = null;
     this.wrongFingerSinceMs = 0;
@@ -126,10 +132,14 @@ export class PinchTracker {
 
   /** 逐帧推进，返回这一帧触发的事件。 */
   push(frame: HandStateFrame): PinchEvent[] {
+    if (this.timedOut) return [];
     const now = frame.ts;
+    if (this.previous !== null && now <= this.previous) return [];
+    if (this.previous !== null && now - this.previous > 500) this.interrupt();
 
     // 换指播报缓冲期：等语音把下一指提示说完再正式切换目标指并恢复错指判定
     if (this.pendingAdvanceAtMs !== null) {
+      this.previous = null;
       if (now < this.pendingAdvanceAtMs) {
         return [];
       }
@@ -143,14 +153,18 @@ export class PinchTracker {
     }
 
     if (!isFrameTrackable(frame)) {
-      if (this.lostSinceMs === null) this.lostSinceMs = now;
-      if (now - this.lostSinceMs >= this.config.holdMs) this.touching = false;
+      this.interrupt();
       return [];
     }
-    this.lostSinceMs = null;
 
     const ratio = thumbTipDistanceRatio(frame.landmarks21, this.targetFinger);
-    if (ratio === null) return [];
+    if (ratio === null) { this.interrupt(); return []; }
+    if (this.previous !== null) this.elapsed += now - this.previous;
+    this.previous = now;
+    if (this.timedOut) {
+      this.elapsed = this.config.maxDurationMs!;
+      return [];
+    }
     const events: PinchEvent[] = [];
 
     if (ratio <= this.config.pinchMaxRatio) {
@@ -164,6 +178,7 @@ export class PinchTracker {
         this.recordPinch(events, now);
       }
     } else {
+      if (!this.latched) this.touching = false;
       if (ratio >= this.config.releaseMinRatio) {
         this.touching = false;
         this.latched = false;

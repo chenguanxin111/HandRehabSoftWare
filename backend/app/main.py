@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from typing import AsyncIterator
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -10,6 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.agent.realtime_voice import realtime_endpoint
 from app.api.agent import router as agent_router
+from app.api.care import router as care_router
+from app.api.cohort import router as cohort_router
 from app.api.auth import router as auth_router
 from app.api.baseline import router as baseline_router
 from app.api.pairing import router as pairing_router
@@ -24,8 +27,15 @@ from app.ws.room_hub import room_hub
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Initialize SQLite schema on startup and release hub resources on shutdown."""
     db.init_db()
-    yield
-    await room_hub.shutdown()
+    from app.agent.worker import worker
+    background = asyncio.create_task(worker())
+    try:
+        yield
+    finally:
+        background.cancel()
+        with suppress(asyncio.CancelledError):
+            await background
+        await room_hub.shutdown()
 
 
 app = FastAPI(
@@ -55,6 +65,8 @@ app.include_router(pairing_router)
 app.include_router(sessions_router)
 app.include_router(baseline_router)
 app.include_router(agent_router)
+app.include_router(care_router)
+app.include_router(cohort_router)
 app.websocket("/ws/agent/realtime")(realtime_endpoint)
 
 

@@ -28,7 +28,15 @@
     },
     "targetMode": {
       "type": "string",
-      "enum": ["baseline_rom", "game_orchard", "game_pinch", "free_twin"]
+      "enum": [
+        "baseline_rom",
+        "game_orchard",
+        "game_pinch",
+        "free_twin",
+        "twin_extension",
+        "twin_pinch",
+        "twin_single_finger"
+      ]
     },
     "focusFingers": {
       "type": "array",
@@ -59,7 +67,7 @@
     "durationSec": {
       "type": "integer",
       "minimum": 20,
-      "maximum": 600
+      "maximum": 1800
     },
     "rationale": {
       "type": "string",
@@ -70,11 +78,24 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["docId", "title", "snippet"],
+        "required": [
+          "docId",
+          "title",
+          "snippet"
+        ],
         "properties": {
-          "docId": { "type": "string", "minLength": 1 },
-          "title": { "type": "string", "minLength": 1 },
-          "snippet": { "type": "string", "minLength": 1 }
+          "docId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "snippet": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -92,6 +113,86 @@
     },
     "userConfirmed": {
       "type": "boolean"
+    },
+    "handedness": {
+      "enum": [
+        "left",
+        "right",
+        null
+      ]
+    },
+    "version": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    },
+    "adoptedAt": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "status": {
+      "enum": [
+        "candidate",
+        "adopted",
+        "superseded",
+        "revoked",
+        null
+      ]
+    },
+    "restSec": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 120,
+      "default": 15
+    },
+    "repsPerSet": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 12,
+      "default": 3
+    },
+    "extensionOnly": {
+      "type": "boolean"
+    },
+    "planSummary": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "cycles": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "durationMin": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 60
+        },
+        "gamesIncluded": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "intensityLabel": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "cycles",
+        "durationMin",
+        "intensityLabel"
+      ]
     }
   }
 }

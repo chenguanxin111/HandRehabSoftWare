@@ -10,7 +10,10 @@ import type { TrainingHand } from "../types/protocol";
 
 type Mode = "auto" | "cascade" | "realtime";
 type Phase = "opening" | "listening" | "speaking_user" | "speaking_ai" | "unavailable";
-type Context = { hand: TrainingHand; mode: string; finger?: number; completed: number; target: number };
+type Context = {
+  version?: number; holdMs?: number; restSec?: number; limitSec?: number;
+  flexDeg?: number; openDeg?: number; resting?: boolean;
+  hand: TrainingHand; mode: string; finger?: number; completed: number; target: number };
 type Options = {
   enabled: boolean;
   context: Context;

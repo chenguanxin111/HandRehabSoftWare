@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from app.config import settings
+from app import care
 
 # 预设演示账号（严格匿名，密码统一通过 PBKDF2-HMAC-SHA256 加盐哈希落库）
 PRESET_USERS: tuple[tuple[str, str, str], ...] = (
@@ -196,9 +197,11 @@ class DatabaseManager:
                 );
                 """
             )
+            conn.executescript(care.SCHEMA)
             self._ensure_session_columns(conn)
             self._ensure_prescription_columns(conn)
             self._seed_preset_users(conn)
+            care.install_jobs(conn)
 
     def _seed_preset_users(self, conn: sqlite3.Connection) -> None:
         """Idempotently ensure patient01 / patient02 / patient03 exist."""
@@ -336,10 +339,31 @@ class DatabaseManager:
                             (user_id, session_id)).fetchone():
                 return ("deleted", 0)
             existing = conn.execute(
-                "SELECT user_id, mode, handedness, created_at, frame_count, summary_json FROM sessions WHERE session_id = ?",
+                "SELECT user_id, mode, handedness, created_at, frame_count, summary_json, completed_reps, target_reps, prescription_id FROM sessions WHERE session_id = ?",
                 (session_id,),
             ).fetchone()
 
+            run = (assessment_dict or {}).get("execution")
+            if run and run["version"] is None and run["prescriptionId"].startswith("care_"):
+                raise ValueError("missing_review_version")
+            if run and run["version"] is not None:
+                plan = conn.execute("SELECT * FROM prescriptions WHERE prescription_id=? AND user_id=? AND handedness=? AND version=? AND adopted_at IS NOT NULL",
+                                    (run["prescriptionId"], user_id, safe_hand, run["version"])).fetchone()
+                if not plan:
+                    raise PermissionError("unowned_plan")
+                care.validate_result(plan, run, mode, completed_reps, target_reps)
+            if existing is not None and existing["user_id"] != user_id:
+                raise PermissionError("cross_account_forbidden")
+            if existing is not None and existing["summary_json"]:
+                prior = json.loads(existing["summary_json"]).get("execution")
+                if prior and run and prior.get("version") is None:
+                    prior["version"] = run.get("version")
+                if prior and (prior != run or existing["handedness"] != safe_hand or
+                              existing["completed_reps"] != completed_reps or existing["target_reps"] != target_reps):
+                    raise ValueError("result_conflict")
+            if existing and run and run["version"] is not None and not existing["prescription_id"]:
+                conn.execute("UPDATE sessions SET prescription_id=? WHERE session_id=?", (run["prescriptionId"], session_id))
+                care.audit(conn, user_id, user_id, "result", run["prescriptionId"], run["version"])
             if existing is None:
                 conn.execute(
                     """
@@ -363,11 +387,12 @@ class DatabaseManager:
                         summary_json,
                     ),
                 )
+                if run and run["version"] is not None:
+                    conn.execute("UPDATE sessions SET prescription_id=? WHERE session_id=?", (run["prescriptionId"],session_id))
+                    care.audit(conn, user_id, user_id, "result", run["prescriptionId"], run["version"])
                 inserted = self._replace_frames(conn, session_id, frames)
                 return ("created", inserted)
 
-            if existing["user_id"] != user_id:
-                raise PermissionError("cross_account_forbidden")
             if existing["mode"] != mode:
                 raise ValueError("session_mode_conflict")
             if game is not None and (existing["summary_json"] != summary_json
@@ -709,7 +734,7 @@ class DatabaseManager:
             conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
                 """
-                SELECT user_id, handedness, confirmed, adopted_at, version, status,
+                SELECT user_id, handedness, confirmed, created_at, adopted_at, version, status,
                        client_event_id, prescription_json
                 FROM prescriptions
                 WHERE prescription_id = ?
@@ -723,12 +748,8 @@ class DatabaseManager:
             if confirmed:
                 if existing is not None and (existing["status"] in ("revoked", "superseded") or existing["handedness"] != safe_hand):
                     raise ValueError("prescription_revoked")
-                if (
-                    client_event_id
-                    and existing is not None
-                    and existing["confirmed"] == 1
-                    and existing["client_event_id"] == client_event_id
-                ):
+                prescription_dict = care.validate_confirm(conn, user_id, pid, existing, prescription_dict)
+                if existing is not None and existing["confirmed"] == 1:
                     saved = json.loads(existing["prescription_json"])
                     return saved, int(existing["version"] or 1), True
 
@@ -741,6 +762,10 @@ class DatabaseManager:
                     (user_id, safe_hand),
                 ).fetchone()
                 next_ver = int(max_ver_row["max_ver"] or 0) + 1
+                if existing and pid.startswith("care_") and next_ver != existing["version"]:
+                    raise ValueError("prescription_revoked")
+                for previous in conn.execute("SELECT prescription_id,version FROM prescriptions WHERE user_id=? AND handedness=? AND status='adopted'", (user_id,safe_hand)):
+                    care.transition(conn, previous[0], user_id, "superseded", previous[1])
                 effective_adopted_at = adopted_at if adopted_at is not None else now_ms
                 enriched = {
                     **prescription_dict,
@@ -790,6 +815,7 @@ class DatabaseManager:
                         payload_json,
                     ),
                 )
+                care.transition(conn, pid, user_id, "adopted", next_ver)
                 return enriched, next_ver, False
 
             enriched = {
@@ -846,6 +872,7 @@ class DatabaseManager:
     ) -> dict[str, Any] | None:
         """Mark a prescription as revoked (owner-checked). Returns updated row or None."""
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
                 """
                 SELECT user_id, handedness, version, prescription_json
@@ -858,6 +885,7 @@ class DatabaseManager:
                 return None
             if existing["user_id"] != user_id:
                 raise PermissionError("cross_account_forbidden")
+            care.transition(conn, prescription_id, user_id, "revoked", existing["version"])
             data = json.loads(existing["prescription_json"])
             data["status"] = "revoked"
             data["userConfirmed"] = False

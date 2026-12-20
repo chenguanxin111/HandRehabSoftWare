@@ -103,6 +103,10 @@ export interface TrainingSnapshot {
   targetSets: number;
   progress: number;
   done: boolean;
+  activeMs: number;
+  restMs: number;
+  timedOut: boolean;
+  interruptions: number;
   pinchTarget: FourFinger;
   pinchCounts: readonly number[];
   pinchTouching: boolean;
@@ -145,7 +149,7 @@ function initialSnapshot(mode: TwinMode, targetFinger: FourFinger = 1): Training
     repsPerSet: GUIDED_EXTENSION_CONFIG.repsPerSet,
     targetSets: GUIDED_EXTENSION_CONFIG.targetSets,
     progress: 0,
-    done: false,
+    done: false, activeMs: 0, restMs: 0, timedOut: false, interruptions: 0,
     pinchTarget: 1,
     pinchCounts: [0, 0, 0, 0, 0],
     pinchTouching: false,
@@ -176,6 +180,8 @@ export function useTwinTraining(
     expectedHand?: TrainingHand;
     paused: boolean;
     config: ExtensionConfig;
+    pinchLimitMs?: number;
+    pinchHoldMs?: number;
     singleFingerConfig?: SingleFingerConfig;
     /** 可选共享单指会话（M10 / C101）：保存单指跟练已完成次数与有效时长。 */
     sharedSingleSession?: SharedSingleFingerSession | null;
@@ -184,6 +190,7 @@ export function useTwinTraining(
   snapshot: TrainingSnapshot;
   feedback: TrainingFeedback | null;
   fingerPeaks: readonly number[];
+  recordingAllowed: (ts: number) => boolean;
   reset: () => void;
 } {
   const assessment = options.assessment;
@@ -225,15 +232,17 @@ export function useTwinTraining(
     ]
   );
   const paused = options.paused;
+  const subscribe = source.subscribe;
+  const interruptions = useRef(0);
+  const pinchConfig = useMemo(() => ({
+    ...DEFAULT_PINCH_CONFIG, holdMs: options.pinchHoldMs ?? DEFAULT_PINCH_CONFIG.holdMs,
+    maxDurationMs: options.pinchLimitMs, fingerTransitionPauseMs: 3200, wrongFingerGraceMs: 1200,
+  }), [options.pinchHoldMs, options.pinchLimitMs]);
   const extensionRef = useRef(new ExtensionTracker(activeExtConfig));
   const singleRef = useRef(new SingleFingerTracker(activeSingleConfig));
   // 实机对指练习：单指满 3 次后停留 3.2 秒让换指语音播完，再切换下一指并再给 1.2 秒准备宽限期
   const pinchRef = useRef(
-    new PinchTracker({
-      ...DEFAULT_PINCH_CONFIG,
-      fingerTransitionPauseMs: 3200,
-      wrongFingerGraceMs: 1200,
-    })
+    new PinchTracker(pinchConfig)
   );
   const synergyRef = useRef(new SynergyEstimator());
   const smoothnessRef = useRef(new SmoothnessEstimator());
@@ -263,7 +272,8 @@ export function useTwinTraining(
     if (mode === "single_finger" && sharedSingleSession) {
       sharedSingleSession.reset();
     }
-    pinchRef.current.reset();
+    pinchRef.current = new PinchTracker(pinchConfig);
+    interruptions.current = 0;
     synergyRef.current.reset();
     smoothnessRef.current.reset();
     romRef.current = Array.from(
@@ -281,7 +291,7 @@ export function useTwinTraining(
       targetSets:
         mode === "single_finger" ? activeSingleConfig.targetSets : cfg.targetSets,
     });
-  }, [mode, activeExtConfig, activeSingleConfig, sharedSingleSession]);
+  }, [mode, activeExtConfig, activeSingleConfig, sharedSingleSession, pinchConfig]);
 
   // 模式或目标手别切换即开始新一轮动作统计；但单指共享会话存在时只同步继承快照，绝不清空进度
   useEffect(() => {
@@ -322,11 +332,20 @@ export function useTwinTraining(
       return;
     }
     let previousTs = 0;
-    const unsubscribe = source.subscribe((frame) => {
+    const unsubscribe = subscribe((frame) => {
+      if (mode === "extension" && extensionRef.current.isDone) return;
+      if (mode === "pinch" && (pinchRef.current.timedOut || pinchRef.current.rounds)) return;
+      if (previousTs && frame.ts <= previousTs) return;
       if (previousTs && frame.ts - previousTs > 500) {
+        interruptions.current++;
         extensionRef.current.interrupt();
         singleRef.current.interrupt();
         pinchRef.current.interrupt();
+      }
+      else if (previousTs && (!isFrameTrackable(frame) ||
+        (expectedHand && frame.source !== "mock_glove" && frame.handedness !== expectedHand))) {
+        if (latestFrameRef.current && isFrameTrackable(latestFrameRef.current) &&
+            latestFrameRef.current.handedness === expectedHand) interruptions.current++;
       }
       previousTs = frame.ts;
       latestFrameRef.current = frame;
@@ -345,7 +364,6 @@ export function useTwinTraining(
       const mismatch =
         expectedHand !== undefined &&
         frame.source !== "mock_glove" &&
-        (frame.handedness === "left" || frame.handedness === "right") &&
         frame.handedness !== expectedHand;
       if (mismatch) {
         if (mode === "single_finger") sharedSingleSession?.pushFrame(frame);
@@ -365,6 +383,11 @@ export function useTwinTraining(
       }
 
       const ts = frame.ts;
+      if (mode === "extension" && extensionRef.current.isResting(ts)) {
+        extensionRef.current.push(frame);
+        dirtyRef.current = true;
+        return;
+      }
       frame.angles15.forEach((joints, finger) => {
         romRef.current[finger].push((joints[0] + joints[1] + joints[2]) / 3, ts);
       });
@@ -429,7 +452,7 @@ export function useTwinTraining(
       dirtyRef.current = true;
     });
     return unsubscribe;
-  }, [source, mode, expectedHand, emitFeedback, paused, sharedSingleSession]);
+  }, [subscribe, mode, expectedHand, emitFeedback, paused, sharedSingleSession]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -495,13 +518,17 @@ export function useTwinTraining(
           : mode === "extension"
             ? extension.progress
             : pinch.targetProgress,
+        activeMs: mode === "pinch" ? pinch.activeMs : extension.activeMs,
+        restMs: mode === "extension" && frame ? extension.restRemaining(frame.ts) : 0,
+        timedOut: mode === "pinch" ? pinch.timedOut : extension.timedOut,
+        interruptions: interruptions.current,
         done: isSingle
           ? sharedSnap
             ? sharedSnap.done
             : single.isDone
           : mode === "extension"
             ? extension.isDone
-            : pinch.rounds >= 1,
+            : pinch.timedOut || pinch.rounds >= 1,
         pinchTarget: pinch.targetFinger,
         pinchCounts: pinch.countsByFinger,
         pinchTouching: pinch.isTouching,
@@ -569,7 +596,10 @@ export function useTwinTraining(
     sharedSingleSession,
   ]);
 
-  return { snapshot, feedback, fingerPeaks: extensionRef.current.fingerPeaks, reset };
+  const recordingAllowed = useCallback((ts: number) =>
+    mode === "extension" ? !extensionRef.current.isResting(ts) :
+    mode !== "pinch" || !pinchRef.current.transitioning, [mode]);
+  return { snapshot, feedback, recordingAllowed, fingerPeaks: extensionRef.current.fingerPeaks, reset };
 }
 
 export type FingerBadge = { tone: "ok" | "weak" | "limited"; label: string };

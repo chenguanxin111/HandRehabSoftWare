@@ -1,3 +1,4 @@
+import { taskBudget } from "./taskBudget";
 /**
  * Single source of truth for dynamic task lists shared by `HomePage` and `PlanDetailPage`.
  *
@@ -58,19 +59,6 @@ export interface PlanDiffEntry {
   changed: boolean;
 }
 
-function splitMinutes(total: number, count: 1 | 2 | 3): number[] {
-  const safeTotal = Math.max(count, Math.round(total));
-  if (count === 1) return [safeTotal];
-  if (count === 2) {
-    const first = Math.max(1, Math.ceil(safeTotal * 0.6));
-    return [first, Math.max(1, safeTotal - first)];
-  }
-  const first = Math.max(1, Math.round(safeTotal * 0.45));
-  const second = Math.max(1, Math.round(safeTotal * 0.3));
-  const third = Math.max(1, safeTotal - first - second);
-  return [first, second, third];
-}
-
 export function buildTodayPlanState(params: {
   hand: TrainingHand;
   baseline: HandBaseline | null;
@@ -119,9 +107,9 @@ export function buildTodayPlanState(params: {
     };
   }
 
-  const extCfg = resolveExtensionConfig(false, activePlan);
-  const targetDeg = Math.round(extCfg.flexTargetDeg);
-  const holdSec = Number((extCfg.holdMs / 1000).toFixed(1));
+  const extCfg = resolveExtensionConfig(false, activePlan && { ...activePlan, userConfirmed: true });
+  const targetDeg = extCfg.flexTargetDeg;
+  const holdSec = extCfg.holdMs / 1000;
   const targetSets = extCfg.targetSets;
   const totalExtReps = extCfg.repsPerSet * extCfg.targetSets;
 
@@ -145,11 +133,14 @@ export function buildTodayPlanState(params: {
   const totalEstMinutes =
     activePlan?.planSummary.durationMin ?? preferredMinutes ?? 8;
 
-  const taskCount: 1 | 2 | 3 =
-    totalEstMinutes <= 4 ? 1 : totalEstMinutes <= 9 ? 2 : 3;
-  const mins = splitMinutes(totalEstMinutes, taskCount);
-
-  const todayModes = new Set(todayRecords.map((r) => r.mode));
+  const { labels: mins, extensionSec, pinchSec } = taskBudget(activePlan, totalEstMinutes);
+  const taskCount = mins.length;
+  const todayModes = new Set(todayRecords.filter(r => {
+    const run = r.assessment.execution;
+    return r.completedReps >= r.targetReps && r.targetReps > 0 &&
+      (!activePlan || (run?.prescriptionId === activePlan.prescriptionId &&
+        run.version === (activePlan.version ?? null) && run.stop === "target"));
+  }).map(r => r.mode));
   const doneExt = todayModes.has("twin_extension");
   const donePinch = todayModes.has("twin_pinch");
   const doneGames = params.playedToday ?? todayModes.has("game_orchard");
@@ -159,7 +150,7 @@ export function buildTodayPlanState(params: {
       id: "task-extension",
       kind: "extension",
       title: "五指舒缓伸展",
-      cue: `目标 ≥${targetDeg}° · 保持 ${holdSec}s · ${totalExtReps} 次`,
+      cue: `目标 ≥${targetDeg}° · 保持 ${holdSec}s · ${totalExtReps} 次 · 组间 ${(extCfg.restMs ?? 0)/1000}s${activePlan ? " · 上限 " + extensionSec + "s" : ""}`,
       estMinutes: mins[0],
       targetReps: totalExtReps,
       completed: doneExt,
@@ -177,14 +168,14 @@ export function buildTodayPlanState(params: {
       id: "task-pinch",
       kind: "pinch",
       title: "拇指对指练习",
-      cue: `每指 3 次 · ${focusName ? `留意${focusName}` : "稳住手腕"}`,
+      cue: `每指 3 次${activePlan ? " · 上限 " + pinchSec + "s" : ""} · ${focusName ? `留意${focusName}` : "稳住手腕"}`,
       estMinutes: mins[1],
       targetReps: 12,
       completed: donePinch,
       accent: "emerald",
       steps: [
         `用${handZh}拇指与${focusFinger && focusFinger >= 1 ? FINGER_NAMES_ZH[focusFinger] : "食指"}指腹轻轻对触成“O”形。`,
-        "保持 1 秒后缓慢张开，其余手指自然放松。",
+        `保持 ${activePlan ? holdSec : 0.26} 秒后缓慢张开，其余手指自然放松。`,
         "若有不适请立刻暂停休息。",
       ],
     });
@@ -219,7 +210,7 @@ export function buildTodayPlanState(params: {
     : 0;
 
   const sourceLabel = activePlan
-    ? activePlan.generatedBy === "offline_rules"
+    ? ["cloud_agent", "reviewed"].includes(activePlan.generatedBy) ? "云端方案 · V" + activePlan.version : activePlan.generatedBy === "offline_rules"
       ? "已采纳 · 端侧规则方案"
       : "已采纳 · 云端智能体方案"
     : baseline
@@ -274,6 +265,14 @@ export function computePlanDiffRows(
       candidateValue: `${(candidate.holdMs / 1000).toFixed(1)} 秒`,
     },
     {
+      key: "rest", label: "组间休息",
+      currentValue: current ? (current.restSec ?? 15) + " 秒" : "尚未采纳",
+      candidateValue: (candidate.restSec ?? 15) + " 秒",
+    }, {
+      key: "reps", label: "每组次数",
+      currentValue: current ? String(current.repsPerSet ?? 3) : "尚未采纳",
+      candidateValue: String(candidate.repsPerSet ?? 3),
+    }, {
       key: "cycles",
       label: "训练组数",
       currentValue: current ? `${current.planSummary.cycles} 组` : "尚未采纳",

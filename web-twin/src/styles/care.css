@@ -1,0 +1,143 @@
+.care-shell {
+  height: 100dvh;
+  overflow: auto;
+  background: #f3f7f8;
+  color: #193946;
+  font: 16px/1.55 system-ui;
+}
+.care-shell header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 5%;
+  background: #153d48;
+  color: white;
+  z-index: 2;
+}
+.care-wrap {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 26px;
+  max-width: 1130px;
+  margin: auto;
+  padding: 24px;
+}
+.care-wrap aside button {
+  width: 100%;
+  text-align: left;
+}
+.care-card {
+  background: white;
+  color: #1b3d48;
+  padding: 18px;
+  border-radius: 18px;
+  border: 1px solid #dbe7ec;
+  margin: 12px 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.care-card p,
+.care-shell :is(h2, h3, h4) {
+  margin: 10px 0;
+}
+.care-card small {
+  display: block;
+  color: #536f7f;
+}
+.care-card del {
+  color: #717c86;
+}
+.care-card summary {
+  font-size: 16px;
+  font-weight: 650;
+  cursor: pointer;
+  color: #146563;
+}
+.care-card details,
+.care-row {
+  border-top: 1px solid #dfe9ee;
+  padding: 12px 0;
+}
+.care-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.care-grid > div {
+  background: #f3f8fa;
+  padding: 10px;
+  border-radius: 12px;
+}
+.care-card input {
+  border: 1px solid #a3b9c4;
+  padding: 10px;
+  border-radius: 10px;
+  font: inherit;
+  width: 100%;
+  box-sizing: border-box;
+  background: #fff;
+  color: #17384b;
+}
+.care-card button,
+.care-shell button {
+  border: none;
+  border-radius: 11px;
+  padding: 10px 14px;
+  margin: 6px 6px 6px 0;
+  cursor: pointer;
+  color: #17536b;
+  background: #e7f1f6;
+  font: inherit;
+  font-weight: 600;
+}
+.care-card button.primary,
+.care-shell button.primary {
+  background: #106c65;
+  color: white;
+}
+.care-card button:disabled,
+.care-shell button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.care-card progress {
+  accent-color: #118679;
+  max-width: 100%;
+}
+.care-inbox {
+  padding: 12px 16px;
+}
+@media (max-width: 690px) {
+  .care-wrap {
+    display: block;
+    padding: 12px;
+  }
+  .care-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .care-card {
+    padding: 12px;
+  }
+  .care-wrap aside button {
+    width: auto;
+  }
+}
+
+.care-inbox h3 {
+  margin: 0;
+  font-size: 16px;
+  color: #106c65;
+}
+.care-inbox .suggestion-dose {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f2f8f8;
+  margin-bottom: 10px;
+}
+.care-inbox button {
+  margin: 12px 8px 0 0;
+}
