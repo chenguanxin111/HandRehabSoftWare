@@ -24,6 +24,7 @@ type Options = {
   user: (text: string) => void;
   reply: (text: string) => void;
   pause: (risk: boolean) => void;
+  onRealtimeStart?: () => void;
 };
 const KEY = "handrehab.voice.engine.v1";
 
@@ -43,6 +44,9 @@ export function useTrainingVoice(options: Options) {
   const send = useRef<((data: string) => void) | null>(null);
   const setRealtimeMuted = (muted: boolean) => {
     send.current?.(JSON.stringify({ type: "local_mute", muted }));
+  };
+  const flushRealtime = () => {
+    send.current?.(JSON.stringify({ type: "flush" }));
   };
   const session = loadAuthSession();
   const token = session?.loginMode === "cloud" ? session.token : null;
@@ -76,14 +80,27 @@ export function useTrainingVoice(options: Options) {
     const url = health.serverUrl.replace(/^http/, "ws").replace(/\/$/, "") + "/ws/agent/realtime";
     let sid = "";
     let timer = 0;
+    let phaseTimer = 0;
     let closed = false;
     let answer = "";
     let turn = 0;
     const seen = new Set<string>();
     const post = (data: string) => host.sendRealtimeEvent?.(id, data);
+    const clearPhaseTimeout = () => {
+      window.clearTimeout(phaseTimer);
+      phaseTimer = 0;
+    };
+    const armPhaseTimeout = (ms: number) => {
+      clearPhaseTimeout();
+      phaseTimer = window.setTimeout(() => {
+        phaseTimer = 0;
+        if (!closed) latest.current.phase("listening");
+      }, ms);
+    };
     const close = () => {
       closed = true;
       window.clearTimeout(timer);
+      clearPhaseTimeout();
       send.current = null;
       host.stopRealtimeVoice?.(id);
     };
@@ -112,6 +129,7 @@ export function useTrainingVoice(options: Options) {
       switch (data.type) {
         case "ready":
           window.clearTimeout(timer);
+          clearPhaseTimeout();
           sid = data.sessionId;
           send.current = post;
           post(JSON.stringify({ type: "context_update", ...ui.context }));
@@ -121,18 +139,32 @@ export function useTrainingVoice(options: Options) {
           turn = data.turn;
           answer = "";
           stopSpeaking();
+          ui.onRealtimeStart?.();
           ui.user("");
           ui.reply("");
           ui.phase("speaking_user");
+          armPhaseTimeout(7000);
           break;
         case "user_transcript":
           ui.user(data.text);
+          armPhaseTimeout(8000);
           if (hasDiscomfort(data.text) || wantsPause(data.text)) ui.pause(hasDiscomfort(data.text));
           break;
+        case "audio_start":
+          stopSpeaking();
+          ui.onRealtimeStart?.();
+          ui.phase("speaking_ai");
+          armPhaseTimeout(20000);
+          break;
         case "ai_text_delta":
+          if (!answer) {
+            stopSpeaking();
+            ui.onRealtimeStart?.();
+          }
           answer = (answer + data.text).slice(-240);
           ui.phase("speaking_ai");
           ui.reply(answer);
+          armPhaseTimeout(20000);
           break;
         case "ui_command": {
           if (data.sessionId !== sid || seen.has(data.commandId)) break;
@@ -145,8 +177,15 @@ export function useTrainingVoice(options: Options) {
           post(JSON.stringify({ type: "command_ack", sessionId: sid, commandId: data.commandId, status }));
           break;
         }
-        case "notice": ui.reply(data.text); break;
-        case "done": ui.phase("listening"); break;
+        case "notice":
+          clearPhaseTimeout();
+          ui.reply(data.text);
+          ui.phase("listening");
+          break;
+        case "done":
+          clearPhaseTimeout();
+          ui.phase("listening");
+          break;
         case "background": case "unauthorized":
           close();
           ui.disable();
@@ -244,5 +283,5 @@ export function useTrainingVoice(options: Options) {
       </select>
     </label>
   );
-  return { setHealth, cascade, duplex, label, selector, panel, setRealtimeMuted };
+  return { setHealth, cascade, duplex, label, selector, panel, setRealtimeMuted, flushRealtime };
 }

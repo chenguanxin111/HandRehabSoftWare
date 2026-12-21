@@ -339,4 +339,80 @@ describe("RealtimeCoachEngine", () => {
       })?.clipId
     ).toBe("sf_frame");
   });
+
+  it("tolerates threshold jitter across flexDeg and brief dips during 2s halfway encouragement", () => {
+    const coach = new RealtimeCoachEngine();
+    // Start flexing in zone (flexDeg=60, openDeg=30)
+    expect(
+      coach.onTick({
+        nowMs: 10_000,
+        tracked: true,
+        wrongHand: false,
+        assessment: false,
+        mode: "extension",
+        phase: "flexing",
+        isArmed: true,
+        targetAngle: 56,
+        flexDeg: 60,
+        openDeg: 30,
+        wristSway: 0,
+        emergencyPaused: false,
+        busy: false,
+      })
+    ).toBeNull();
+    // Jitter briefly above flexDeg=60 without holding long enough
+    expect(
+      coach.onTick({
+        nowMs: 10_800,
+        tracked: true,
+        wrongHand: false,
+        assessment: false,
+        mode: "extension",
+        phase: "flexing",
+        isArmed: true,
+        targetAngle: 62,
+        flexDeg: 60,
+        openDeg: 30,
+        wristSway: 0,
+        emergencyPaused: false,
+        busy: false,
+      })
+    ).toBeNull();
+    // Brief dip below threshold (<500ms grace)
+    expect(
+      coach.onTick({
+        nowMs: 11_400,
+        tracked: true,
+        wrongHand: false,
+        assessment: false,
+        mode: "extension",
+        phase: "flexing",
+        isArmed: true,
+        targetAngle: 29,
+        flexDeg: 60,
+        openDeg: 30,
+        wristSway: 0,
+        emergencyPaused: false,
+        busy: false,
+      })
+    ).toBeNull();
+    // Back in zone at 2.1s total elapsed -> encouragement MUST fire
+    expect(
+      coach.onTick({
+        nowMs: 12_100,
+        tracked: true,
+        wrongHand: false,
+        assessment: false,
+        mode: "extension",
+        phase: "flexing",
+        isArmed: true,
+        targetAngle: 57,
+        flexDeg: 60,
+        openDeg: 30,
+        wristSway: 0,
+        emergencyPaused: false,
+        busy: false,
+      })?.clipId
+    ).toBe("encourage_almost");
+  });
 });

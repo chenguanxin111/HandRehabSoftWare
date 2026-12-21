@@ -128,9 +128,7 @@ export function VoiceStatusBar({
       : snapshot.voice === "connecting"
         ? "连接中"
         : voiceState.isListening
-          ? snapshot.engine === "realtime"
-            ? "全双工"
-            : "聆听中"
+          ? "聆听中"
           : voiceState.isSpeaking
             ? "播报中"
             : snapshot.voice === "fallback"

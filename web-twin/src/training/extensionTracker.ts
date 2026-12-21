@@ -345,7 +345,7 @@ export function resolveExtensionConfig(
   if (!plan?.userConfirmed || !plan.targetFlexionDeg || !plan.holdMs) {
     return GUIDED_EXTENSION_CONFIG;
   }
-  const flexTargetDeg = Math.max(20, Math.min(90, plan.targetFlexionDeg));
+  const flexTargetDeg = Math.max(45, Math.min(90, plan.targetFlexionDeg));
   return {
     ...GUIDED_EXTENSION_CONFIG, flexTargetDeg,
     repsPerSet: plan.repsPerSet ?? 3,

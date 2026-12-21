@@ -162,6 +162,7 @@ export function TableTennisGame({
   const desktop = useRef({ x: 0, y: 0, closed: false, power: 68 });
   const [understood, setUnderstood] = useState(false);
   const activeSpeechSourceRef = useRef<"none" | "coach" | "cloud_qa" | "pause">("none");
+  const speechSeqRef = useRef(0);
   const streamSpeakerRef = useRef<StreamingSpeaker | null>(null);
   const echoTimerRef = useRef<number | null>(null);
   const revealTimerRef = useRef<number | null>(null);
@@ -175,6 +176,7 @@ export function TableTennisGame({
   phaseRef.current = phase;
   const duplexRef = useRef(false);
   const setRealtimeMutedRef = useRef<(muted: boolean) => void>(() => {});
+  const flushRealtimeRef = useRef<() => void>(() => {});
   const lastCoachPlayAtRef = useRef(0);
   const lastWrongVoiceAtRef = useRef(0);
   const introSpokenRef = useRef(false);
@@ -241,6 +243,7 @@ export function TableTennisGame({
       text: string,
       options?: { clipId?: string; source?: "coach" | "cloud_qa" | "pause"; after?: () => void }
     ) => {
+      const seq = ++speechSeqRef.current;
       clearPlaybackTimers();
       streamSpeakerRef.current?.cancel();
       streamSpeakerRef.current = null;
@@ -251,6 +254,7 @@ export function TableTennisGame({
       }
       setPhase("speaking_ai");
       const done = () => {
+        if (seq !== speechSeqRef.current) return;
         if (options?.after) {
           activeSpeechSourceRef.current = "none";
           options.after();
@@ -281,10 +285,11 @@ export function TableTennisGame({
         return;
       }
       const curSrc = activeSpeechSourceRef.current;
+      if (curPhase === "speaking_ai" && curSrc !== "coach") return;
       if (curSrc === "cloud_qa" || curSrc === "pause") return;
       const nowMs = Date.now();
       if (curSrc === "coach") {
-        if (priority !== "phase" || nowMs - lastCoachPlayAtRef.current < 900) return;
+        if (priority !== "phase" || nowMs - lastCoachPlayAtRef.current < 1200) return;
       }
       lastCoachPlayAtRef.current = nowMs;
       setCaption(text);
@@ -297,6 +302,7 @@ export function TableTennisGame({
     clearPlaybackTimers();
     streamSpeakerRef.current?.cancel();
     streamSpeakerRef.current = null;
+    flushRealtimeRef.current();
     setRealtimeMutedRef.current(false);
     setVoice(false);
     stopSpeaking();
@@ -313,8 +319,9 @@ export function TableTennisGame({
       const text = risk ? pauseReply : "已暂停，点继续后可以继续训练。";
       setCaption(text);
       activeSpeechSourceRef.current = "pause";
+      const seq = ++speechSeqRef.current;
       playCoachClip(risk ? "emergency_stop" : "cmd_pause", text, () => {
-        if (activeSpeechSourceRef.current === "pause") {
+        if (seq === speechSeqRef.current && activeSpeechSourceRef.current === "pause") {
           activeSpeechSourceRef.current = "none";
         }
       });
@@ -330,7 +337,7 @@ export function TableTennisGame({
     sync();
     setEnded(true);
   }, [onBack, silence, sync, end]);
-  const { panel, setHealth, selector, cascade, duplex, setRealtimeMuted } = useTrainingVoice({
+  const { panel, setHealth, selector, cascade, duplex, setRealtimeMuted, flushRealtime } = useTrainingVoice({
     enabled: voice && active && !s.paused,
     context: { hand, mode: "table_tennis", stage: s.phase, completed: s.played, target: BALLS },
     disable: () => setVoice(false),
@@ -339,9 +346,20 @@ export function TableTennisGame({
     pause,
     reply: setCaption,
     user: setSpoken,
+    onRealtimeStart: () => {
+      speechSeqRef.current++;
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
+      streamSpeakerRef.current = null;
+      stopSpeaking();
+      flushRealtimeRef.current();
+      activeSpeechSourceRef.current = "none";
+      setRealtimeMutedRef.current(false);
+    },
   });
   duplexRef.current = duplex;
   setRealtimeMutedRef.current = setRealtimeMuted;
+  flushRealtimeRef.current = flushRealtime;
 
   const handleCloudQa = useCallback(
     async (question: string) => {
@@ -604,6 +622,7 @@ export function TableTennisGame({
       streamSpeakerRef.current?.cancel();
       sound.dispose();
       stopSpeaking();
+      flushRealtimeRef.current();
       stopHandsFreeListening();
     };
   }, [setHealth, clearPlaybackTimers]);
@@ -686,8 +705,9 @@ export function TableTennisGame({
       setCaption(text);
       activeSpeechSourceRef.current = "coach";
       lastCoachPlayAtRef.current = Date.now();
+      const seq = ++speechSeqRef.current;
       playCoachClip("cmd_resume_game", text, () => {
-        if (activeSpeechSourceRef.current === "coach") {
+        if (seq === speechSeqRef.current && activeSpeechSourceRef.current === "coach") {
           activeSpeechSourceRef.current = "none";
         }
       });
@@ -717,10 +737,12 @@ export function TableTennisGame({
       });
     },
     onInterruptCoach: () => {
+      speechSeqRef.current++;
       clearPlaybackTimers();
       streamSpeakerRef.current?.cancel();
       streamSpeakerRef.current = null;
       stopSpeaking();
+      flushRealtimeRef.current();
       activeSpeechSourceRef.current = "none";
       if (voiceRef.current) {
         if (duplexRef.current) setRealtimeMutedRef.current(false);

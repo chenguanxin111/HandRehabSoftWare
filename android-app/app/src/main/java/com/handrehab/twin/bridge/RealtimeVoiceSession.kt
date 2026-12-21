@@ -8,6 +8,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.SystemClock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -48,9 +49,15 @@ class RealtimeVoiceSession(private val emit: (String) -> Unit) {
     fun send(id: String, json: String) {
         val call = current?.takeIf { it.id == id && json.length <= 2048 } ?: return
         val parsed = runCatching { JSONObject(json) }.getOrNull()
-        if (parsed?.optString("type") == "local_mute") {
-            call.muted = parsed.optBoolean("muted", false)
-            return
+        when (parsed?.optString("type")) {
+            "local_mute" -> {
+                call.muted = parsed.optBoolean("muted", false)
+                return
+            }
+            "flush" -> {
+                call.flush()
+                return
+            }
         }
         call.socket?.send(json)
     }
@@ -72,6 +79,8 @@ class RealtimeVoiceSession(private val emit: (String) -> Unit) {
         val queue = LinkedBlockingQueue<Pair<Long, ByteString>>(120)
         @Volatile var epoch = 0L
         @Volatile var muted = false
+        @Volatile var playingUntilMs = 0L
+        @Volatile var pendingDone: JSONObject? = null
         @Volatile var player: AudioTrack? = null
         fun event(json: JSONObject) {
             val data = JSONObject.quote(json.put("clientId", id).toString())
@@ -82,11 +91,24 @@ class RealtimeVoiceSession(private val emit: (String) -> Unit) {
         fun flush() {
             epoch++
             queue.clear()
+            playingUntilMs = 0L
+            pendingDone = null
             runCatching { player?.apply { pause(); flush(); if (current === this@Call) play() } }
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            if (current === this && !queue.offer(epoch to bytes)) stop(id, "fallback")
+            if (current !== this) return
+            val now = SystemClock.elapsedRealtime()
+            val wasIdle = now >= playingUntilMs + DRAIN_MARGIN_MS && queue.isEmpty()
+            val durMs = bytes.size * 1000L / 48000L
+            playingUntilMs = maxOf(playingUntilMs, now) + durMs
+            if (!queue.offer(epoch to bytes)) {
+                stop(id, "fallback")
+                return
+            }
+            if (wasIdle) {
+                event(JSONObject().put("type", "audio_start"))
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -101,6 +123,12 @@ class RealtimeVoiceSession(private val emit: (String) -> Unit) {
                     }
                 }
                 "speech_started", "notice", "ui_command" -> flush()
+                "done" -> {
+                    if (queue.isNotEmpty() || SystemClock.elapsedRealtime() < playingUntilMs + DRAIN_MARGIN_MS) {
+                        pendingDone = data
+                        return
+                    }
+                }
                 "fallback" -> { stop(id, "fallback"); return }
             }
             if (current === this) event(data)
@@ -122,15 +150,27 @@ class RealtimeVoiceSession(private val emit: (String) -> Unit) {
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
             val minSize = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val out = AudioTrack.Builder().setAudioFormat(format)
-                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setBufferSizeInBytes(maxOf(4800, minSize)).setTransferMode(AudioTrack.MODE_STREAM).build()
             try {
                 player = out
                 out.play()
                 while (current === this) {
-                    val (seq, packet) = queue.take()
+                    val item = queue.poll(40, TimeUnit.MILLISECONDS)
+                    if (item == null) {
+                        val done = pendingDone
+                        if (done != null && queue.isEmpty() && SystemClock.elapsedRealtime() >= playingUntilMs + DRAIN_MARGIN_MS) {
+                            playingUntilMs = 0L
+                            pendingDone = null
+                            event(done)
+                        }
+                        continue
+                    }
+                    val (seq, packet) = item
                     val bytes = packet.toByteArray()
+                    val now = SystemClock.elapsedRealtime()
+                    playingUntilMs = maxOf(playingUntilMs, now + (bytes.size * 1000L / 48000L))
                     var offset = 0
                     while (offset < bytes.size && current === this && seq == epoch) {
                         val n = synchronized(this) {
@@ -151,7 +191,7 @@ class RealtimeVoiceSession(private val emit: (String) -> Unit) {
         private fun capture() {
             val mono = AudioFormat.CHANNEL_IN_MONO
             val pcm = AudioFormat.ENCODING_PCM_16BIT
-            val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000,
+            val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
                 mono, pcm, maxOf(12800, AudioRecord.getMinBufferSize(16000, mono, pcm)))
             val aec = runCatching { AcousticEchoCanceler.create(recorder.audioSessionId) }.getOrNull()
             val ns = runCatching { NoiseSuppressor.create(recorder.audioSessionId) }.getOrNull()
@@ -167,7 +207,7 @@ class RealtimeVoiceSession(private val emit: (String) -> Unit) {
                     val n = recorder.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
                     check(n > 0)
                     if (current !== this) break
-                    if (muted) {
+                    if (muted || SystemClock.elapsedRealtime() < playingUntilMs + DRAIN_MARGIN_MS) {
                         preRoll.clear()
                         silence = 48001
                         continue
@@ -195,5 +235,9 @@ class RealtimeVoiceSession(private val emit: (String) -> Unit) {
                 recorder.release()
             }
         }
+    }
+
+    companion object {
+        private const val DRAIN_MARGIN_MS = 220L
     }
 }

@@ -205,6 +205,7 @@ export function OrchardHarvestGame({
   const releaseGuardRef = useRef<number | null>(null);
   const cloudOnlineRef = useRef(false);
   const activeSpeechSourceRef = useRef<"none" | "coach" | "cloud_qa" | "pause">("none");
+  const speechSeqRef = useRef(0);
   const lastCoachPlayAtRef = useRef(0);
   const lastWrongVoiceMsRef = useRef(0);
   const unalignedSinceRef = useRef<number | null>(null);
@@ -220,6 +221,7 @@ export function OrchardHarvestGame({
   const coachVoiceEnabledRef = useRef(coachVoiceEnabled);
   coachVoiceEnabledRef.current = coachVoiceEnabled;
   const setRealtimeMutedRef = useRef<(muted: boolean) => void>(() => {});
+  const flushRealtimeRef = useRef<() => void>(() => {});
 
   const pausedRef = useRef(false);
   pausedRef.current = paused || emergencyPaused;
@@ -309,6 +311,7 @@ export function OrchardHarvestGame({
   const voiceGeneration = useRef(0);
   const pauseSession = useCallback((risk: boolean) => {
     voiceGeneration.current++;
+    const seq = ++speechSeqRef.current;
     emergencyPausedRef.current = true;
     pauseAt.current ??= Date.now();
     micBeforePauseRef.current = !risk && companionEnabledRef.current;
@@ -318,13 +321,14 @@ export function OrchardHarvestGame({
     clearPlaybackTimers();
     streamSpeakerRef.current?.cancel();
     stopSpeaking();
+    flushRealtimeRef.current();
     setRealtimeMutedRef.current(false);
     const text = risk ? pauseReply : "已暂停，点继续后可以继续训练。";
     setAiReplyText(text);
     setCompanionError(null);
     activeSpeechSourceRef.current = "pause";
     playCoachClip(risk ? "emergency_stop" : "cmd_pause", text, () => {
-      if (activeSpeechSourceRef.current === "pause") {
+      if (seq === speechSeqRef.current && activeSpeechSourceRef.current === "pause") {
         activeSpeechSourceRef.current = "none";
       }
     });
@@ -342,16 +346,26 @@ export function OrchardHarvestGame({
       setAiReplyText("");
     }
   }, [frozen]);
-  const { setHealth: setVoiceHealth, cascade, duplex, selector: voiceSelector, panel, setRealtimeMuted } = useTrainingVoice({
+  const { setHealth: setVoiceHealth, cascade, duplex, selector: voiceSelector, panel, setRealtimeMuted, flushRealtime } = useTrainingVoice({
     enabled: companionEnabled && !frozen,
     context: { hand: expectedHand, mode: "orchard", stage, angle: flexDeg ?? undefined, completed: harvested, target: targetApples },
     disable: () => setCompanionEnabled(false),
     phase: setCompanionPhase, error: setCompanionError, pause: pauseSession,
-    reply: setAiReplyText, user: setLastUserSpeech
+    reply: setAiReplyText, user: setLastUserSpeech,
+    onRealtimeStart: () => {
+      speechSeqRef.current++;
+      clearPlaybackTimers();
+      streamSpeakerRef.current?.cancel();
+      streamSpeakerRef.current = null;
+      stopSpeaking();
+      activeSpeechSourceRef.current = "none";
+      setRealtimeMutedRef.current(false);
+    },
   });
   const duplexRef = useRef(false);
   duplexRef.current = duplex;
   setRealtimeMutedRef.current = setRealtimeMuted;
+  flushRealtimeRef.current = flushRealtime;
 
   const speakShortWithEchoGate = useCallback(
     (
@@ -362,6 +376,7 @@ export function OrchardHarvestGame({
         source?: "coach" | "cloud_qa" | "pause";
       }
     ) => {
+      const seq = ++speechSeqRef.current;
       clearPlaybackTimers();
       streamSpeakerRef.current?.cancel();
       streamSpeakerRef.current = null;
@@ -378,6 +393,7 @@ export function OrchardHarvestGame({
       );
 
       const onFinished = () => {
+        if (seq !== speechSeqRef.current) return;
         if (options?.nextPhaseAfter === "paused") {
           activeSpeechSourceRef.current = "none";
           setCompanionEnabled(false);
@@ -411,10 +427,11 @@ export function OrchardHarvestGame({
         return;
       }
       const curSrc = activeSpeechSourceRef.current;
+      if (phase === "speaking_ai" && curSrc !== "coach") return;
       if (curSrc === "cloud_qa" || curSrc === "pause") return;
       const now = Date.now();
       if (curSrc === "coach") {
-        if (priority !== "phase" || now - lastCoachPlayAtRef.current < 900) return;
+        if (priority !== "phase" || now - lastCoachPlayAtRef.current < 1200) return;
       }
       lastCoachPlayAtRef.current = now;
       setLastUserSpeech("");
@@ -544,6 +561,7 @@ export function OrchardHarvestGame({
       streamSpeakerRef.current?.cancel();
       streamSpeakerRef.current = null;
       stopSpeaking();
+      flushRealtimeRef.current();
       stopHandsFreeListening();
       audio.dispose();
       androidHostActions.setCaptureActive(false);
@@ -1128,8 +1146,11 @@ export function OrchardHarvestGame({
       stopHandsFreeListening();
       setRealtimeMutedRef.current(false);
       activeSpeechSourceRef.current = "coach";
+      const seq = ++speechSeqRef.current;
       completionTimerRef.current = window.setTimeout(doneNav, 3200);
-      const ok = playCoachClip("orchard_done", doneText, doneNav);
+      const ok = playCoachClip("orchard_done", doneText, () => {
+        if (seq === speechSeqRef.current) doneNav();
+      });
       if (!ok) doneNav();
       return () => {
         if (completionTimerRef.current !== null) {
@@ -1489,8 +1510,9 @@ export function OrchardHarvestGame({
               setAiReplyText(text);
               activeSpeechSourceRef.current = "coach";
               lastCoachPlayAtRef.current = Date.now();
+              const seq = ++speechSeqRef.current;
               playCoachClip("cmd_resume_game", text, () => {
-                if (activeSpeechSourceRef.current === "coach") {
+                if (seq === speechSeqRef.current && activeSpeechSourceRef.current === "coach") {
                   activeSpeechSourceRef.current = "none";
                 }
               });
@@ -1519,8 +1541,9 @@ export function OrchardHarvestGame({
             setAiReplyText(text);
             activeSpeechSourceRef.current = "coach";
             lastCoachPlayAtRef.current = Date.now();
+            const seq = ++speechSeqRef.current;
             playCoachClip("cmd_resume_game", text, () => {
-              if (activeSpeechSourceRef.current === "coach") {
+              if (seq === speechSeqRef.current && activeSpeechSourceRef.current === "coach") {
                 activeSpeechSourceRef.current = "none";
               }
             });

@@ -171,6 +171,15 @@ function armSafetyTimer(clean: string): void {
   }, estimateSpeechMs(clean) * 1.5 + 3000);
 }
 
+/** `<audio>` 元素兜底复位（防止 WebView 切换音频焦点时漏发 `onended` 导致永久锁死）。 */
+function armDurationTimer(ms: number): void {
+  clearSafetyTimer();
+  safetyTimer = window.setTimeout(() => {
+    safetyTimer = null;
+    currentFinish?.();
+  }, Math.max(2500, Math.min(25000, Math.round(ms))));
+}
+
 function stopCloudAudio(): void {
   const audio = cloudAudio;
   const url = cloudAudioUrl;
@@ -302,10 +311,16 @@ function playCloudAudio(blob: Blob, clean: string): void {
     const audio = new Audio(url);
     cloudAudio = audio;
     cloudAudioUrl = url;
+    audio.onloadedmetadata = () => {
+      if (token === speakToken && Number.isFinite(audio.duration) && audio.duration > 0) {
+        armDurationTimer(audio.duration * 1000 + 1500);
+      }
+    };
     audio.onended = () => {
       if (token === speakToken) currentFinish?.();
     };
     audio.onerror = fallbackToLocal;
+    armSafetyTimer(clean);
     audio.play().catch(fallbackToLocal);
   } catch {
     fallbackToLocal();
@@ -399,6 +414,11 @@ export function playCoachClip(
     cloudAudio = audio;
     cloudAudioUrl = null;
     setSpeaking(true);
+    audio.onloadedmetadata = () => {
+      if (token === speakToken && Number.isFinite(audio.duration) && audio.duration > 0) {
+        armDurationTimer(audio.duration * 1000 + 1500);
+      }
+    };
     audio.onended = () => {
       if (token === speakToken) currentFinish?.();
     };
@@ -412,6 +432,7 @@ export function playCoachClip(
       setSpeaking(false);
       speakText(fallbackText, cb);
     };
+    armSafetyTimer(clean);
     audio.play().catch(() => {
       if (token !== speakToken) return;
       stopCloudAudio();

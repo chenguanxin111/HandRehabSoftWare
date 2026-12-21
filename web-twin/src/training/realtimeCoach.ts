@@ -186,8 +186,12 @@ export class RealtimeCoachEngine {
   private wrongHandSince: number | null = null;
   private wristSwaySince: number | null = null;
   private almostSince: number | null = null;
+  private almostOutSince: number | null = null;
   private openAlmostSince: number | null = null;
+  private openAlmostOutSince: number | null = null;
+  private openResetSince: number | null = null;
   private pinchAlmostSince: number | null = null;
+  private pinchAlmostOutSince: number | null = null;
   private sfFrameSince: number | null = null;
 
   private flexNudgeFired = false;
@@ -201,6 +205,8 @@ export class RealtimeCoachEngine {
   static readonly WRIST_SWAY_THRESHOLD = 0.085;
   static readonly WRIST_SWAY_DWELL_MS = 1_400;
   static readonly ALMOST_DWELL_MS = 2_000;
+  static readonly ALMOST_DIP_GRACE_MS = 500;
+  static readonly OPEN_RESET_DWELL_MS = 800;
   static readonly OPEN_ALMOST_DWELL_MS = 2_000;
   static readonly SF_ALMOST_DWELL_MS = 2_000;
   static readonly SF_FRAME_DWELL_MS = 1_200;
@@ -210,8 +216,12 @@ export class RealtimeCoachEngine {
     this.wrongHandSince = null;
     this.wristSwaySince = null;
     this.almostSince = null;
+    this.almostOutSince = null;
     this.openAlmostSince = null;
+    this.openAlmostOutSince = null;
+    this.openResetSince = null;
     this.pinchAlmostSince = null;
+    this.pinchAlmostOutSince = null;
     this.sfFrameSince = null;
     this.flexNudgeFired = false;
     this.openNudgeFired = false;
@@ -614,15 +624,25 @@ export class RealtimeCoachEngine {
     const openDeg = input.openDeg ?? 28;
 
     // 4. 五指伸展：握拳中途 2 秒差一点加油 / 伸掌中途 2 秒差一点加油
+    //    容忍临界抖动（不因短暂越过 flexDeg 或 <500ms 回落而清空计时）
     if (mode === "extension" && targetAngle !== null) {
       const isOpeningPhase = phase === "flexed" || phase === "extending";
       if (!isOpeningPhase) {
         this.openAlmostSince = null;
+        this.openAlmostOutSince = null;
+        if (targetAngle <= openDeg) {
+          this.openResetSince ??= nowMs;
+          if (nowMs - this.openResetSince >= RealtimeCoachEngine.OPEN_RESET_DWELL_MS) {
+            this.flexNudgeFired = false;
+          }
+        } else {
+          this.openResetSince = null;
+        }
         const inFlexAlmost =
           isArmed !== false &&
-          targetAngle >= Math.max(openDeg + 4, flexDeg * 0.45) &&
-          targetAngle < flexDeg;
+          targetAngle >= Math.max(openDeg + 4, flexDeg * 0.45);
         if (inFlexAlmost && !this.flexNudgeFired) {
+          this.almostOutSince = null;
           this.almostSince ??= nowMs;
           if (!busy && nowMs - this.almostSince >= RealtimeCoachEngine.ALMOST_DWELL_MS) {
             this.almostSince = null;
@@ -631,13 +651,20 @@ export class RealtimeCoachEngine {
             const v = this.pickVariant("ext_almost_flex", EXT_ALMOST_FLEX_POOL);
             return { ...v, badge: "动作加油", priority: "nudge" };
           }
-        } else if (!inFlexAlmost) {
-          this.almostSince = null;
+        } else if (!inFlexAlmost && this.almostSince !== null) {
+          this.almostOutSince ??= nowMs;
+          if (nowMs - this.almostOutSince >= RealtimeCoachEngine.ALMOST_DIP_GRACE_MS) {
+            this.almostSince = null;
+            this.almostOutSince = null;
+          }
         }
       } else {
         this.almostSince = null;
-        const inOpenAlmost = targetAngle > openDeg && targetAngle <= flexDeg * 0.92;
+        this.almostOutSince = null;
+        this.openResetSince = null;
+        const inOpenAlmost = targetAngle > openDeg;
         if (inOpenAlmost && !this.openNudgeFired) {
+          this.openAlmostOutSince = null;
           this.openAlmostSince ??= nowMs;
           if (!busy && nowMs - this.openAlmostSince >= RealtimeCoachEngine.OPEN_ALMOST_DWELL_MS) {
             this.openAlmostSince = null;
@@ -646,22 +673,34 @@ export class RealtimeCoachEngine {
             const v = this.pickVariant("ext_almost_open", EXT_ALMOST_OPEN_POOL);
             return { ...v, badge: "伸展加油", priority: "nudge" };
           }
-        } else if (!inOpenAlmost) {
-          this.openAlmostSince = null;
+        } else if (!inOpenAlmost && this.openAlmostSince !== null) {
+          this.openAlmostOutSince ??= nowMs;
+          if (nowMs - this.openAlmostOutSince >= RealtimeCoachEngine.ALMOST_DIP_GRACE_MS) {
+            this.openAlmostSince = null;
+            this.openAlmostOutSince = null;
+          }
         }
       }
       return null;
     }
 
-    // 5. 单指屈伸：弯曲中途 2 秒差一点加油
+    // 5. 单指屈伸：弯曲中途 2 秒差一点加油（容忍临界抖动与短暂回落）
     if (mode === "single_finger" && targetAngle !== null) {
       const isOpeningPhase = phase === "flexed" || phase === "extending";
+      if (!isOpeningPhase && targetAngle <= openDeg) {
+        this.openResetSince ??= nowMs;
+        if (nowMs - this.openResetSince >= RealtimeCoachEngine.OPEN_RESET_DWELL_MS) {
+          this.flexNudgeFired = false;
+        }
+      } else {
+        this.openResetSince = null;
+      }
       const inSfAlmost =
         !isOpeningPhase &&
         isArmed !== false &&
-        targetAngle >= Math.max(openDeg + 4, flexDeg * 0.45) &&
-        targetAngle < flexDeg;
+        targetAngle >= Math.max(openDeg + 4, flexDeg * 0.45);
       if (inSfAlmost && !this.flexNudgeFired) {
+        this.almostOutSince = null;
         this.almostSince ??= nowMs;
         if (!busy && nowMs - this.almostSince >= RealtimeCoachEngine.SF_ALMOST_DWELL_MS) {
           this.almostSince = null;
@@ -670,17 +709,22 @@ export class RealtimeCoachEngine {
           const v = this.pickVariant("sf_almost", SF_ALMOST_POOL);
           return { ...v, badge: "单指加油", priority: "nudge" };
         }
-      } else if (!inSfAlmost) {
-        this.almostSince = null;
+      } else if (!inSfAlmost && this.almostSince !== null) {
+        this.almostOutSince ??= nowMs;
+        if (nowMs - this.almostOutSince >= RealtimeCoachEngine.ALMOST_DIP_GRACE_MS) {
+          this.almostSince = null;
+          this.almostOutSince = null;
+        }
       }
       return null;
     }
 
-    // 6. 拇指对指：接近但尚未轻触，2 秒加油
+    // 6. 拇指对指：接近但尚未轻触，2 秒加油（容忍短暂抖动）
     if (mode === "pinch" && pinchRatio != null) {
       const inPinchAlmost =
-        pinchRatio > pinchMaxRatio && pinchRatio <= pinchMaxRatio * 1.8;
+        pinchRatio > pinchMaxRatio && pinchRatio <= pinchMaxRatio * 1.85;
       if (inPinchAlmost && !this.pinchNudgeFired) {
+        this.pinchAlmostOutSince = null;
         this.pinchAlmostSince ??= nowMs;
         if (!busy && nowMs - this.pinchAlmostSince >= RealtimeCoachEngine.PINCH_ALMOST_DWELL_MS) {
           this.pinchAlmostSince = null;
@@ -689,8 +733,12 @@ export class RealtimeCoachEngine {
           const v = this.pickVariant("pinch_almost", PINCH_ALMOST_POOL);
           return { ...v, badge: "对指加油", priority: "nudge" };
         }
-      } else if (!inPinchAlmost) {
-        this.pinchAlmostSince = null;
+      } else if (!inPinchAlmost && this.pinchAlmostSince !== null) {
+        this.pinchAlmostOutSince ??= nowMs;
+        if (nowMs - this.pinchAlmostOutSince >= RealtimeCoachEngine.ALMOST_DIP_GRACE_MS) {
+          this.pinchAlmostSince = null;
+          this.pinchAlmostOutSince = null;
+        }
       }
     }
 
