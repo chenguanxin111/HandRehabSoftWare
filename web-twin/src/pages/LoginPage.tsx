@@ -176,7 +176,7 @@ export function LoginPage({
 
       <p className="login-footer-note">
         <ShieldCheck size={14} />
-        本系统仅用于居家康复辅助训练，不构成医疗诊断
+        您的手部康复智能陪伴伙伴
       </p>
     </div>
   );

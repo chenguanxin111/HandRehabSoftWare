@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { buildPersonalizedIntroCue } from "../src/training/personalizedGreeting";
+import {
+  buildAssistantWelcomeGreeting,
+  buildPersonalizedIntroCue,
+  buildPostSessionEncouragement,
+} from "../src/training/personalizedGreeting";
 import type { HandBaseline } from "../src/training/baselineStore";
 import type { LocalSessionRecord } from "../src/types/protocol";
 
@@ -120,5 +124,105 @@ describe("buildPersonalizedIntroCue", () => {
     });
     expect(res.isPersonalized).toBe(false);
     expect(res.fallbackClipId).toBe("sf_intro_3");
+  });
+});
+
+describe("buildPostSessionEncouragement", () => {
+  it("returns gentle rest-first care when fatigue is high", () => {
+    const current = makeRecord({
+      sessionId: "curr",
+      createdAt: 200,
+      fingerRom: [30, 65, 70, 60, 50],
+    });
+    const res = buildPostSessionEncouragement({
+      hand: "right",
+      assessment: current.assessment,
+      completedReps: 4,
+      targetReps: 6,
+      fatigue: 4,
+      previousRecords: [],
+    });
+    expect(res.tone).toBe("care");
+    expect(res.tag).toBe("先歇一歇");
+    expect(res.spokenText).toContain(res.title);
+  });
+
+  it("celebrates improvement over previous same-hand record", () => {
+    const prev = makeRecord({
+      sessionId: "prev",
+      createdAt: 100,
+      fingerRom: [25, 58, 66, 55, 48],
+    });
+    prev.assessment.overall = 72;
+    const current = makeRecord({
+      sessionId: "curr",
+      createdAt: 200,
+      fingerRom: [26, 62, 76, 60, 52],
+    });
+    current.assessment.overall = 78;
+    const res = buildPostSessionEncouragement({
+      hand: "right",
+      assessment: current.assessment,
+      completedReps: 6,
+      targetReps: 6,
+      fatigue: 2,
+      previousRecords: [prev],
+    });
+    expect(res.tone).toBe("celebrate");
+    expect(res.tag).toBe("稳步进步中");
+    expect(res.body).toContain("中指");
+    expect(res.body).toContain("大拇指");
+  });
+
+  it("gives warm completion praise mentioning strong and weak fingers", () => {
+    const current = makeRecord({
+      sessionId: "curr",
+      createdAt: 200,
+      fingerRom: [24, 62, 76, 60, 52],
+    });
+    const res = buildPostSessionEncouragement({
+      hand: "right",
+      assessment: current.assessment,
+      completedReps: 6,
+      targetReps: 6,
+      fatigue: 1,
+      previousRecords: [],
+    });
+    expect(res.tone).toBe("warm");
+    expect(res.tag).toBe("今日打卡完成");
+    expect(res.body).toContain("中指");
+    expect(res.body).toContain("大拇指");
+  });
+});
+
+describe("buildAssistantWelcomeGreeting", () => {
+  it("remembers prior session fingers warmly", () => {
+    const res = buildAssistantWelcomeGreeting({
+      hand: "right",
+      baseline: null,
+      records: [
+        makeRecord({
+          sessionId: "latest",
+          createdAt: 200,
+          fingerRom: [22, 62, 78, 60, 52],
+        }),
+      ],
+    });
+    expect(res.badge).toContain("右手");
+    expect(res.headline).toBe("嗨，欢迎回来");
+    expect(res.message).toContain("中指");
+    expect(res.message).toContain("大拇指");
+    expect(res.quickPrompts).toContain("最近练得有点累，帮我打打气");
+  });
+
+  it("returns warm first-time greeting when history is empty", () => {
+    const res = buildAssistantWelcomeGreeting({
+      hand: "left",
+      baseline: null,
+      records: [],
+    });
+    expect(res.badge).toContain("左手");
+    expect(res.headline).toBe("手部康复小助手");
+    expect(res.message).toContain("一步一步慢慢来");
   });
 });

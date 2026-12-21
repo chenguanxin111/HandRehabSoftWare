@@ -12,11 +12,15 @@ import {
   Bot,
   Check,
   ChevronLeft,
+  Heart,
   Info,
   RotateCcw,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 
-import { playCoachClip, stopSpeaking } from "../adapters/voiceBridge";
+import { playCoachClip, speakText, stopSpeaking } from "../adapters/voiceBridge";
+import { buildPostSessionEncouragement } from "../training/personalizedGreeting";
 import { BottomSheet, InfoList } from "../components/BottomSheet";
 import {
   buildShortRecommendations,
@@ -98,6 +102,7 @@ export function SettlementReportPage({
   const [honestyOpen, setHonestyOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+  const [encouragementSpeaking, setEncouragementSpeaking] = useState(false);
 
   // 刚完成一个训练环节进入结算页时，按所处环节播报对应预制百炼暖声引导（避免最后一步还说“下一组”）
   useEffect(() => {
@@ -178,7 +183,7 @@ export function SettlementReportPage({
   const focusLabel =
     enrichedAssessment.weakestFinger >= 0
       ? `重点：${FINGER_NAMES_ZH[enrichedAssessment.weakestFinger]}`
-      : "仅为本次画面估计";
+      : "五指表现均衡";
   const isMock = enrichedAssessment.dataHonesty.sourcesUsed.includes("mock_glove") ||
     Boolean(pending?.frames.some(frame => frame.source === "mock_glove"));
   if (isMock || (run && (enrichedAssessment.dataHonesty.sourcesUsed.length !== 1 || !["vision_rear", "vision_front"].includes(enrichedAssessment.dataHonesty.sourcesUsed[0]))) || (pending && !pending.frames.length) || !enrichedAssessment.dataHonesty.sourcesUsed.length) {
@@ -192,6 +197,30 @@ export function SettlementReportPage({
 
   const session = pending ?? fallbackRecord!;
   const { completedReps, targetReps } = session;
+  const encouragement = buildPostSessionEncouragement({
+    hand: sessionHand,
+    assessment: enrichedAssessment,
+    completedReps,
+    targetReps,
+    fatigue,
+    stopReason: run?.stop,
+    previousRecords: existingRecords.filter(
+      (r) => r.sessionId !== enrichedAssessment.sessionId
+    ),
+  });
+  const handleToggleEncouragementSpeak = () => {
+    if (encouragementSpeaking) {
+      stopSpeaking();
+      setEncouragementSpeaking(false);
+      return;
+    }
+    stopSpeaking();
+    setEncouragementSpeaking(true);
+    const started = speakText(encouragement.spokenText, () =>
+      setEncouragementSpeaking(false)
+    );
+    if (!started) setEncouragementSpeaking(false);
+  };
   const sources = enrichedAssessment.dataHonesty.sourcesUsed;
   const sourceLabel = sources.map(v => v === "vision_front" ? "前置摄像头" :
     v === "vision_rear" ? "后置摄像头" : "来源未核实").join("、");
@@ -304,12 +333,34 @@ export function SettlementReportPage({
           <div>{run.flexDeg ? run.sets + " 组 × " + run.reps + " 次 · 组间 " + run.restMs/1000 + "s" : "每指 " + run.reps + " 次"}
            {" · "}有效上限 {run.limitMs/1000}s · 追踪中断 {run.interruptions} 次</div>
         </section>}
+        <section
+          className={`p4-care-banner is-${encouragement.tone}`}
+          aria-label="AI 暖心鼓励"
+        >
+          <div className="p4-care-head">
+            <span className="p4-care-tag">
+              <Heart size={13} />
+              {encouragement.tag}
+            </span>
+            <button
+              type="button"
+              className="p4-care-speak"
+              onClick={handleToggleEncouragementSpeak}
+              aria-label={encouragementSpeaking ? "停止朗读鼓励语" : "朗读鼓励语"}
+            >
+              {encouragementSpeaking ? <VolumeX size={13} /> : <Volume2 size={13} />}
+              <span>{encouragementSpeaking ? "停止" : "朗读"}</span>
+            </button>
+          </div>
+          <h3>{encouragement.title}</h3>
+          <p>{encouragement.body}</p>
+        </section>
         <SessionSummary data={{
           sessionId: enrichedAssessment.sessionId, revision: 1, kind: completedReps ? "valid" : "insufficient",
           hand: sessionHand, finger: targetFinger ?? null, taskLabel, sourceLabel, completedReps, targetReps,
           activeDurationMs: run?.activeMs ?? enrichedAssessment.durationSec * 1000,
           stopReason: stop ?? (completedReps >= targetReps ? "已达到本轮目标" : "本轮目标未完成"),
-          qualityNote: "记录仅反映画面中的任务表现，不能用于判断恢复程度。",
+          qualityNote: null,
           uncountedReasons: pending?.uncountedReasons ?? enrichedAssessment.singleFinger?.uncountedReasons ?? [], syncStatusLabel: pending ? upload || (run ? "保存中" : "待保存") :
             enrichedAssessment.syncStatus === "synced" ? "已同步" : "本机记录",
         }} canSubmitFeedback={false} onIntent={() => undefined} />
@@ -487,7 +538,7 @@ export function SettlementReportPage({
             },
             {
               label: "评估范围",
-              value: "仅描述可见动作，不能推断临床量表分数",
+              value: "基于端侧视觉追踪实时记录动作表现",
             },
             {
               label: "同步状态",
@@ -498,7 +549,6 @@ export function SettlementReportPage({
         />
         <p className="sheet-note">
           {enrichedAssessment.dataHonesty.note}
-          仅供观察本次动作，不能替代临床评估。
         </p>
       </BottomSheet>
     </div>

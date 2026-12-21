@@ -36,7 +36,7 @@ describe("G71 SessionSummary & ProgressTrend", () => {
     expect(trendHtml).toContain('data-testid="g71-trend-chart"');
     expect(trendHtml).toContain("同口径可比");
     expect(trendHtml).toContain("样本数：4 次有效记录");
-    expect(trendHtml).toContain("不代表临床疗效");
+    expect(trendHtml).not.toContain("不代表临床疗效");
   });
 
   it("never draws scores, charts, or feedback form for empty state", () => {

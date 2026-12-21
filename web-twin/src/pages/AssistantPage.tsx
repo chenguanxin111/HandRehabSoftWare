@@ -115,13 +115,8 @@ import {
   loadSessionRecords,
 } from "../storage/localArchive";
 import { handLabelZh, loadBaseline } from "../training/baselineStore";
+import { buildAssistantWelcomeGreeting } from "../training/personalizedGreeting";
 import type { RehabPrescription, TrainingHand } from "../types/protocol";
-
-const STARTER_PROMPTS = [
-  "早上起来手有点僵，练前该怎么放松？",
-  "用大白话帮我看看最近的训练记录",
-  "今天只有 5 分钟，帮我安排轻松练习",
-] as const;
 
 const VOICE_QUICK_PHRASES = [
   "今天只有三分钟，帮我安排训练方案",
@@ -190,6 +185,10 @@ export function AssistantPage({
     [handRecords]
   );
   const baseline = useMemo(() => loadBaseline(hand), [hand]);
+  const welcomeGreeting = useMemo(
+    () => buildAssistantWelcomeGreeting({ hand, baseline, records: allRecords }),
+    [hand, baseline, allRecords]
+  );
 
   const [, refreshPreferences] = useState(0);
   const [expandedCiteMsgId, setExpandedCiteMsgId] = useState<string | null>(null);
@@ -1120,13 +1119,13 @@ export function AssistantPage({
           <section className="p5a-hero-card" aria-label="手部康复小助手">
             <div className="p5a-hero-kicker">
               <Sparkles size={14} />
-              <span>手部康复百科 · {handLabelZh(hand)}</span>
+              <span>{welcomeGreeting.badge}</span>
             </div>
             <div className="p5a-hero-inner">
-              <h2>手部康复小助手</h2>
-              <p>随时聊聊动作要领、日常放松，或让我陪你看看最近的练习情况。</p>
+              <h2>{welcomeGreeting.headline}</h2>
+              <p>{welcomeGreeting.message}</p>
               <div className="p5a-hero-prompts">
-                {STARTER_PROMPTS.map((prompt) => (
+                {welcomeGreeting.quickPrompts.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
@@ -1995,7 +1994,7 @@ export function AssistantPage({
           <p className="sheet-note">
             说明：新安装默认直连云服务器，4G/5G 或任意 WiFi
             下开箱即连。插数据线联调时在电脑执行 <code>adb reverse tcp:8000 tcp:8000</code>{" "}
-            并选择「USB 本地调试」即可免 WiFi 直连。所有建议仅供居家康复参考，不构成医疗诊断。
+            并选择「USB 本地调试」即可免 WiFi 直连。
           </p>
         </div>
       </BottomSheet>

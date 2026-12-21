@@ -61,7 +61,6 @@ const views = [
   "知识图谱",
   "知识库",
 ];
-const colours = ["#2864ef", "#f8a445", "#9863ed", "#e46a98", "#46a6e9"];
 const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 const loginAllowed = local || location.protocol === "https:";
 const preview =
@@ -103,8 +102,6 @@ const btn = (act, name, param = "", cls = "") =>
 const empty = (s) => `<div class="empty">${esc(s)}</div>`;
 const card = (title, content, extra = "") =>
   `<section class="card"><div class="between"><h2>${esc(title)}</h2>${extra}</div>${content}</section>`;
-const cards = (items) =>
-  `<div class="cards">${items.map(([title, v, desc], i) => `<div class="stat-card"><div class="stat-icon">${icon([1, 7, 6, 9][i], 26)}</div><div><span>${title}</span><strong>${v}</strong>${desc ? `<small>${desc}</small>` : ""}</div></div>`).join("")}</div>`;
 const table = (head, body) =>
   body.length
     ? `<div class="table"><table><thead><tr>${head.map((x) => `<th>${x}</th>`).join("")}</tr></thead><tbody>${body.map((row) => `<tr>${row.map((v) => `<td>${v}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
@@ -126,10 +123,11 @@ let user,
   uid = "",
   hand = "right",
   view = 0,
-  topic = "tracking",
+  topic = "pace",
   seq = 0;
 const panel = $("#panel");
-const msg = (s) => ($("#message").textContent = s);
+const msg = (s) =>
+  (($("#drawer[open] [role=status]") || $("#message")).textContent = s);
 async function api(path, body) {
   if (preview) {
     if (body || !Object.hasOwn(sample, path)) throw Error("演示模式仅供浏览");
@@ -220,7 +218,7 @@ const patientPath = () => encodeURIComponent(uid) + "/" + hand;
 function toolbar() {
   $("#title").textContent = views[view];
   $("#eyebrow").textContent =
-    preview || user?.username === "studio_demo" ? "演示数据" : "";
+    !preview && user?.username === "studio_demo" ? "演示数据" : "";
   document.body.dataset.view = view;
   $("nav").innerHTML = views
     .map((label, i) =>
@@ -236,6 +234,7 @@ function toolbar() {
           uid,
         )}</select>${["left", "right"].map((h) => btn("hand", side(h), h, h === hand ? "on" : "")).join("")}`
       : "") +
+    (view === 1 && uid ? btn("inspect", "训练明细") : "") +
     (view === 0 && overview.isAdmin && !preview
       ? btn("account", "＋ 新建训练账号")
       : "") +
@@ -286,13 +285,19 @@ async function show(next = view) {
       graph,
       library,
     ][view]();
+    if ([1, 2, 3].includes(view)) {
+      panel.insertAdjacentHTML(
+        "beforeend",
+        `<dialog id="drawer"><div class="between"><h2></h2>${btn("close", "关闭")}</div><div role="status"></div><div id="content"></div></dialog>`,
+      );
+    }
     if (view === 0) {
       const modal = $("#drawer");
       modal.onclose = () => modal.querySelector("#content").replaceChildren();
       modal.oncancel = (e) => {
         if (modal.querySelector("#issue button:disabled")) e.preventDefault();
       };
-      chooseFinger(1);
+      chooseFinger(profile?.story?.focus ?? 1);
       renderHand($("#twin"), hand === "left", chooseFinger);
     }
     if (preview) {
@@ -363,24 +368,86 @@ function historyLine() {
  <path d="${path} V78 H4 Z" fill="url(#mist)"/><path d="${path}" fill="none" stroke="#69e9ff" stroke-width="2.3"/>
  ${pts.map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${i === pts.length - 1 ? 3.8 : 2}" fill="#dbffff"><title>${values[i]} 分</title></circle>`).join("")}</svg>`;
 }
+// Display-only examples. Never attach these messages to a reviewed plan.
+const support = {
+  lost: {
+    label: "上次有追踪中断",
+    tone: "温和引导",
+    focus: "先稳住取景，减轻中断带来的挫败感",
+    lines: [
+      "上次画面断过，别着急。今天先让整只手都出现在画面里。",
+      "画面跟丢了也没关系，停一下，看看指尖还在不在画面里。",
+      "辛苦了，漏记的动作不用急着补。先放松一下手。",
+    ],
+  },
+  partial: {
+    label: "上次未完成任务",
+    tone: "小步鼓励",
+    focus: "肯定已完成的动作，淡化次数压力",
+    lines: [
+      "最近有些练习没做完，今天我们先专心做眼前这一下。",
+      "每一次认真尝试都算数，不用赶进度。",
+      "谢谢你今天的投入。还有没做完的也没关系，说说现在的感受吧。",
+    ],
+  },
+  done: {
+    label: "上次完整达标",
+    tone: "积极肯定",
+    focus: "肯定稳定表现，保持熟悉的节奏",
+    lines: [
+      "最近一周有记录的目标都达到了，今天就按熟悉的节奏来。",
+      "做得好，留意每次张开和合拢的感觉。",
+      "这一组结束了，给自己一点掌声。现在感觉累吗？",
+    ],
+  },
+  rest: {
+    tone: "安心陪伴",
+    focus: "先倾听不适，暂停训练提醒",
+    lines: [
+      "看到你的反馈了，今天先不着急练。现在感觉怎么样？",
+      "如果正在练，先停下来。谢谢你及时说出感受。",
+      "今天就先到这里，不需要补做。请把现在的感受告诉复核人员。",
+    ],
+  },
+  initial: {
+    tone: "轻松熟悉",
+    focus: "先了解感受，逐步熟悉训练流程",
+    lines: [
+      "今天感觉怎么样？我们先一起看看示范。",
+      "不用和别人比，按自己的节奏来。",
+      "谢谢你愿意尝试，愿意说说哪里最费力吗？",
+    ],
+  },
+};
+
+const hasDraft = (kind) =>
+  detail.reviews.some((r) => r.state === "draft" && r.proposal.kind === kind);
+
+function companion() {
+  if (preview && profile.story)
+    return {
+      tone: "温和鼓励",
+      lines: [
+        "上次您的中指表现很棒！今天咱们慢慢来，多照顾一下拇指。",
+        "就差一点啦！别急，给拇指一点时间，按自己的节奏来。",
+        "这一组辛苦啦！放松一下手，今天的每一点进步都值得开心。",
+      ],
+    };
+  const w = profile.week;
+  if (hasDraft("risk") || w.fatigue >= 4) return support.rest;
+  if (hasDraft("tracking") || w.interruptions) return support.lost;
+  if (w.attempts > w.achieved) return support.partial;
+  return w.attempts ? support.done : support.initial;
+}
+
 function dashboard() {
+  const strategy = uid ? companion() : null;
   const d = overview,
     ps = d.patients,
     review =
       detail?.reviews?.find((r) => r.state === "draft") || detail?.reviews?.[0],
     pr = review?.proposal;
-  const diff = [
-    ["restSec", "组间休息", "s"],
-    ["repsPerSet", "每组次数", "次"],
-    ["durationSec", "训练时长", "s"],
-    ["holdMs", "动作保持", "ms"],
-  ].find(
-    ([k]) =>
-      review?.state === "draft" &&
-      detail.active?.[k] != null &&
-      pr?.parameters?.[k] != null &&
-      pr.parameters[k] !== detail.active[k],
-  );
+  const diff = adjustments(review);
   const insight = pr
     ? kinds[pr.kind] || "方案分析"
     : uid
@@ -418,8 +485,10 @@ function dashboard() {
   </div>
   <div class="inference">
    <div class="beacon">${icon(6, 25)} 智能体洞察</div>
-   <h2>${esc(insight)}</h2><p>${esc(text)}</p>
-   ${diff ? `<div class="propose"><span>${diff[1]}</span><b>${esc(detail.active[diff[0]])}${diff[2]}</b>${icon(10, 25)}<strong>${esc(pr.parameters[diff[0]])}${diff[2]}</strong></div>` : ""}
+   <h2>${profile?.story ? "拇指活动度偏弱<br>建议温和强化" : esc(insight)}</h2>
+   <p>${profile?.story ? "中指表现出色，拇指还需多一点耐心。" : esc(text)}</p>
+   ${diff.map(changeLine).join("")}
+   ${strategy ? voiceBubble(strategy) : ""}
    ${uid ? `<button class="advance" data-act="view" data-val="2">${review?.state === "draft" ? "复核调整方案" : "查看决策记录"} ${icon(10, 20)}</button>` : '<a class="advance" href="?demo=1" target="_blank" rel="noopener">浏览演示案例 →</a>'}
    ${pr?.kind && Object.hasOwn(kinds, pr.kind) ? btn("reason", "查看决策路径  ↗", pr.kind, "reason") : ""}
   </div></div>
@@ -489,112 +558,6 @@ function directory() {
      .join("") || empty("暂无分析记录"),
  )}</div>`;
 }
-function radar(scores) {
-  const points = (n, i) => [
-    183 + Math.sin((i * 2 * Math.PI) / 5) * n,
-    136 - Math.cos((i * 2 * Math.PI) / 5) * n,
-  ];
-  const polygon = (r) =>
-    [0, 1, 2, 3, 4].map((i) => points(r[i], i).join(",")).join(" ");
-  const values = Object.values(labels);
-  if (!scores || !Object.keys(labels).every((k) => scores[k] != null))
-    return empty("暂无完整的开合五维记录");
-  return `<svg viewBox="0 0 366 270" class="chart" role="img" aria-label="开合五维评分">${[20, 40, 60, 80, 100].map((n) => `<polygon points="${polygon(Array(5).fill(n))}" stroke="#dbe5e6" fill="none"/>`).join("")}
- <polygon points="${polygon(Object.keys(labels).map((k) => scores[k]))}" fill="#4f83ff" fill-opacity=".16" stroke="#2563eb" stroke-width="2"/>
- ${values
-   .map((v, i) => {
-     const [x, y] = points(128, i);
-     return `<text x="${x}" y="${y + 5}" text-anchor="middle">${v} ${Math.round(scores[Object.keys(labels)[i]])}</text>`;
-   })
-   .join("")}</svg>`;
-}
-function curve(rows) {
-  if (rows.length < 2) return empty("再完成一次同版训练后查看趋势");
-  const axes = Object.keys(labels);
-  return `<svg viewBox="0 0 450 220" class="chart" role="img" aria-label="近30天开合评分，按训练顺序显示">
- ${[0, 25, 50, 75, 100].map((n) => `<path d="M35 ${185 - n * 1.65}H435" stroke="#e0e9ec"/><text x="3" y="${189 - n * 1.65}">${n}</text>`).join("")}
- ${axes.map((k, i) => `<path d="${rows.map((r, j) => (r.scores[k] == null ? "" : (j && rows[j - 1].scores[k] != null ? "L" : "M") + (35 + (j * 400) / (rows.length - 1)) + " " + (185 - r.scores[k] * 1.65))).join(" ")}" stroke="${colours[i]}" stroke-width="2.6" fill="none"/>`).join("")}
- <text x="35" y="209">${date(rows[0].at)}</text><text x="435" y="209" text-anchor="end">${date(rows.at(-1).at)}</text></svg>
- <div class="legend">${axes.map((k, i) => `<span><svg width="9" height="9"><circle cx="4.5" cy="4.5" r="4" fill="${colours[i]}"/></svg>${labels[k]}</span>`).join("")}</div>`;
-}
-function comparison(f) {
-  if (!f) return "";
-  return `<div class="note">方案对比 · V${f.fromVersion} → V${f.toVersion}，各取最近 ${f.samples} 次开合。达标 ${f.before.achieved} → ${f.after.achieved} 次，追踪中断 ${f.before.interruptions} → ${f.after.interruptions} 次。</div>`;
-}
-function portrait() {
-  const p = profile,
-    t = p.trend,
-    m = p.month,
-    w = p.week;
-  return (
-    cards([
-      ["近 7 天", w.count + " 次", "目标达成 " + pct(w.achieved, w.attempts)],
-      ["近 30 天", m.count + " 次", "目标达成 " + pct(m.achieved, m.attempts)],
-      [
-        "有效训练",
-        m.timed ? Math.round(m.seconds / 60) + " 分钟" : "—",
-        "近 30 天 · " + m.timed + " 条计时记录",
-      ],
-      ["平均疲劳", num(m.fatigue, " / 5"), "近 30 天"],
-    ]) +
-    `<div class="between"><h2>AI 训练小结</h2>${btn("view", "查看方案 →", 2, "solid")}</div><div class="note">${esc(p.summary)}</div>${comparison(p.followup)}
- <div class="columns">${card("最近一次开合评分", radar(p.latest?.scores), badge(date(p.latest?.at), "muted"))}
- ${card("开合表现趋势", curve(p.curve), badge(t.version ? "V" + t.version + " · " + source(t.source) : "暂无版本"))}</div>
- <div class="columns">${card(
-   "分指活动度",
-   table(
-     ["手指", "最近一次", "近 7 天均值", "此前 23 天"],
-     ["拇指", "食指", "中指", "无名指", "小指"].map((n, i) => [
-       n,
-       num(p.latest?.fingers[i], "°"),
-       num(t.now.fingers[i], "°"),
-       num(t.before.fingers[i], "°"),
-     ]),
-   ),
- )}
- ${card(
-   "五维变化",
-   table(
-     ["指标", "近 7 天", "此前 23 天", "变化"],
-     Object.keys(labels).map((k) => [
-       labels[k],
-       num(t.now.axes[k]),
-       num(t.before.axes[k]),
-       num(t.changes[k]),
-     ]),
-   ),
- )} </div>
- <details class="info"><summary>数据范围</summary><p>同版本、同镜头、同校准的开合训练，近 7 天 ${t.recent} 次，此前 23 天 ${t.prior} 次。</p></details>
- ${card(
-   "历次方案执行",
-   table(
-     [
-       "版本",
-       "任务",
-       "镜头",
-       "校准",
-       "次数",
-       "目标达成",
-       "中断",
-       "平均疲劳",
-       "最近执行",
-     ],
-     p.versions.map((v) => [
-       "V" + v.version,
-       v.task === "twin_extension" ? "开合" : "对指",
-       source(v.source),
-       date(v.calibration),
-       v.count,
-       pct(v.achieved, v.attempts),
-       v.interruptions,
-       num(v.fatigue),
-       date(v.last),
-     ]),
-   ),
- )}
- ${p.similar ? `<div class="note">相似案例 · ${esc(p.similar.label)}，两种提示下的达标人数分别为 ${p.similar.counts.map((c) => c.join("/")).join(" 和 ")}。</div>` : ""}`
-  );
-}
 const fields = {
   targetFlexionDeg: ["握拳角度 °", 20, 90],
   holdMs: ["保持 ms", 200, 3000],
@@ -614,7 +577,7 @@ function docs(list) {
     )
     .join("");
 }
-function decisions() {
+function reviewDetails() {
   const list = detail.reviews.filter((r) => r.state !== "obsolete");
   return (
     card(
@@ -625,7 +588,6 @@ function decisions() {
     (list
       .map((r, i) => {
         const q = r.proposal,
-          a = vals(r.basis?.active),
           b = vals(r.plan || q.parameters),
           draft = r.state === "draft";
         return card(
@@ -634,17 +596,12 @@ function decisions() {
 
  ${q.kind === "risk" ? badge("已阻止下发", "risk") : ""}
 
+ ${adjustments(r).map(changeLine).join("")}
  ${
-   q.parameters
-     ? table(
-         ["参数", "调整前", "智能体建议", "实际下发"],
-         Object.entries(fields).map(([k, [n]]) => [
-           n,
-           num(a[k]),
-           num(q.parameters[k]),
-           r.plan ? num(b[k]) : "—",
-         ]),
-       )
+   r.plan
+     ? `<p>实际下发 · ${Object.entries(fields)
+         .map(([k, [n]]) => n + " " + esc(num(b[k])))
+         .join("　")}</p>`
      : ""
  }
  <details class="info"><summary>查看分析依据</summary>
@@ -672,139 +629,12 @@ function decisions() {
       .join("") || empty("暂无建议。训练回传后将自动分析。")) +
     card(
       "操作记录",
-      table(
-        ["时间", "事件", "版本"],
-        detail.audit.slice(0, 12).map((a) => [
-          date(a.at),
-          esc(
-            states[a.action] ||
-              {
-                read: "查看档案",
-                portrait: "查看画像",
-                analyze: "生成建议",
-                result: "结果回传",
-              }[a.action] ||
-              a.action,
-          ),
-          num(a.version),
-        ]),
-      ),
-    )
-  );
-}
-function rates(item) {
-  return study.cues
-    .map(
-      (cue, i) =>
-        `<div class="list"><b>${i ? "B" : "A"} · ${esc(cue)}</b>${item.counts ? `<progress max="1" value="${item.rates[i]}"></progress><small>达标 ${item.counts[i].join("/")} 人 · 估计达标率 ${(100 * item.rates[i]).toFixed(1)}%</small>` : ""}</div>`,
-    )
-    .join("");
-}
-function learning() {
-  const t = study.trial;
-  return `<div class="note">${
-    study.groups.some((g) => g.candidate != null)
-      ? study.groups
-          .filter((g) => g.candidate != null)
-          .map(
-            (g) =>
-              `${esc(g.label)}的患者，使用提示 ${g.candidate ? "B" : "A"} 时达标比例更高。`,
-          )
-          .join(" ")
-      : "比较两种提示语下的训练表现。"
-  }</div>
- <div class="columns">${card(
-   "跟练提示试点",
-   rates(t) +
-     (t.version
-       ? `<p>V${t.version} · ${side(t.group.split("/")[0])} / ${source(t.group.split("/")[1])} · ${t.preferred == null ? "等概率分配" : "优先 " + (t.preferred ? "B" : "A")}</p>
- ${!t.counts ? "<p>样本积累中</p>" : ""}
- ${t.candidate != null ? btn("promote", "批准优先 " + (t.candidate ? "B" : "A"), t.candidate, "solid") : ""} ${btn("stop", "回退至默认提示", "", "warn")}`
-       : `<div class="row"><select id="group" aria-label="试点范围">${options(["right", "left"].flatMap((h) => ["vision_front", "vision_rear"].map((s) => [h + "/" + s, side(h) + " · " + source(s)])))}</select>${btn("start", "批准对比试点", "", "solid")}</div>`),
- )}
- ${card(
-   "相似案例",
-   study.groups
-     .map(
-       (g, i) => `<div class="list"><h3>${esc(g.label)}</h3>${rates(g)}
- ${g.candidate != null && !study.policies.some((p) => p.trial === g.trial && p.context === g.context && ["live", "paused"].includes(p.state)) ? btn("approve", "批准此类案例优先 " + (g.candidate ? "B" : "A"), i, "solid") : ""}</div>`,
-     )
-     .join("") || empty("暂无可比案例"),
- )}</div>
- ${card(
-   "分组策略",
-   table(
-     ["策略", "所属试点", "上次表现", "优先提示", "启用后达标", "状态", ""],
-     study.policies.map((p, i) => [
-       "S" + p.id,
-       "V" + p.trial,
-       p.label,
-       p.arm ? "B" : "A",
-       p.outcomes ? p.outcomes.join("/") : "—",
-       state(p.state),
-       ["live", "paused"].includes(p.state)
-         ? btn("rollback", "回退", i, "warn")
-         : "—",
-     ]),
-   ),
- )}
- ${card(
-   "试点历史",
-   table(
-     ["版本", "生效范围", "启用时间", "状态"],
-     study.history.map((t) => [
-       "V" + t.version,
-       side(t.groupName.split("/")[0]) +
-         " · " +
-         source(t.groupName.split("/")[1]),
-       date(t.created),
-       state(t.state),
-     ]),
-   ),
- )}
- <details class="info"><summary>查看统计方法</summary><p>每组至少 5 名自愿参与者，每人计一次。达标要求完成任务、无追踪中断且未报告高疲劳。估计达标率为（达标人数 + 1）÷（人数 + 2）。差值达到 10 个百分点可建议调整提示语。</p><p>相似案例按上次训练表现分组，比较同侧、同镜头、同算法、个人校准一致时，首次换方案后的结果。</p></details>`;
-}
-function graph() {
-  const get = (id) => kb.nodes.find((n) => n.id === id);
-  const signal = "signal:" + topic;
-  const action = kb.edges.find((e) => e.source === signal).target;
-  const metrics = kb.edges
-    .filter((e) => e.target === signal)
-    .map((e) => get(e.source));
-  const references = kb.edges
-    .filter((e) => e.source === action)
-    .map((e) => get(e.target));
-  const branches = (count, start, end, inward) =>
-    Array.from({ length: count }, (_, i) => {
-      const y = 200 + (i - (count - 1) / 2) * 72;
-      const a = inward ? y : 200,
-        b = inward ? 200 : y,
-        m = (start + end) / 2;
-      return `<path d="M${start} ${a} C${m} ${a},${m} ${b},${end} ${b}"/>`;
-    }).join("");
-  const routes =
-    branches(metrics.length, 132, 410, true) +
-    branches(1, 410, 680, true) +
-    branches(references.length, 680, 1014, false);
-  return (
-    `<section class="synapse"><div class="between"><h2>决策路径</h2><span>${kb.nodes.length} 个节点 · ${kb.edges.length} 条关系</span></div>
-   <div class="topics">${kb.nodes
-     .filter((n) => n.type === "signal")
-     .map((n) =>
-       btn("topic", n.label, n.id.slice(7), n.id === signal ? "on" : ""),
-     )
-     .join("")}</div>
-   <div class="flow"><svg preserveAspectRatio="none" viewBox="0 0 1200 400" aria-hidden="true">
-   <g>${routes}</g><g class="traces">${routes}</g></svg>
-   <div class="inputs">${metrics.map((n) => `<div>${esc(n.label)}</div>`).join("")}</div>
-   <div class="orb"><span>识别信号</span>${esc(get(signal).label)}</div>
-   <div class="orb action"><span>建议行动</span>${esc(get(action).label)}</div>
-   <div class="refs">${references.map((n) => btn("doc", n.label, n.id)).join("")}</div>
-   </div></section>` +
-    card(
-      "依据与适用范围",
-      references
-        .map((n) => docCard(kb.documents.find((d) => d.id === n.id)))
+      detail.audit
+        .slice(0, 12)
+        .map(
+          (a) =>
+            `<div class="list">${date(a.at)}　${esc(states[a.action] || { read: "查看档案", portrait: "查看画像", analyze: "生成建议", result: "结果回传" }[a.action] || a.action)} ${a.version ? "V" + a.version : ""}</div>`,
+        )
         .join(""),
     )
   );
@@ -874,6 +704,23 @@ document.addEventListener("click", async (e) => {
   const button = e.target.closest("[data-act]");
   if (!button) return;
   const { act, val } = button.dataset;
+  if (act === "inspect") {
+    const modal = $("#drawer");
+    modal.querySelector("h2").textContent = views[view];
+    modal.querySelector("[role=status]").textContent = "";
+    $("#content").innerHTML = [
+      null,
+      profileDetails,
+      reviewDetails,
+      trialDetails,
+    ][view]();
+    if (preview)
+      modal
+        .querySelectorAll("form,[data-act=analyze],[data-act=revoke]")
+        .forEach((el) => el.remove());
+    modal.showModal();
+    return;
+  }
   if (act === "finger") return chooseFinger(+val);
   if (act === "directory" || act === "account") {
     const modal = $("#drawer");
@@ -974,7 +821,7 @@ async function openSample() {
   $("#login").hidden = true;
   $("#app").hidden = false;
   $("#logout").hidden = true;
-  $("#identity").innerHTML = "演示数据";
+  $("#identity").textContent = "样本库";
   panel.innerHTML = empty("正在加载案例…");
   try {
     const response = await fetch("./sample.json", { cache: "no-store" });

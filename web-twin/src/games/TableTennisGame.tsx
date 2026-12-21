@@ -872,7 +872,7 @@ export function TableTennisGame({
                 ? "已保存到游戏档案"
                 : saved === false
                   ? "保存失败，请检查存储空间"
-                  : "仅记录游戏表现，击球力度不代表肌力"}
+                  : "本局游戏表现已统计，可保存到康复档案"}
           </small>
           {isAndroidHost && !saved && (
             <button

@@ -1,0 +1,632 @@
+/* Studio occupies one viewport on the presentation display. */
+body[data-view]:not([data-view="0"], [data-view="5"]) #app main {
+  max-width: 2020px;
+  padding: 2vh 5vw;
+}
+body[data-view] header {
+  margin-bottom: 1vh;
+}
+body[data-view="0"] #app main {
+  padding-bottom: 0;
+}
+body[data-view="0"] .atlas {
+  min-height: calc(100svh - 204px);
+}
+.stage {
+  --glass: linear-gradient(122deg, #1a427040, #151d5055);
+  --rim: 1px solid #7db8ff30;
+  height: calc(95svh - 136px);
+  min-height: 620px;
+  font-size: clamp(16px, 1.04vw, 22px);
+  color: #e8f5ff;
+}
+.stage h2 {
+  font-size: 1.23em;
+  letter-spacing: 0.04em;
+}
+.stage small {
+  color: #9cbbe2;
+  font-size: 0.76em;
+  font-weight: 400;
+  margin-left: 0.65em;
+}
+.stage section {
+  min-width: 0;
+  min-height: 0;
+}
+.stage button:not(.solid, .topics button) {
+  background: transparent;
+  color: #91d9ff;
+  border: none;
+}
+.stage button:hover {
+  text-shadow: 0 0 12px #40caff;
+}
+.aura {
+  filter: drop-shadow(0 0 6px currentColor);
+}
+.stage svg text {
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+.wave {
+  width: 42%;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.whisper,
+.comment {
+  background: linear-gradient(110deg, #1765a446, #5345ae36);
+  border: 1px solid #7ebaff44;
+  box-shadow:
+    inset 0 1px #aeecff12,
+    0 9px 44px #275fff11;
+  border-radius: 20px 20px 20px 4px;
+  padding: 1em 1.2em;
+  font-size: clamp(16px, 1vw, 21px);
+  line-height: 1.7;
+}
+.whisper {
+  margin-top: 1.5em;
+}
+.whisper b {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #80ebff;
+  margin-bottom: 0.5em;
+}
+.inference h2 {
+  font-size: clamp(28px, 2.22vw, 48px);
+}
+.inference .advance {
+  margin-top: 24px;
+}
+.adjust {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.68em;
+  color: #b3cbea;
+  margin: 1em 0;
+}
+.adjust b,
+.adjust strong {
+  font:
+    500 1.95em/1.15 "Segoe UI",
+    sans-serif;
+}
+.adjust strong {
+  color: #77f2ff;
+  text-shadow: 0 0 24px #47cdff75;
+}
+.adjust svg:last-child {
+  width: 100%;
+  height: 18px;
+  filter: drop-shadow(0 0 5px #5eceff88);
+}
+.inference .adjust {
+  font-size: clamp(15px, 1.05vw, 22px);
+}
+.inference .adjust svg:last-child,
+#drawer .adjust svg:last-child {
+  display: none;
+}
+#drawer {
+  width: min(920px, 92vw);
+}
+body[data-view="0"] #drawer {
+  width: min(1450px, 94vw);
+}
+.portrait {
+  display: grid;
+  grid-template-columns: 38% 60%;
+  gap: 2%;
+}
+.thermal,
+.analysis {
+  display: grid;
+  min-height: 0;
+}
+.thermal {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: 3vh 1vw;
+  background: radial-gradient(ellipse, #0762b03b, transparent 70%);
+  border-right: var(--rim);
+}
+.anatomy {
+  width: 100%;
+  height: 100%;
+}
+.key {
+  display: flex;
+  justify-content: center;
+  gap: 2em;
+  color: #57efd6;
+}
+.key span:nth-child(2) {
+  color: #ffc366;
+}
+.key span:last-child {
+  color: #ff807b;
+}
+.analysis {
+  grid-template-rows: 41% auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 2vh;
+}
+.gauges,
+.plots {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.dial {
+  --accent: #59e6ff;
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  min-height: 0;
+}
+.lilac {
+  --accent: #ad93ff;
+}
+.mint {
+  --accent: #5deac9;
+}
+.dial > div {
+  position: relative;
+  height: 72%;
+  aspect-ratio: 1;
+  max-width: 100%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle, #215f9d52, transparent 68%);
+}
+.dial svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  fill: none;
+}
+.dial strong {
+  color: #f0faff;
+  font:
+    550 2.7em "Segoe UI",
+    sans-serif;
+  letter-spacing: -0.04em;
+  text-shadow: 0 0 25px var(--accent);
+}
+.dial i {
+  font:
+    400 0.44em "Segoe UI",
+    sans-serif;
+  color: var(--accent);
+}
+.dial b {
+  color: #eef6ff;
+  font-size: 1.13em;
+  margin: 0.25em 0;
+}
+.dial span {
+  font-size: 0.9em;
+}
+.comment {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  padding: 0.8em 1.3em;
+  color: #cefaff;
+}
+.plots {
+  grid-template-columns: 46% 54%;
+}
+.plots section {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding: 1em;
+}
+.plots h2 {
+  font-size: 1.1em;
+}
+.plots svg {
+  width: 100%;
+  height: 100%;
+  fill: #c5e1ff;
+  font-size: 17px;
+}
+.plots .aura {
+  color: #38caff;
+}
+.plots small {
+  color: #a9c2ff;
+}
+.decisions {
+  display: grid;
+  grid-template-rows: 57% 11% 30%;
+  align-content: center;
+}
+.pipeline {
+  display: grid;
+  grid-template-columns: 27% 8% 30% 8% 27%;
+  align-items: center;
+}
+.pipeline section {
+  height: 95%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  align-items: center;
+  background: radial-gradient(ellipse, #134f974d, transparent 72%);
+}
+.pipeline h2 i {
+  font: 500 1em "Segoe UI";
+  color: #62dcff;
+  margin-right: 0.35em;
+}
+.stream {
+  width: 100%;
+  height: 50px;
+  overflow: visible;
+}
+.stream .traces {
+  stroke-dasharray: 35 176;
+}
+.signals {
+  width: 85%;
+}
+.signals > div {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  align-items: center;
+  padding: 0.8em 0;
+}
+.signals span {
+  grid-column: 1/-1;
+  color: #a5bfec;
+}
+.signals b {
+  font-size: 2.35em;
+  font-weight: 500;
+  text-shadow: 0 0 24px #6aaaff77;
+}
+.signals svg {
+  width: 100%;
+  color: #72e4ff;
+}
+.pipeline .model,
+.voices section,
+.evidence {
+  border: var(--rim);
+  border-radius: 1.6em;
+  background: var(--glass);
+  box-shadow:
+    inset 0 0 55px #4767ff10,
+    0 20px 56px #02081b4d;
+}
+.pipeline .model {
+  border-color: #55d4ff66;
+  background:
+    radial-gradient(ellipse at 50% 0, #226fb852, transparent 73%), var(--glass);
+}
+.tuning {
+  width: 80%;
+  font-size: 1.15em;
+  text-align: center;
+}
+.tuning .adjust {
+  justify-content: space-between;
+}
+.device {
+  width: min(10vw, 18vh);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  color: #82f1ff;
+  border-radius: 50%;
+  border: 2px solid #6fcfff;
+  background: radial-gradient(circle, #164382, #122f63 58%, #2174b9);
+  box-shadow:
+    0 0 42px #3783fa88,
+    inset 0 0 30px #64caffaa;
+  outline: 1px dashed #6896ea;
+  outline-offset: 11px;
+}
+.pipeline .solid {
+  font-size: 1em;
+  border-radius: 2em;
+  padding: 0.75em 2.4em;
+  box-shadow: 0 0 30px #346bff55;
+}
+.voice-head {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+}
+.voice-head span:last-child {
+  margin-left: auto;
+  font-size: 0.88em;
+  color: #a4bfe1;
+}
+.voices {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.6vw;
+}
+.voices section {
+  padding: 1.7em;
+  color: #79dfff;
+  border-bottom-left-radius: 5px;
+}
+.voices section:nth-child(2) {
+  color: #c1a2ff;
+  background: linear-gradient(120deg, #6548be3d, #1d204c55);
+}
+.voices section:last-child {
+  color: #70efde;
+  background: linear-gradient(120deg, #13607355, #14234f55);
+}
+.voices b {
+  font-size: 1.15em;
+}
+.voices svg {
+  float: right;
+  filter: drop-shadow(0 0 8px currentColor);
+}
+.voices p {
+  color: #e3efff;
+  font-size: 1.1em;
+  margin-top: 1.1em;
+}
+.learning {
+  display: grid;
+  grid-template-rows: 55% 42%;
+  gap: 3%;
+}
+.duel {
+  display: grid;
+  grid-template-columns: 36% 28% 36%;
+  text-align: center;
+}
+.duel .dial {
+  height: 88%;
+}
+.duel .dial strong {
+  font-size: 3.4em;
+}
+.duel p {
+  color: #c7d8f2;
+  font-size: 0.96em;
+}
+.gain {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse, #2461c044, transparent 70%);
+  color: #c5daff;
+}
+.gain strong {
+  font: 550 4.7em/1.45 "Segoe UI";
+  letter-spacing: -0.05em;
+  color: #71f2ff;
+  text-shadow: 0 0 40px #3ad9ff80;
+}
+.gain button {
+  margin-top: 1.1em;
+}
+.transfer {
+  display: grid;
+  grid-template-columns: 26% 12% 24% 12% 26%;
+  align-items: center;
+  text-align: center;
+}
+.transfer h2 {
+  font-size: 1em;
+  color: #a8c2ee;
+}
+.transfer div {
+  display: flex;
+  justify-content: space-evenly;
+  align-items: center;
+  border-radius: 80px;
+  padding: 0.72em 0;
+  border: 1px solid #609afa49;
+  background: linear-gradient(95deg, #203b7455, #23366966);
+  font-size: 1.06em;
+}
+.transfer div:nth-child(5n + 3) {
+  color: #cbbcff;
+  background: #6546ca28;
+  border-color: #ae84ff55;
+}
+.transfer div:nth-child(5n) {
+  background: #0d647333;
+  border-color: #52ded344;
+}
+.transfer strong {
+  color: #6aeede;
+  font: 550 1.52em "Segoe UI";
+}
+.transfer small {
+  font: 400 0.55em "Microsoft YaHei";
+}
+.galaxy {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.galaxy .topics {
+  margin: 0;
+  justify-content: space-between;
+}
+.cosmos {
+  display: grid;
+  grid-template-columns: 77% 23%;
+  align-items: center;
+  min-height: 0;
+}
+.cosmos > svg {
+  width: 100%;
+  height: 100%;
+  fill: #e6f6ff;
+  text-anchor: middle;
+  overflow: visible;
+  background: radial-gradient(ellipse, #1b509150, transparent 67%);
+}
+.evidence {
+  padding: 1.5em;
+  backdrop-filter: blur(16px);
+}
+.evidence p {
+  color: #9abbe4;
+}
+.evidence p b {
+  font: 500 2em "Segoe UI";
+  color: #72eaff;
+}
+.stage .evidence button {
+  width: 100%;
+  padding: 1.15em 0;
+  border-top: var(--rim);
+  border-radius: 0;
+  text-align: left;
+  font-size: 0.94em;
+}
+.evidence span {
+  display: block;
+  margin-top: 0.6em;
+  color: #bacfee;
+  font-size: 0.91em;
+  line-height: 1.7;
+}
+@media (max-height: 850px) and (min-width: 1101px) {
+  .stage {
+    font-size: 1.02vw;
+    min-height: 550px;
+  }
+  .inference {
+    padding-block: 12px;
+  }
+  .inference h2 {
+    margin: 10px 0;
+  }
+  .inference .adjust {
+    margin: 0.6em 0;
+  }
+  .whisper {
+    margin-top: 1em;
+    padding: 0.7em 1em;
+  }
+  .voices section {
+    padding: 1.2em;
+  }
+}
+@media (max-width: 1100px) {
+  .stage {
+    height: auto;
+    min-height: 0;
+  }
+  .portrait,
+  .pipeline,
+  .decisions,
+  .learning,
+  .cosmos,
+  .voices,
+  .duel {
+    display: block;
+  }
+  .thermal {
+    border: 0;
+  }
+  .anatomy {
+    max-height: 65vh;
+  }
+  .analysis {
+    grid-template-rows: auto;
+  }
+  .dial > div {
+    height: auto;
+    width: min(90%, 220px);
+  }
+  .pipeline section,
+  .voices section,
+  .voice-head,
+  .gain {
+    padding: 1em;
+    margin: 1em 0;
+    gap: 1em;
+  }
+  .device {
+    width: 120px;
+    margin: 1em;
+  }
+  .pipeline .stream {
+    display: none;
+  }
+  .tuning,
+  .signals {
+    width: min(100%, 430px);
+  }
+  .transfer {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    font-size: 12px;
+    margin-block: 24px;
+  }
+  .transfer svg,
+  .transfer i {
+    display: none;
+  }
+  .transfer div {
+    flex-direction: column;
+    border-radius: 15px;
+  }
+  .cosmos > svg {
+    height: auto;
+  }
+}
+@media (max-width: 650px) {
+  .plots {
+    display: block;
+  }
+  .dial strong {
+    font-size: 1.65em;
+  }
+  .gauges {
+    font-size: 12px;
+  }
+  .voice-head span:last-child {
+    display: none;
+  }
+  .comment svg {
+    display: none;
+  }
+  .signals b {
+    font-size: 2em;
+  }
+  .tuning .adjust {
+    font-size: 0.85em;
+  }
+  .cosmos {
+    overflow: auto;
+  }
+  .cosmos > svg {
+    min-width: 760px;
+  }
+  .evidence {
+    position: sticky;
+    left: 0;
+  }
+}
+
+.tuning.triple {
+  font-size: 0.92em;
+}
+.tuning.triple .adjust {
+  margin: 0.5em 0;
+}
+#drawer [role="status"]:not(:empty) {
+  color: #ffd598;
+  padding: 0.6em;
+}

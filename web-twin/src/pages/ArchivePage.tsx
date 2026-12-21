@@ -661,7 +661,7 @@ export function ArchivePage({
           </div>
         </div>
         <p className="p6-sub-hint" style={{ marginTop: 8 }}>
-          仅统计真实视觉记录；不从总分反推临床分期或医疗量表分值。
+          已自动汇总您的真实训练记录，方便持续观察每一步变化。
         </p>
       </section>
 
@@ -897,7 +897,7 @@ export function ArchivePage({
           ]}
         />
         <p className="sheet-note">
-          所有记录仅反映画面中的训练表现，不映射临床分期或医疗量表分值，不构成医疗诊断。
+          所有记录均按左右手与训练项目清晰归档，方便您随时回顾每一步进步。
         </p>
       </BottomSheet>
 

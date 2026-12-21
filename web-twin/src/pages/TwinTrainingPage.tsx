@@ -469,7 +469,7 @@ export function TwinTrainingPage({
       window.clearTimeout(releaseGuardRef.current);
       releaseGuardRef.current = null;
     }
-  }, []);
+  }, [clearIntroFollowup]);
 
   /** 半双工放开 VAD（带 450ms / 150ms 尾音回声保护），恢复免提或全双工上行。 */
   const releaseEchoGate = useCallback(() => {
@@ -2278,7 +2278,7 @@ export function TwinTrainingPage({
                 ]
           }
         />
-        <p className="sheet-note">仅供居家康复参考，不构成医疗诊断。</p>
+        <p className="sheet-note">练习以舒适不痛为先，循序渐进效果更好。</p>
         <div className="sheet-footer-links">
           <button
             type="button"

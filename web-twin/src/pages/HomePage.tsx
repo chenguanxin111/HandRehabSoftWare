@@ -808,7 +808,7 @@ export function HomePage({
             { label: "方案来源", value: "支持 AI 康复管家个性化定制与云端同步" },
           ]}
         />
-        <p className="sheet-note">仅供居家康复参考，不构成医疗诊断；如有疼痛请立即停止。</p>
+        <p className="sheet-note">练习以舒适不痛为先，如有明显不适请立即暂停休息。</p>
         <div className="sheet-footer-links">
           <button
             type="button"

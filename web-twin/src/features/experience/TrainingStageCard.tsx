@@ -149,7 +149,7 @@ export function TrainingStageCard({
           {snapshot.sessionId ? `会话 ${snapshot.sessionId}` : "无活动会话"} · v
           {snapshot.revision}
         </span>
-        <span>仅供参考 · 非医疗诊断</span>
+        <span>居家轻松跟练</span>
       </footer>
     </section>
   );

@@ -338,7 +338,7 @@ export function SessionSummary({
 
       <footer className="exp-g71-footer">
         <span>{handFingerLabel}</span>
-        <span>仅作练习记录 · 非医疗诊断</span>
+        <span>每一次坚持都在积累进步</span>
       </footer>
     </section>
   );

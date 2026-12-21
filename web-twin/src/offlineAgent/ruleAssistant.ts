@@ -30,7 +30,7 @@ function product(id: string): KnowledgeCitation {
 export const OFFLINE_KNOWLEDGE_BASE = ["extension","tracking","safety","pinch"].map(product);
 
 export const SAFETY_NOTICE_ZH =
-  "本建议仅供居家康复与手部日常养护参考，不构成医疗诊断；若出现刺痛、麻木或抽筋请立即停止休息。";
+  "练习以舒适不痛为先，若出现刺痛、麻木或抽筋请立即停止休息。";
 
 /** 安全护栏：限制目标角度 [20°, 90°]，高疲劳（>= 4）或疼痛信号强制降载。 */
 export function applySafetyGuard(
@@ -261,7 +261,7 @@ export function buildReportExplainOfflineReply(
     id,
     role: "assistant",
     sourceLabel: "离线规则",
-    text: `给您用大白话讲讲最近这次**${handZh}**报告（综合 **${Math.round(latestAssessment.overall)} 分**）：\n1. **活动幅度**：${weakSentence}。\n2. **动作顺滑度**：${smoothTip}。\n3. **手腕稳定度**：${compTip}。\n4. **参考提示**：量表映射仅作居家趋势参考，不代替医院诊断；纯视觉模式未接入实体手套张力数据。`,
+    text: `给您用大白话讲讲最近这次**${handZh}**报告（综合 **${Math.round(latestAssessment.overall)} 分**）：\n1. **活动幅度**：${weakSentence}。\n2. **动作顺滑度**：${smoothTip}。\n3. **手腕稳定度**：${compTip}。\n4. **暖心鼓励**：坚持练习本身就非常棒，按自己舒服的节奏稳步推进就好～`,
     planCard: plan,
     citations: [OFFLINE_KNOWLEDGE_BASE[0], OFFLINE_KNOWLEDGE_BASE[2]],
   };
@@ -338,6 +338,19 @@ export function buildOfflineReply(
   };
   if (hasDiscomfort(q) || wantsPause(q) || (recent?.userFeedback.fatigue ?? 0) >= 4)
     return answer("safety", "请先暂停练习", pauseReply, ["feedback"], {}, [product("safety")]);
+  if (/累|打气|鼓励|焦虑|泄气|难过|沮丧|坚持不下|没信心|太慢|进步慢/.test(q)) {
+    const scoreNote = recent
+      ? `你看最近这次${side}练习综合拿到 ${Math.round(recent.overall)} 分，` +
+        (recent.weakestFinger >= 0
+          ? `${FINGER_NAMES_ZH[recent.weakestFinger]}也在跟着一点点活动开，`
+          : "五指配合得也挺稳，")
+      : "";
+    return answer(
+      "knowledge",
+      "慢慢来，你已经很棒啦",
+      `康复本来就是一条循序渐进的路，有时候觉得累或者进步慢一点，真的太正常了。${scoreNote}哪怕今天只是轻轻活动开手指、或者给自己放个假歇一歇，都是在好好照顾自己。我一直都在陪着你，咱们不急，按舒服的节奏来～`
+    );
+  }
   if (careQuestion(q)) return answer("knowledge","轻柔放松小提醒",careReply);
   if (q.includes(hand === "left" ? "右手" : "左手"))
     return answer("knowledge","切换一下手别","现在正在看" + side + "的记录哦，点一下切换就能看另一只手啦，这样左右手进度会更清楚。",["change_hand"]);

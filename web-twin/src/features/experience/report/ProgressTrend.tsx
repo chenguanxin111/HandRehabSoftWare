@@ -175,7 +175,7 @@ export function ProgressTrend({ data }: ProgressTrendProps) {
             ))}
           </svg>
           <p className="exp-g71-chart-foot">
-            样本数：{coords.length} 次有效记录（仅供过程回顾，不代表临床疗效）
+            样本数：{coords.length} 次有效记录
           </p>
         </div>
       ) : (
